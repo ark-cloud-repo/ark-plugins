@@ -1,0 +1,202 @@
+package compiler
+
+import (
+	"encoding/json"
+	"net/http"
+)
+
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      any             `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type rpcResponse struct {
+	JSONRPC string    `json:"jsonrpc"`
+	ID      any       `json:"id"`
+	Result  any       `json:"result,omitempty"`
+	Error   *rpcError `json:"error,omitempty"`
+}
+
+type mcpTool struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"inputSchema"`
+}
+
+type toolCallParams struct {
+	Name      string         `json:"name"`
+	Arguments map[string]any `json:"arguments"`
+}
+
+func NewHandler(defaultTenant string) http.Handler {
+	if defaultTenant == "" {
+		defaultTenant = "default"
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{
+			"status":  "ok",
+			"service": "ai-jev-mcp",
+		})
+	})
+
+	mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
+		var req rpcRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusOK, rpcResponse{
+				JSONRPC: "2.0",
+				ID:      nil,
+				Error:   &rpcError{Code: -32700, Message: "parse error: " + err.Error()},
+			})
+			return
+		}
+		if req.JSONRPC != "" && req.JSONRPC != "2.0" {
+			writeJSON(w, http.StatusOK, rpcResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Error:   &rpcError{Code: -32600, Message: "invalid jsonrpc version"},
+			})
+			return
+		}
+
+		switch req.Method {
+		case "initialize":
+			writeJSON(w, http.StatusOK, rpcResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Result: map[string]any{
+					"protocolVersion": "2024-11-05",
+					"serverInfo": map[string]string{
+						"name":    "ai-jev-mcp",
+						"version": "0.5.0",
+					},
+					"capabilities": map[string]any{
+						"tools": map[string]bool{"listChanged": false},
+					},
+				},
+			})
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusNoContent)
+		case "tools/list":
+			writeJSON(w, http.StatusOK, rpcResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Result: map[string]any{
+					"tools": listTools(),
+				},
+			})
+		case "tools/call":
+			handleToolCall(w, req, defaultTenant)
+		default:
+			writeJSON(w, http.StatusOK, rpcResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Error:   &rpcError{Code: -32601, Message: "method not found: " + req.Method},
+			})
+		}
+	})
+
+	return mux
+}
+
+func listTools() []mcpTool {
+	schema := map[string]any{
+		"type":     "object",
+		"required": []string{"prompt"},
+		"properties": map[string]any{
+			"prompt": map[string]any{
+				"type":        "string",
+				"description": "Natural language infrastructure intent to stage as Ghost State operations.",
+			},
+			"tenant_id": map[string]any{
+				"type":        "string",
+				"description": "Target tenant ID for staged operations.",
+			},
+		},
+	}
+	return []mcpTool{
+		{
+			Name:        "compile_intent_to_staged_tx",
+			Description: "Compiles natural language intent into a staged TransactionRequest JSON with Ghost State previews without auto-committing.",
+			InputSchema: schema,
+		},
+		{
+			Name:        "preview_ghost_diff",
+			Description: "Returns staged Ghost State resource diff previews for a natural language intent.",
+			InputSchema: schema,
+		},
+	}
+}
+
+func handleToolCall(w http.ResponseWriter, req rpcRequest, defaultTenant string) {
+	var params toolCallParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		writeJSON(w, http.StatusOK, rpcResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Error:   &rpcError{Code: -32602, Message: "invalid params: " + err.Error()},
+		})
+		return
+	}
+
+	if params.Name != "compile_intent_to_staged_tx" && params.Name != "preview_ghost_diff" {
+		writeJSON(w, http.StatusOK, rpcResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Error:   &rpcError{Code: -32602, Message: "unknown tool: " + params.Name},
+		})
+		return
+	}
+
+	prompt, _ := params.Arguments["prompt"].(string)
+	tenant, _ := params.Arguments["tenant_id"].(string)
+	if tenant == "" {
+		tenant = defaultTenant
+	}
+
+	tx, err := Compile(CompileInput{Prompt: prompt, TenantID: tenant})
+	if err != nil {
+		writeJSON(w, http.StatusOK, rpcResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result: map[string]any{
+				"isError": true,
+				"content": []map[string]string{
+					{"type": "text", "text": err.Error()},
+				},
+			},
+		})
+		return
+	}
+
+	var payload any = tx
+	if params.Name == "preview_ghost_diff" {
+		payload = tx.GhostState
+	}
+	encoded, _ := json.Marshal(payload)
+
+	writeJSON(w, http.StatusOK, rpcResponse{
+		JSONRPC: "2.0",
+		ID:      req.ID,
+		Result: map[string]any{
+			"isError":           false,
+			"structuredContent": payload,
+			"content": []map[string]string{
+				{"type": "text", "text": string(encoded)},
+			},
+		},
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}

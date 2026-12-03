@@ -1,0 +1,26 @@
+replicaCount: 1
+
+image:
+  repository: ghcr.io/ark-cloud-os/faas-kata
+  tag: "0.9.2"
+  pullPolicy: IfNotPresent
+
+service:
+  port: 8092
+
+activator:
+  sweepInterval: 5s
+  defaultIdleTtlSeconds: 60
+  defaultMaxConcurrency: 10
+
+runtimeClasses:
+  nodeSelector:
+    node-role.cloudos.io/compute: "true"
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi

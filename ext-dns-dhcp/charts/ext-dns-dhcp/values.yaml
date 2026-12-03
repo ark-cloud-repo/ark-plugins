@@ -1,0 +1,26 @@
+replicaCount: 1
+
+image:
+  repository: ghcr.io/ark-cloud-os/ext-dns-dhcp
+  tag: "1.4.0"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 8091
+
+config:
+  domain: prod.ark.internal
+  leaseSeconds: 3600
+  keaUrl: ""
+  powerdnsUrl: ""
+  powerdnsServerId: localhost
+  technitiumUrl: ""
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 250m
+    memory: 128Mi

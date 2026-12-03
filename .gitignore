@@ -1,0 +1,8 @@
+*.exe
+*.log
+*.out
+/bin/
+/syncer
+/activator
+/jev-mcp
+.DS_Store

@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: ext-dns-dhcp
+    app.kubernetes.io/instance: {{ .Release.Name }}
+data:
+  ARK_DNS_DOMAIN: {{ .Values.config.domain | quote }}
+  ARK_DHCP_LEASE_SECONDS: {{ .Values.config.leaseSeconds | quote }}
+  KEA_URL: {{ .Values.config.keaUrl | quote }}
+  POWERDNS_URL: {{ .Values.config.powerdnsUrl | quote }}
+  POWERDNS_SERVER_ID: {{ .Values.config.powerdnsServerId | quote }}
+  TECHNITIUM_URL: {{ .Values.config.technitiumUrl | quote }}

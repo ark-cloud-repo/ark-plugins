@@ -1,0 +1,6 @@
+apiVersion: v2
+name: ext-dns-dhcp
+description: Automated Kea DHCP4, CoreDNS, PowerDNS, and Technitium lease synchronization for Ark tenant subnets.
+type: application
+version: 1.4.0
+appVersion: "1.4.0"
