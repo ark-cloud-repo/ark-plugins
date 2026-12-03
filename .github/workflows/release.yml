@@ -1,0 +1,125 @@
+name: Validate, Build & Release Plugins
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag version
+        required: true
+        default: v0.1.0
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout ark-plugins
+        uses: actions/checkout@v4
+        with:
+          path: ark-plugins
+
+      - name: Checkout ark-proto
+        uses: actions/checkout@v4
+        with:
+          repository: ark-cloud-repo/ark-proto
+          path: ark-proto
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: ark-plugins/go.mod
+
+      - name: Validate plugin manifests & run tests
+        working-directory: ark-plugins
+        run: |
+          go test -count=1 -v ./...
+          go build ./...
+
+      - name: Resolve release tag
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        id: meta
+        run: |
+          TAG="${{ inputs.version || github.ref_name }}"
+          if [[ "$TAG" == "main" ]]; then TAG="v0.1.0"; fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push ext-dns-dhcp image
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: docker/build-push-action@v6
+        with:
+          context: ark-plugins
+          file: ark-plugins/ext-dns-dhcp/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/ark-cloud-repo/ext-dns-dhcp:1.4.0
+            ghcr.io/ark-cloud-repo/ext-dns-dhcp:${{ steps.meta.outputs.tag }}
+            ghcr.io/ark-cloud-repo/ext-dns-dhcp:latest
+
+      - name: Build and push faas-kata image
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: docker/build-push-action@v6
+        with:
+          context: ark-plugins
+          file: ark-plugins/faas-kata/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/ark-cloud-repo/faas-kata:0.9.2
+            ghcr.io/ark-cloud-repo/faas-kata:${{ steps.meta.outputs.tag }}
+            ghcr.io/ark-cloud-repo/faas-kata:latest
+
+      - name: Build and push ai-jev-mcp image
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: docker/build-push-action@v6
+        with:
+          context: ark-plugins
+          file: ark-plugins/ai-jev-mcp/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/ark-cloud-repo/ai-jev-mcp:0.5.0
+            ghcr.io/ark-cloud-repo/ai-jev-mcp:${{ steps.meta.outputs.tag }}
+            ghcr.io/ark-cloud-repo/ai-jev-mcp:latest
+
+      - name: Setup Helm
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: azure/setup-helm@v4
+
+      - name: Package and push Helm charts to GHCR OCI
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        working-directory: ark-plugins
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          mkdir -p _charts
+          helm package ext-dns-dhcp/charts/ext-dns-dhcp -d _charts
+          helm package faas-kata/charts/faas-kata -d _charts
+          helm package ai-jev-mcp/charts/ai-jev-mcp -d _charts
+          for pkg in _charts/*.tgz; do
+            helm push "$pkg" oci://ghcr.io/ark-cloud-repo/charts
+          done
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Ark Plugins ${{ steps.meta.outputs.tag }}"
+          generate_release_notes: true

@@ -7,7 +7,7 @@ metadata:
   description: Automated Kea DHCP4, CoreDNS, PowerDNS, and Technitium lease synchronization for Ark tenant subnets.
 spec:
   helmChart:
-    repository: oci://ghcr.io/ark-cloud-os/charts/ext-dns-dhcp
+    repository: oci://ghcr.io/ark-cloud-repo/charts/ext-dns-dhcp
     name: ext-dns-dhcp
     version: 1.4.0
     namespace: ark-plugins
