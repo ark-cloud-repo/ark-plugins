@@ -5,7 +5,7 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
-    branches: [main]
+    branches: [main, "feat/**"]
   workflow_dispatch:
     inputs:
       version:
@@ -37,13 +37,15 @@ jobs:
         with:
           go-version-file: ark-plugins/go.mod
 
+      - name: Setup Helm for PR lint
+        uses: azure/setup-helm@v4
+
       - name: Validate plugin manifests & run tests
         working-directory: ark-plugins
         run: |
           go test -count=1 -v ./...
           go build ./...
-      - name: Setup Helm for PR lint
-        uses: azure/setup-helm@v4
+
       - name: Lint Helm charts
         working-directory: ark-plugins
         run: |
