@@ -1,0 +1,958 @@
+package compiler
+
+import (
+	"fmt"
+	"net/netip"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+var (
+	reNamed       = regexp.MustCompile(`(?i)\b(?:named|called|name)\s+([a-z0-9][a-z0-9-]{0,62})`)
+	reTarget      = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|vpc|subnet|volume|disk|floating\s*ip|fip)\s+([a-z0-9][a-z0-9-]{0,62})`)
+	reKorTarget   = regexp.MustCompile(`([a-z0-9][a-z0-9-]{1,62})`)
+	reCIDR        = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3}/\d{1,2})\b`)
+	reIP          = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3})\b`)
+	reVCPU        = regexp.MustCompile(`(?i)\b(\d+)\s*(?:vcpu|cpu|cores?)\b`)
+	reMemGiB      = regexp.MustCompile(`(?i)\b(\d+)\s*(?:gb|gib|g)\s*(?:ram|mem|memory)?\b`)
+	reSizeGiB     = regexp.MustCompile(`(?i)\b(\d+)\s*(?:gb|gib)\b`)
+	reVLAN        = regexp.MustCompile(`(?i)\bvlan\s*(\d{1,4})\b`)
+	reMTU         = regexp.MustCompile(`(?i)\bmtu\s*(\d{3,5})\b`)
+	reNICName     = regexp.MustCompile(`(?i)\b(eth\d+|net\d+|ens\d+)\b`)
+	reNICKeyword  = regexp.MustCompile(`(?i)\b(?:nic|interface)\s+([a-z0-9][a-z0-9._-]*)\b`)
+	reSplitConj   = regexp.MustCompile(`(?i)\s*(?:;|&&|\bthen\b|\band\b|,|\s+그리고\s+|\s+하고\s+)\s*`)
+	reSubnetRefEN = regexp.MustCompile(`(?i)\b(?:in|on|under|into|to|within|using)\s+(?:the\s+)?subnet\s+([a-z0-9][a-z0-9-]{0,62})\b`)
+	reSubnetRefKO = regexp.MustCompile(`(?i)서브넷\s+([a-z0-9][a-z0-9-]{0,62})\s*(?:에|에서|으로|로)|([a-z0-9][a-z0-9-]{0,62})\s*서브넷\s*(?:에|에서|으로|로)`)
+	reVPCRefEN    = regexp.MustCompile(`(?i)\b(?:in|on|under|into|to|within)\s+(?:the\s+)?vpc\s+([a-z0-9][a-z0-9-]{0,62})\b`)
+	reVPCRefKO    = regexp.MustCompile(`(?i)vpc\s+([a-z0-9][a-z0-9-]{0,62})\s*(?:에|에서|으로|로)|([a-z0-9][a-z0-9-]{0,62})\s*vpc\s*(?:에|에서|으로|로)`)
+	reSubnetKV    = regexp.MustCompile(`(?i)\b(?:subnet|vpc)\s*=\s*([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)\b`)
+	reDestEN      = regexp.MustCompile(`(?i)\b(?:from|to|into|onto|in|on|under|within|using|toward|towards)\s+(?:the\s+)?(?:(?:subnet|vpc)\s+)?([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)\b`)
+	reDestKO      = regexp.MustCompile(`(?i)([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)(?:으로|로|에|에서)(?:\s|$|[.,;])`)
+)
+
+type batchRefs struct {
+	vpcs        []VPCContext
+	subnets     []SubnetContext
+	lastVPC     string
+	lastSubnet  string
+	lastSubCIDR string
+}
+
+func CompileDeterministicWithContext(input CompileInput, fallbackReason string) (TransactionRequest, error) {
+	prompt := strings.TrimSpace(input.Prompt)
+	if prompt == "" {
+		return TransactionRequest{}, ErrEmptyPrompt
+	}
+	tenant := normalizeTenant(input.TenantID)
+	clauses := splitClauses(prompt)
+
+	usedIPs := make(map[string]bool)
+	if input.TenantContext != nil {
+		for _, ip := range input.TenantContext.AllocatedIPs {
+			usedIPs[strings.TrimSpace(ip)] = true
+		}
+		for _, sub := range input.TenantContext.Subnets {
+			if sub.GatewayIP != "" {
+				usedIPs[strings.TrimSpace(sub.GatewayIP)] = true
+			}
+		}
+		for _, wl := range input.TenantContext.Workloads {
+			if wl.IPAddress != "" {
+				usedIPs[strings.TrimSpace(wl.IPAddress)] = true
+			}
+			for _, nic := range wl.NICs {
+				if nic.IPAddress != "" {
+					usedIPs[strings.TrimSpace(nic.IPAddress)] = true
+				}
+			}
+		}
+	}
+
+	refs := &batchRefs{}
+	rawOps := make([]TransactionOperation, 0, len(clauses))
+	for idx, clause := range clauses {
+		op, err := compileClauseWithContext(
+			idx+1,
+			clause,
+			tenant,
+			input.TenantContext,
+			refs,
+			usedIPs,
+		)
+		if err != nil {
+			return TransactionRequest{}, err
+		}
+		rawOps = append(rawOps, op)
+	}
+
+	ops, err := ValidateDecisionOutput(input, rawOps)
+	if err != nil {
+		return TransactionRequest{}, err
+	}
+
+	tags := []string{"deterministic-fallback", "staged-only"}
+	if input.TenantContext != nil {
+		tags = append(tags, "context-bound")
+	}
+	summary := fmt.Sprintf("Compiled %d staged operation(s) via deterministic planner", len(ops))
+
+	return BuildStagedTransaction(
+		prompt,
+		ops,
+		summary,
+		tags,
+		EngineSourceDeterministicFallback,
+		"",
+		fallbackReason,
+	), nil
+}
+
+func splitClauses(prompt string) []string {
+	parts := reSplitConj.Split(prompt, -1)
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		trimmed := strings.TrimSpace(p)
+		if trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		return []string{prompt}
+	}
+	return out
+}
+
+func extractExplicitRefs(clause string) (string, string, string) {
+	stripped := clause
+	var subnetRef string
+	var vpcRef string
+
+	if m := reSubnetRefEN.FindStringSubmatch(stripped); len(m) == 2 {
+		subnetRef = strings.ToLower(strings.TrimSpace(m[1]))
+		stripped = strings.Replace(stripped, m[0], " ", 1)
+	} else if m := reSubnetRefKO.FindStringSubmatch(stripped); len(m) == 3 {
+		if m[1] != "" {
+			subnetRef = strings.ToLower(strings.TrimSpace(m[1]))
+		} else {
+			subnetRef = strings.ToLower(strings.TrimSpace(m[2]))
+		}
+		stripped = strings.Replace(stripped, m[0], " ", 1)
+	}
+
+	if m := reVPCRefEN.FindStringSubmatch(stripped); len(m) == 2 {
+		vpcRef = strings.ToLower(strings.TrimSpace(m[1]))
+		stripped = strings.Replace(stripped, m[0], " ", 1)
+	} else if m := reVPCRefKO.FindStringSubmatch(stripped); len(m) == 3 {
+		if m[1] != "" {
+			vpcRef = strings.ToLower(strings.TrimSpace(m[1]))
+		} else {
+			vpcRef = strings.ToLower(strings.TrimSpace(m[2]))
+		}
+		stripped = strings.Replace(stripped, m[0], " ", 1)
+	}
+
+	return strings.TrimSpace(stripped), vpcRef, subnetRef
+}
+
+func compileClauseWithContext(
+	index int,
+	clause string,
+	tenant string,
+	tctx *TenantContext,
+	refs *batchRefs,
+	usedIPs map[string]bool,
+) (TransactionOperation, error) {
+	stripped, vpcRef, subnetRef := extractExplicitRefs(clause)
+	if subnetRef == "" {
+		stripped, subnetRef = extractImplicitSubnetRef(stripped, tctx, refs)
+	}
+	lower := strings.ToLower(stripped)
+	action := detectAction(lower)
+	kindLower := strings.ToLower(reNICKeyword.ReplaceAllString(stripped, " nic "))
+	kind := detectKind(kindLower)
+	target := detectTargetName(stripped, kind, index)
+	if (kind == KindSubnet || kind == KindVPC) && action != ActionCreate && tctx != nil {
+		if wl := findWorkloadContext(tctx, target); wl != nil {
+			if (kind == KindSubnet && findSubnetContext(tctx, target) == nil) ||
+				(kind == KindVPC && findVPCContext(tctx, target) == nil) {
+				if strings.Contains(strings.ToUpper(wl.Kind), "POD") {
+					kind = KindPod
+				} else {
+					kind = KindVirtualMachine
+				}
+			}
+		}
+	}
+
+	spec, err := buildContextSpec(
+		stripped,
+		strings.ToLower(clause),
+		kind,
+		action,
+		target,
+		vpcRef,
+		subnetRef,
+		tctx,
+		refs,
+		usedIPs,
+	)
+	if err != nil {
+		return TransactionOperation{}, err
+	}
+
+	if kind == KindVPC && action == ActionCreate {
+		cidr, _ := spec["cidr_block"].(string)
+		refs.vpcs = append(refs.vpcs, VPCContext{ID: target, Name: target, CIDRBlock: cidr})
+		refs.lastVPC = target
+	}
+	if kind == KindSubnet && action == ActionCreate {
+		cidr, _ := spec["cidr_block"].(string)
+		vpcID, _ := spec["vpc_id"].(string)
+		refs.subnets = append(refs.subnets, SubnetContext{ID: target, Name: target, VPCID: vpcID, CIDRBlock: cidr})
+		refs.lastSubnet = target
+		refs.lastSubCIDR = cidr
+	}
+
+	_, hasNICsPatch := spec["nics"]
+	return TransactionOperation{
+		OperationID:      fmt.Sprintf("jev-op-%02d", index),
+		Action:           action,
+		Kind:             kind,
+		TenantID:         tenant,
+		TargetName:       target,
+		Spec:             spec,
+		PartialNicRewire: action == ActionUpdate && hasNICsPatch,
+		PatchUpdate:      action == ActionUpdate,
+	}, nil
+}
+
+func detectAction(lower string) string {
+	switch {
+	case containsAny(lower, "delete", "remove", "destroy", "drop", "release", "삭제", "제거"):
+		return ActionDelete
+	case containsAny(lower, "update", "resize", "scale", "patch", "modify", "attach", "move", "rewire", "수정", "변경", "확장", "이동"):
+		return ActionUpdate
+	default:
+		return ActionCreate
+	}
+}
+
+func detectKind(lower string) string {
+	switch {
+	case containsAny(lower, "floating ip", "floating-ip", "fip", "공인ip", "플로팅"):
+		return KindFloatingIP
+	case containsAny(lower, "subnet", "서브넷"):
+		return KindSubnet
+	case containsAny(lower, "vpc"):
+		return KindVPC
+	case containsAny(lower, "volume", "disk", "pvc", "storage", "볼륨", "디스크"):
+		return KindVolume
+	case containsAny(lower, "pod", "container", "function", "파드", "컨테이너"):
+		return KindPod
+	default:
+		return KindVirtualMachine
+	}
+}
+
+func detectTargetName(clause, kind string, index int) string {
+	if m := reNamed.FindStringSubmatch(clause); len(m) == 2 {
+		return strings.ToLower(m[1])
+	}
+	if m := reTarget.FindStringSubmatch(clause); len(m) == 2 {
+		candidate := strings.ToLower(m[1])
+		if !isStopToken(candidate) && reDNS1123Name.MatchString(candidate) {
+			return candidate
+		}
+	}
+	for _, match := range reKorTarget.FindAllString(strings.ToLower(clause), -1) {
+		if isStopToken(match) || isSpecToken(match) {
+			continue
+		}
+		if reDNS1123Name.MatchString(match) {
+			return match
+		}
+	}
+	prefix := "vm"
+	switch kind {
+	case KindPod:
+		prefix = "pod"
+	case KindVPC:
+		prefix = "vpc"
+	case KindSubnet:
+		prefix = "subnet"
+	case KindVolume:
+		prefix = "vol"
+	case KindFloatingIP:
+		prefix = "fip"
+	}
+	return fmt.Sprintf("ghost-%s-%02d", prefix, index)
+}
+
+func buildContextSpec(
+	clause string,
+	fullLower string,
+	kind string,
+	action string,
+	target string,
+	vpcRef string,
+	subnetRef string,
+	tctx *TenantContext,
+	refs *batchRefs,
+	usedIPs map[string]bool,
+) (map[string]any, error) {
+	spec := map[string]any{}
+	if action == ActionDelete {
+		return spec, nil
+	}
+	if action == ActionUpdate {
+		return buildUpdateSpec(clause, fullLower, kind, target, subnetRef, tctx, refs, usedIPs)
+	}
+
+	switch kind {
+	case KindVirtualMachine, KindPod:
+		vcpu := 2
+		memMiB := 4096
+		img := "ubuntu-24.04-cloudimg"
+		if kind == KindPod {
+			vcpu = 1
+			memMiB = 1024
+			img = "ghcr.io/ark-cloud-os/workload:latest"
+		}
+		if m := reVCPU.FindStringSubmatch(clause); len(m) == 2 {
+			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
+				vcpu = n
+			}
+		}
+		if m := reMemGiB.FindStringSubmatch(clause); len(m) == 2 {
+			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
+				memMiB = n * 1024
+			}
+		}
+		spec["vcpu"] = vcpu
+		spec["memory_mib"] = memMiB
+		spec["image_ref"] = img
+
+		subnetID, subnetCIDR, err := resolveSubnetRefOrDefault(tctx, refs, subnetRef)
+		if err != nil {
+			return nil, err
+		}
+		if subnetID != "" {
+			nic := map[string]any{
+				"nic_name":  "eth0",
+				"subnet_id": subnetID,
+			}
+			if ip := pickClauseIP(clause); ip != "" {
+				nic["ip_address"] = ip
+				usedIPs[ip] = true
+			} else if ip := allocateFreeIP(subnetCIDR, usedIPs); ip != "" {
+				nic["ip_address"] = ip
+				usedIPs[ip] = true
+			}
+			spec["nics"] = []map[string]any{nic}
+		}
+	case KindVPC:
+		cidr := "10.100.0.0/16"
+		if m := reCIDR.FindStringSubmatch(clause); len(m) == 2 {
+			cidr = m[1]
+		}
+		spec["cidr_block"] = cidr
+		spec["mtu"] = 1400
+	case KindSubnet:
+		cidr := "10.100.1.0/24"
+		if m := reCIDR.FindStringSubmatch(clause); len(m) == 2 {
+			cidr = m[1]
+		}
+		vpcID, err := resolveVPCRefOrDefault(tctx, refs, vpcRef)
+		if err != nil {
+			return nil, err
+		}
+		spec["vpc_id"] = vpcID
+		spec["cidr_block"] = cidr
+		if prefix, err := netip.ParsePrefix(cidr); err == nil {
+			gw := nextHostIP(prefix, prefix.Masked().Addr())
+			if gw.IsValid() {
+				spec["gateway_ip"] = gw.String()
+				usedIPs[gw.String()] = true
+			}
+		}
+		if m := reVLAN.FindStringSubmatch(clause); len(m) == 2 {
+			if vlan, err := strconv.Atoi(m[1]); err == nil && vlan > 0 && vlan <= 4094 {
+				spec["vlan_id"] = vlan
+			}
+		}
+		spec["nat_outgoing"] = !strings.Contains(fullLower, "private")
+	case KindVolume:
+		sizeGiB := 20
+		if m := reSizeGiB.FindStringSubmatch(clause); len(m) == 2 {
+			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
+				sizeGiB = n
+			}
+		}
+		spec["size_gib"] = sizeGiB
+		spec["pool_name"] = defaultPoolName(tctx)
+	case KindFloatingIP:
+		spec["nic_name"] = "eth0"
+		spec["workload_id"] = target
+		if ip := pickClauseIP(clause); ip != "" {
+			spec["floating_ip"] = ip
+		} else {
+			spec["floating_ip"] = "203.0.113.50"
+		}
+	}
+
+	return spec, nil
+}
+
+func buildUpdateSpec(
+	clause string,
+	fullLower string,
+	kind string,
+	target string,
+	subnetRef string,
+	tctx *TenantContext,
+	refs *batchRefs,
+	usedIPs map[string]bool,
+) (map[string]any, error) {
+	spec := map[string]any{}
+	switch kind {
+	case KindVirtualMachine, KindPod:
+		wl := findWorkloadContext(tctx, target)
+		if wl == nil {
+			return nil, fmt.Errorf("cannot update %s %q: workload not found in tenant_context", kind, target)
+		}
+		if m := reVCPU.FindStringSubmatch(clause); len(m) == 2 {
+			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
+				spec["vcpu"] = n
+			}
+		}
+		if m := reMemGiB.FindStringSubmatch(clause); len(m) == 2 {
+			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
+				spec["memory_mib"] = n * 1024
+			}
+		}
+		if subnetRef != "" {
+			subID, subCIDR, err := resolveSubnetRefOrDefault(tctx, refs, subnetRef)
+			if err != nil {
+				return nil, err
+			}
+			extraSubnets := []string{subnetRef, subID}
+			if refs != nil {
+				for _, s := range refs.subnets {
+					extraSubnets = append(extraSubnets, s.ID, s.Name)
+				}
+			}
+			nicName, err := resolveUpdateNICName(clause, target, wl, tctx, extraSubnets...)
+			if err != nil {
+				return nil, err
+			}
+			nic := map[string]any{"nic_name": nicName, "subnet_id": subID}
+			if ip := pickClauseIP(clause); ip != "" {
+				nic["ip_address"] = ip
+				usedIPs[ip] = true
+			} else if ip := allocateFreeIP(subCIDR, usedIPs); ip != "" {
+				nic["ip_address"] = ip
+				usedIPs[ip] = true
+			}
+			spec["nics"] = []map[string]any{nic}
+		}
+	case KindVPC:
+		if findVPCContext(tctx, target) == nil {
+			return nil, fmt.Errorf("cannot update vpc %q: not found in tenant_context", target)
+		}
+		if m := reCIDR.FindStringSubmatch(clause); len(m) == 2 {
+			spec["cidr_block"] = m[1]
+		}
+		if m := reMTU.FindStringSubmatch(clause); len(m) == 2 {
+			if mtu, err := strconv.Atoi(m[1]); err == nil && mtu > 0 {
+				spec["mtu"] = mtu
+			}
+		}
+	case KindSubnet:
+		sub := findSubnetContext(tctx, target)
+		if sub == nil {
+			return nil, fmt.Errorf("cannot update subnet %q: not found in tenant_context", target)
+		}
+		if m := reCIDR.FindStringSubmatch(clause); len(m) == 2 {
+			spec["cidr_block"] = m[1]
+		}
+		if m := reVLAN.FindStringSubmatch(clause); len(m) == 2 {
+			if vlan, err := strconv.Atoi(m[1]); err == nil && vlan > 0 && vlan <= 4094 {
+				spec["vlan_id"] = vlan
+			}
+		}
+		if strings.Contains(fullLower, "private") {
+			spec["nat_outgoing"] = false
+		}
+	case KindVolume:
+		if findVolumeContext(tctx, target) == nil {
+			return nil, fmt.Errorf("cannot update volume %q: not found in tenant_context", target)
+		}
+		if m := reSizeGiB.FindStringSubmatch(clause); len(m) == 2 {
+			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
+				spec["size_gib"] = n
+			}
+		}
+	case KindFloatingIP:
+		if !floatingIPTargetExists(tctx, target, target) {
+			return nil, fmt.Errorf("cannot update floating_ip %q: not found in tenant_context", target)
+		}
+		if ip := pickClauseIP(clause); ip != "" {
+			spec["floating_ip"] = ip
+		}
+	}
+	if len(spec) == 0 {
+		return nil, fmt.Errorf("cannot update %s %q: no patch fields parsed", kind, target)
+	}
+	return spec, nil
+}
+
+func extractImplicitSubnetRef(clause string, tctx *TenantContext, refs *batchRefs) (string, string) {
+	known := make(map[string]string)
+	if refs != nil {
+		for _, s := range refs.subnets {
+			if s.Name != "" {
+				known[strings.ToLower(s.Name)] = s.ID
+			}
+			if s.ID != "" {
+				known[strings.ToLower(s.ID)] = s.ID
+			}
+		}
+	}
+	if tctx != nil {
+		for _, s := range tctx.Subnets {
+			if s.Name != "" {
+				known[strings.ToLower(s.Name)] = s.ID
+			}
+			if s.ID != "" {
+				known[strings.ToLower(s.ID)] = s.ID
+			}
+		}
+	}
+	if len(known) == 0 {
+		return clause, ""
+	}
+	rePrep := regexp.MustCompile(`(?i)\b(?:to|into|in|on|under)\s+(?:the\s+)?([a-z0-9][a-z0-9_-]*)\b`)
+	for _, m := range rePrep.FindAllStringSubmatch(clause, -1) {
+		if len(m) == 2 {
+			if id, ok := known[strings.ToLower(m[1])]; ok {
+				cleaned := strings.TrimSpace(strings.Replace(clause, m[0], " ", 1))
+				return cleaned, id
+			}
+		}
+	}
+	reKOPrep := regexp.MustCompile(`(?i)([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)(?:으로|로)(?:\s|$|[.,;])`)
+	for _, m := range reKOPrep.FindAllStringSubmatch(clause, -1) {
+		if len(m) == 2 {
+			if id, ok := known[strings.ToLower(m[1])]; ok {
+				cleaned := strings.TrimSpace(strings.Replace(clause, m[0], " ", 1))
+				return cleaned, id
+			}
+		}
+	}
+	return clause, ""
+}
+
+func collectKnownNetworkRefs(tctx *TenantContext, extraSubnets []string) map[string]bool {
+	known := make(map[string]bool)
+	add := func(raw string) {
+		low := strings.ToLower(strings.TrimSpace(raw))
+		if low != "" {
+			known[low] = true
+		}
+	}
+	for _, extra := range extraSubnets {
+		add(extra)
+	}
+	if tctx != nil {
+		for _, s := range tctx.Subnets {
+			add(s.ID)
+			add(s.Name)
+		}
+		for _, v := range tctx.VPCs {
+			add(v.ID)
+			add(v.Name)
+		}
+	}
+	return known
+}
+
+func precededByNICKeyword(s string, idx int) bool {
+	prefix := strings.ToLower(strings.TrimRight(s[:idx], " \t"))
+	return strings.HasSuffix(prefix, "nic") || strings.HasSuffix(prefix, "interface")
+}
+
+func stripDestinationSubnetPhrases(clause string, tctx *TenantContext, extraSubnets []string) string {
+	cur := clause
+	for {
+		next, vpcRef, subnetRef := extractExplicitRefs(cur)
+		if vpcRef == "" && subnetRef == "" {
+			break
+		}
+		cur = next
+	}
+	cur = reSubnetKV.ReplaceAllString(cur, " ")
+	known := collectKnownNetworkRefs(tctx, extraSubnets)
+	if len(known) > 0 {
+		for {
+			changed := false
+			locs := reDestEN.FindAllStringSubmatchIndex(cur, -1)
+			for i := len(locs) - 1; i >= 0; i-- {
+				m := locs[i]
+				if len(m) >= 4 && !precededByNICKeyword(cur, m[0]) {
+					ref := strings.ToLower(strings.TrimSpace(cur[m[2]:m[3]]))
+					if known[ref] {
+						cur = cur[:m[0]] + " " + cur[m[1]:]
+						changed = true
+					}
+				}
+			}
+			if !changed {
+				break
+			}
+		}
+		koLocs := reDestKO.FindAllStringSubmatchIndex(cur, -1)
+		for i := len(koLocs) - 1; i >= 0; i-- {
+			m := koLocs[i]
+			if len(m) >= 4 && !precededByNICKeyword(cur, m[0]) {
+				ref := strings.ToLower(strings.TrimSpace(cur[m[2]:m[3]]))
+				if known[ref] {
+					endIdx := m[1]
+					tail := ""
+					if endIdx > 0 {
+						last := cur[endIdx-1]
+						if last == ' ' || last == '\t' || last == '.' || last == ',' || last == ';' {
+							tail = cur[endIdx-1 : endIdx]
+						}
+					}
+					cur = cur[:m[0]] + " " + tail + cur[endIdx:]
+				}
+			}
+		}
+	}
+	return strings.TrimSpace(cur)
+}
+
+func scopePromptClausesForWorkload(prompt, target string, wl *WorkloadContext) string {
+	clauses := splitClauses(prompt)
+	if len(clauses) <= 1 {
+		return prompt
+	}
+	var matchers []string
+	for _, raw := range []string{target, wl.Name, wl.ID} {
+		low := strings.ToLower(strings.TrimSpace(raw))
+		if low != "" {
+			matchers = append(matchers, low)
+		}
+	}
+	if len(matchers) == 0 {
+		return prompt
+	}
+	var matched []string
+	for _, c := range clauses {
+		lc := strings.ToLower(c)
+		for _, m := range matchers {
+			if strings.Contains(lc, m) {
+				matched = append(matched, c)
+				break
+			}
+		}
+	}
+	if len(matched) == 0 {
+		return prompt
+	}
+	return strings.Join(matched, " ")
+}
+
+func extractExplicitPromptNICs(clause, target string, wl *WorkloadContext, tctx *TenantContext, extraSubnets ...string) ([]string, map[string]string, string, error) {
+	if wl == nil || len(wl.NICs) == 0 {
+		return nil, nil, "", fmt.Errorf("cannot rewire subnet for %q: existing nics missing from tenant_context", target)
+	}
+	knownNICs := make(map[string]string, len(wl.NICs))
+	var onlyNIC string
+	for _, n := range wl.NICs {
+		trimmed := strings.TrimSpace(n.NICName)
+		if trimmed == "" {
+			continue
+		}
+		low := strings.ToLower(trimmed)
+		if _, exists := knownNICs[low]; !exists {
+			knownNICs[low] = trimmed
+			onlyNIC = trimmed
+		}
+	}
+	if len(knownNICs) == 0 {
+		return nil, nil, "", fmt.Errorf("cannot rewire subnet for %q: existing nics missing from tenant_context", wl.Name)
+	}
+
+	scoped := scopePromptClausesForWorkload(clause, target, wl)
+	scoped = stripDestinationSubnetPhrases(scoped, tctx, extraSubnets)
+	targetLow := strings.ToLower(strings.TrimSpace(target))
+	wlNameLow := strings.ToLower(strings.TrimSpace(wl.Name))
+	wlIDLow := strings.ToLower(strings.TrimSpace(wl.ID))
+	seenReq := make(map[string]bool)
+	var requested []string
+	addRequested := func(raw string) {
+		low := strings.ToLower(strings.TrimSpace(raw))
+		if low == "" || seenReq[low] {
+			return
+		}
+		seenReq[low] = true
+		requested = append(requested, low)
+	}
+
+	for _, m := range reNICKeyword.FindAllStringSubmatch(scoped, -1) {
+		if len(m) == 2 && !isStopToken(strings.ToLower(m[1])) {
+			addRequested(m[1])
+		}
+	}
+	for _, m := range reNICName.FindAllStringSubmatch(scoped, -1) {
+		if len(m) == 2 {
+			low := strings.ToLower(m[1])
+			if low != targetLow && low != wlNameLow && low != wlIDLow {
+				addRequested(low)
+			}
+		}
+	}
+	tokens := strings.FieldsFunc(strings.ToLower(scoped), func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-')
+	})
+	for _, tok := range tokens {
+		if tok == targetLow || tok == wlNameLow || tok == wlIDLow {
+			continue
+		}
+		if _, ok := knownNICs[tok]; ok {
+			addRequested(tok)
+		}
+	}
+
+	canonicalRequested := make([]string, 0, len(requested))
+	for _, req := range requested {
+		canonical, ok := knownNICs[req]
+		if !ok {
+			return nil, knownNICs, onlyNIC, fmt.Errorf("update nic %q not found on existing workload %q", req, wl.Name)
+		}
+		canonicalRequested = append(canonicalRequested, canonical)
+	}
+	return canonicalRequested, knownNICs, onlyNIC, nil
+}
+
+func resolveUpdateNICName(clause, target string, wl *WorkloadContext, tctx *TenantContext, extraSubnets ...string) (string, error) {
+	explicit, knownNICs, onlyNIC, err := extractExplicitPromptNICs(clause, target, wl, tctx, extraSubnets...)
+	if err != nil {
+		return "", err
+	}
+	if len(explicit) > 1 {
+		return "", fmt.Errorf("ambiguous nic target for %q: %s", wl.Name, strings.Join(explicit, ", "))
+	}
+	if len(explicit) == 1 {
+		return explicit[0], nil
+	}
+	if len(knownNICs) > 1 {
+		return "", fmt.Errorf("ambiguous subnet rewire for multi-nic workload %q: specify an explicit nic_name", wl.Name)
+	}
+	return onlyNIC, nil
+}
+
+func resolveSubnetRefOrDefault(tctx *TenantContext, refs *batchRefs, subnetRef string) (string, string, error) {
+	if subnetRef != "" {
+		if refs != nil {
+			for _, s := range refs.subnets {
+				if strings.EqualFold(s.ID, subnetRef) || strings.EqualFold(s.Name, subnetRef) {
+					return s.ID, s.CIDRBlock, nil
+				}
+			}
+		}
+		if tctx != nil {
+			for _, s := range tctx.Subnets {
+				if strings.EqualFold(s.ID, subnetRef) || strings.EqualFold(s.Name, subnetRef) {
+					return s.ID, s.CIDRBlock, nil
+				}
+			}
+		}
+		return "", "", fmt.Errorf("referenced subnet %q not found in tenant_context", subnetRef)
+	}
+	if refs != nil && refs.lastSubnet != "" {
+		return refs.lastSubnet, refs.lastSubCIDR, nil
+	}
+	if tctx != nil && len(tctx.Subnets) > 0 {
+		return tctx.Subnets[0].ID, tctx.Subnets[0].CIDRBlock, nil
+	}
+	return "", "", nil
+}
+
+func resolveVPCRefOrDefault(tctx *TenantContext, refs *batchRefs, vpcRef string) (string, error) {
+	if vpcRef != "" {
+		if refs != nil {
+			for _, v := range refs.vpcs {
+				if strings.EqualFold(v.ID, vpcRef) || strings.EqualFold(v.Name, vpcRef) {
+					return v.ID, nil
+				}
+			}
+		}
+		if tctx != nil {
+			for _, v := range tctx.VPCs {
+				if strings.EqualFold(v.ID, vpcRef) || strings.EqualFold(v.Name, vpcRef) {
+					return v.ID, nil
+				}
+			}
+		}
+		return "", fmt.Errorf("referenced vpc %q not found in tenant_context", vpcRef)
+	}
+	if refs != nil && refs.lastVPC != "" {
+		return refs.lastVPC, nil
+	}
+	return defaultVPCID(tctx), nil
+}
+
+func findWorkloadContext(tctx *TenantContext, target string) *WorkloadContext {
+	if tctx == nil {
+		return nil
+	}
+	for i := range tctx.Workloads {
+		w := &tctx.Workloads[i]
+		if strings.EqualFold(w.ID, target) || strings.EqualFold(w.Name, target) {
+			return w
+		}
+	}
+	return nil
+}
+
+func findSubnetContext(tctx *TenantContext, target string) *SubnetContext {
+	if tctx == nil {
+		return nil
+	}
+	for i := range tctx.Subnets {
+		s := &tctx.Subnets[i]
+		if strings.EqualFold(s.ID, target) || strings.EqualFold(s.Name, target) {
+			return s
+		}
+	}
+	return nil
+}
+
+func findVPCContext(tctx *TenantContext, target string) *VPCContext {
+	if tctx == nil {
+		return nil
+	}
+	for i := range tctx.VPCs {
+		v := &tctx.VPCs[i]
+		if strings.EqualFold(v.ID, target) || strings.EqualFold(v.Name, target) {
+			return v
+		}
+	}
+	return nil
+}
+
+func findVolumeContext(tctx *TenantContext, target string) *VolumeContext {
+	if tctx == nil {
+		return nil
+	}
+	for i := range tctx.Volumes {
+		v := &tctx.Volumes[i]
+		if strings.EqualFold(v.ID, target) || strings.EqualFold(v.Name, target) {
+			return v
+		}
+	}
+	for i := range tctx.Workloads {
+		for j := range tctx.Workloads[i].Volumes {
+			v := &tctx.Workloads[i].Volumes[j]
+			if strings.EqualFold(v.ID, target) || strings.EqualFold(v.Name, target) {
+				return v
+			}
+		}
+	}
+	return nil
+}
+
+func floatingIPTargetExists(tctx *TenantContext, target, workloadTarget string) bool {
+	if tctx == nil {
+		return false
+	}
+	if findWorkloadContext(tctx, workloadTarget) != nil {
+		return true
+	}
+	for _, w := range tctx.Workloads {
+		for _, nic := range w.NICs {
+			if strings.EqualFold(nic.FloatingIP, target) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func pickClauseIP(clause string) string {
+	withoutCIDR := reCIDR.ReplaceAllString(clause, "")
+	if m := reIP.FindStringSubmatch(withoutCIDR); len(m) == 2 {
+		if _, err := netip.ParseAddr(m[1]); err == nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+func allocateFreeIP(cidr string, used map[string]bool) string {
+	if cidr == "" {
+		return ""
+	}
+	prefix, err := netip.ParsePrefix(cidr)
+	if err != nil {
+		return ""
+	}
+	netAddr := prefix.Masked().Addr()
+	gateway := nextHostIP(prefix, netAddr)
+	if !gateway.IsValid() {
+		return ""
+	}
+	cur := nextHostIP(prefix, gateway)
+	for i := 0; i < 250 && cur.IsValid() && prefix.Contains(cur); i++ {
+		if !used[cur.String()] {
+			return cur.String()
+		}
+		cur = cur.Next()
+	}
+	return ""
+}
+
+func nextHostIP(prefix netip.Prefix, after netip.Addr) netip.Addr {
+	if !after.IsValid() {
+		return netip.Addr{}
+	}
+	cand := after.Next()
+	if !prefix.Contains(cand) {
+		return netip.Addr{}
+	}
+	return cand
+}
+
+func isStopToken(tok string) bool {
+	switch tok {
+	case "with", "in", "on", "for", "and", "then", "to", "from", "into", "under", "using",
+		"create", "deploy", "add", "update", "resize", "scale", "patch", "modify", "attach",
+		"move", "rewire", "delete", "remove", "nic", "interface", "vlan", "mtu",
+		"vm", "pod", "vpc", "subnet", "volume", "disk", "pvc", "floating", "ip", "fip", "named", "called", "name":
+		return true
+	default:
+		return false
+	}
+}
+
+func isSpecToken(tok string) bool {
+	if _, err := strconv.Atoi(tok); err == nil {
+		return true
+	}
+	if strings.HasSuffix(tok, "vcpu") || strings.HasSuffix(tok, "gb") || strings.HasSuffix(tok, "gib") || strings.HasSuffix(tok, "mb") {
+		return true
+	}
+	return false
+}
+
+func containsAny(s string, needles ...string) bool {
+	for _, n := range needles {
+		if strings.Contains(s, n) {
+			return true
+		}
+	}
+	return false
+}
