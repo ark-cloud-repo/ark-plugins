@@ -37,7 +37,7 @@ func ValidateDecisionOutput(input CompileInput, ops []TransactionOperation) ([]T
 		if !reDNS1123Name.MatchString(target) {
 			return nil, fmt.Errorf("operation[%d]: invalid DNS-1123 target_name %q", i, op.TargetName)
 		}
-		spec, err := sanitizeSpec(kind, action, target, op.Spec, input.TenantContext)
+		spec, partialNIC, err := sanitizeSpec(kind, action, target, op.Spec, input.TenantContext)
 		if err != nil {
 			return nil, fmt.Errorf("operation[%d]: %w", i, err)
 		}
@@ -52,12 +52,14 @@ func ValidateDecisionOutput(input CompileInput, ops []TransactionOperation) ([]T
 		seenOpIDs[opID] = true
 
 		validated = append(validated, TransactionOperation{
-			OperationID: opID,
-			Action:      action,
-			Kind:        kind,
-			TenantID:    tenant,
-			TargetName:  target,
-			Spec:        spec,
+			OperationID:      opID,
+			Action:           action,
+			Kind:             kind,
+			TenantID:         tenant,
+			TargetName:       target,
+			Spec:             spec,
+			PartialNicRewire: partialNIC,
+			PatchUpdate:      action == ActionUpdate,
 		})
 	}
 
@@ -155,42 +157,47 @@ func sanitizeSpec(
 	target string,
 	raw map[string]any,
 	tctx *TenantContext,
-) (map[string]any, error) {
+) (map[string]any, bool, error) {
 	out := map[string]any{}
 	if action == ActionDelete {
-		return out, nil
+		return out, false, nil
 	}
 	if raw == nil {
 		raw = map[string]any{}
 	}
+	if action == ActionUpdate {
+		return sanitizeUpdatePatch(kind, target, raw, tctx)
+	}
 
 	switch kind {
 	case KindVirtualMachine, KindPod:
-		return sanitizeWorkloadSpec(kind, action, target, raw, tctx)
+		spec, err := sanitizeWorkloadCreateSpec(kind, raw, tctx)
+		return spec, false, err
 	case KindVPC:
 		cidr := readString(raw["cidr_block"])
 		if cidr == "" {
 			cidr = "10.100.0.0/16"
 		}
 		if _, err := netip.ParsePrefix(cidr); err != nil {
-			return nil, fmt.Errorf("invalid vpc cidr_block %q: %w", cidr, err)
+			return nil, false, fmt.Errorf("invalid vpc cidr_block %q: %w", cidr, err)
 		}
 		mtu, ok := readPositiveInt(raw["mtu"])
 		if !ok {
 			if _, exists := raw["mtu"]; exists {
-				return nil, fmt.Errorf("mtu must be a positive integer")
+				return nil, false, fmt.Errorf("mtu must be a positive integer")
 			}
 			mtu = 1400
 		}
 		out["cidr_block"] = cidr
 		out["mtu"] = mtu
 	case KindSubnet:
-		return sanitizeSubnetSpec(action, target, raw, tctx)
+		spec, err := sanitizeSubnetCreateSpec(raw, tctx)
+		return spec, false, err
 	case KindVolume:
 		sizeGiB, ok := readPositiveInt(raw["size_gib"])
 		if !ok {
 			if _, exists := raw["size_gib"]; exists {
-				return nil, fmt.Errorf("size_gib must be a positive integer")
+				return nil, false, fmt.Errorf("size_gib must be a positive integer")
 			}
 			sizeGiB = 20
 		}
@@ -219,19 +226,207 @@ func sanitizeSpec(
 		out["workload_id"] = workloadID
 		if fip := readString(raw["floating_ip"]); fip != "" {
 			if _, err := netip.ParseAddr(fip); err != nil {
-				return nil, fmt.Errorf("invalid floating_ip %q: %w", fip, err)
+				return nil, false, fmt.Errorf("invalid floating_ip %q: %w", fip, err)
 			}
 			out["floating_ip"] = fip
 		}
 	}
 
-	return out, nil
+	return out, false, nil
 }
 
-func sanitizeWorkloadSpec(
+func sanitizeUpdatePatch(
 	kind string,
-	action string,
 	target string,
+	raw map[string]any,
+	tctx *TenantContext,
+) (map[string]any, bool, error) {
+	out := map[string]any{}
+	partialNIC := false
+
+	switch kind {
+	case KindVirtualMachine, KindPod:
+		existing := findWorkloadContext(tctx, target)
+		if existing == nil {
+			return nil, false, fmt.Errorf("update workload %q requires existing resource in tenant_context", target)
+		}
+		if _, exists := raw["vcpu"]; exists {
+			vcpu, ok := readPositiveInt(raw["vcpu"])
+			if !ok {
+				return nil, false, fmt.Errorf("vcpu must be a positive integer")
+			}
+			out["vcpu"] = vcpu
+		}
+		if _, exists := raw["memory_mib"]; exists {
+			mem, ok := readPositiveInt(raw["memory_mib"])
+			if !ok {
+				return nil, false, fmt.Errorf("memory_mib must be a positive integer")
+			}
+			out["memory_mib"] = mem
+		}
+		if _, exists := raw["image_ref"]; exists {
+			img := readString(raw["image_ref"])
+			if img == "" {
+				return nil, false, fmt.Errorf("image_ref must be non-empty when supplied in update patch")
+			}
+			out["image_ref"] = img
+		}
+		if _, exists := raw["node_name"]; exists {
+			nodeName := readString(raw["node_name"])
+			if nodeName == "" {
+				return nil, false, fmt.Errorf("node_name must be non-empty when supplied in update patch")
+			}
+			out["node_name"] = nodeName
+		}
+		if rawGPU, exists := raw["gpu_profile"]; exists {
+			gpuStr, ok := rawGPU.(string)
+			if !ok {
+				return nil, false, fmt.Errorf("gpu_profile must be a string")
+			}
+			out["gpu_profile"] = strings.TrimSpace(gpuStr)
+		}
+		if _, exists := raw["nics"]; exists {
+			nics, err := sanitizeNICs(raw["nics"], tctx)
+			if err != nil {
+				return nil, false, err
+			}
+			if len(nics) == 0 {
+				return nil, false, fmt.Errorf("nics patch must contain at least one nic")
+			}
+			out["nics"] = nics
+			partialNIC = true
+		}
+	case KindVPC:
+		if findVPCContext(tctx, target) == nil {
+			return nil, false, fmt.Errorf("update vpc %q requires existing vpc in tenant_context", target)
+		}
+		if _, exists := raw["cidr_block"]; exists {
+			cidr := readString(raw["cidr_block"])
+			if _, err := netip.ParsePrefix(cidr); err != nil {
+				return nil, false, fmt.Errorf("invalid vpc cidr_block %q: %w", cidr, err)
+			}
+			out["cidr_block"] = cidr
+		}
+		if _, exists := raw["mtu"]; exists {
+			mtu, ok := readPositiveInt(raw["mtu"])
+			if !ok {
+				return nil, false, fmt.Errorf("mtu must be a positive integer")
+			}
+			out["mtu"] = mtu
+		}
+	case KindSubnet:
+		existing := findSubnetContext(tctx, target)
+		if existing == nil || existing.CIDRBlock == "" {
+			return nil, false, fmt.Errorf("update subnet %q requires existing subnet in tenant_context", target)
+		}
+		effectiveCIDR := existing.CIDRBlock
+		if _, exists := raw["cidr_block"]; exists {
+			cidr := readString(raw["cidr_block"])
+			if _, err := netip.ParsePrefix(cidr); err != nil {
+				return nil, false, fmt.Errorf("invalid subnet cidr_block %q: %w", cidr, err)
+			}
+			out["cidr_block"] = cidr
+			effectiveCIDR = cidr
+		}
+		if _, exists := raw["vpc_id"]; exists {
+			vpcID := readString(raw["vpc_id"])
+			if vpcID == "" {
+				return nil, false, fmt.Errorf("vpc_id must be non-empty when supplied in update patch")
+			}
+			out["vpc_id"] = vpcID
+		}
+		if _, exists := raw["gateway_ip"]; exists {
+			gw := readString(raw["gateway_ip"])
+			prefix, err := netip.ParsePrefix(effectiveCIDR)
+			if err != nil {
+				return nil, false, fmt.Errorf("invalid effective subnet cidr_block %q: %w", effectiveCIDR, err)
+			}
+			addr, err := netip.ParseAddr(gw)
+			if err != nil || !prefix.Contains(addr) {
+				return nil, false, fmt.Errorf("gateway_ip %q must belong to %s", gw, effectiveCIDR)
+			}
+			out["gateway_ip"] = gw
+		}
+		if _, exists := raw["vlan_id"]; exists {
+			vlan, ok := readPositiveInt(raw["vlan_id"])
+			if !ok || vlan > 4094 {
+				return nil, false, fmt.Errorf("vlan_id must be between 1 and 4094")
+			}
+			out["vlan_id"] = vlan
+		}
+		if rawNat, exists := raw["nat_outgoing"]; exists {
+			nat, ok := rawNat.(bool)
+			if !ok {
+				return nil, false, fmt.Errorf("nat_outgoing must be a boolean")
+			}
+			out["nat_outgoing"] = nat
+		}
+	case KindVolume:
+		if findVolumeContext(tctx, target) == nil {
+			return nil, false, fmt.Errorf("update volume %q requires existing volume in tenant_context", target)
+		}
+		if _, exists := raw["size_gib"]; exists {
+			sizeGiB, ok := readPositiveInt(raw["size_gib"])
+			if !ok {
+				return nil, false, fmt.Errorf("size_gib must be a positive integer")
+			}
+			out["size_gib"] = sizeGiB
+		}
+		if _, exists := raw["pool_name"]; exists {
+			pool := readString(raw["pool_name"])
+			if pool == "" {
+				return nil, false, fmt.Errorf("pool_name must be non-empty when supplied in update patch")
+			}
+			out["pool_name"] = pool
+		} else if _, exists := raw["storage_pool"]; exists {
+			pool := readString(raw["storage_pool"])
+			if pool == "" {
+				return nil, false, fmt.Errorf("storage_pool must be non-empty when supplied in update patch")
+			}
+			out["pool_name"] = pool
+		}
+		if _, exists := raw["access_mode"]; exists {
+			mode := readString(raw["access_mode"])
+			if mode == "" {
+				return nil, false, fmt.Errorf("access_mode must be non-empty when supplied in update patch")
+			}
+			out["access_mode"] = mode
+		}
+	case KindFloatingIP:
+		wlTarget := readString(raw["workload_id"])
+		if wlTarget == "" {
+			wlTarget = target
+		}
+		if !floatingIPTargetExists(tctx, target, wlTarget) {
+			return nil, false, fmt.Errorf("update floating_ip %q requires existing workload or floating IP in tenant_context", target)
+		}
+		if _, exists := raw["nic_name"]; exists {
+			nicName := readString(raw["nic_name"])
+			if nicName == "" {
+				return nil, false, fmt.Errorf("nic_name must be non-empty")
+			}
+			out["nic_name"] = nicName
+		}
+		if _, exists := raw["workload_id"]; exists {
+			out["workload_id"] = wlTarget
+		}
+		if _, exists := raw["floating_ip"]; exists {
+			fip := readString(raw["floating_ip"])
+			if _, err := netip.ParseAddr(fip); err != nil {
+				return nil, false, fmt.Errorf("invalid floating_ip %q: %w", fip, err)
+			}
+			out["floating_ip"] = fip
+		}
+	}
+
+	if len(out) == 0 {
+		return nil, false, fmt.Errorf("update %s %q must explicitly change at least one field", kind, target)
+	}
+	return out, partialNIC, nil
+}
+
+func sanitizeWorkloadCreateSpec(
+	kind string,
 	raw map[string]any,
 	tctx *TenantContext,
 ) (map[string]any, error) {
@@ -239,47 +434,11 @@ func sanitizeWorkloadSpec(
 	vcpuDefault := 2
 	memDefault := 4096
 	imgDefault := "ubuntu-24.04-cloudimg"
-	nodeDefault := ""
-	var existingNICs []map[string]any
 
 	if kind == KindPod {
 		vcpuDefault = 1
 		memDefault = 1024
 		imgDefault = "ghcr.io/ark-cloud-os/workload:latest"
-	}
-
-	if action == ActionUpdate {
-		existing := findWorkloadContext(tctx, target)
-		if existing == nil || existing.VCPU <= 0 || existing.MemoryMiB <= 0 || strings.TrimSpace(existing.ImageRef) == "" {
-			return nil, fmt.Errorf("update workload %q requires complete existing spec in tenant_context", target)
-		}
-		vcpuDefault = existing.VCPU
-		memDefault = existing.MemoryMiB
-		imgDefault = existing.ImageRef
-		nodeDefault = existing.NodeName
-		for _, n := range existing.NICs {
-			entry := map[string]any{
-				"nic_name":  n.NICName,
-				"subnet_id": n.SubnetID,
-			}
-			if n.IPAddress != "" {
-				entry["ip_address"] = n.IPAddress
-			}
-			if n.VLANID > 0 {
-				entry["vlan_id"] = int(n.VLANID)
-			}
-			if n.FloatingIP != "" {
-				entry["floating_ip"] = n.FloatingIP
-			}
-			existingNICs = append(existingNICs, entry)
-		}
-		if len(existingNICs) == 0 && existing.SubnetID != "" {
-			nic := map[string]any{"nic_name": "eth0", "subnet_id": existing.SubnetID}
-			if existing.IPAddress != "" {
-				nic["ip_address"] = existing.IPAddress
-			}
-			existingNICs = []map[string]any{nic}
-		}
 	}
 
 	vcpu, ok := readPositiveInt(raw["vcpu"])
@@ -301,9 +460,6 @@ func sanitizeWorkloadSpec(
 		img = imgDefault
 	}
 	nodeName := readString(raw["node_name"])
-	if nodeName == "" {
-		nodeName = nodeDefault
-	}
 
 	out["vcpu"] = vcpu
 	out["memory_mib"] = mem
@@ -320,10 +476,6 @@ func sanitizeWorkloadSpec(
 		if len(nics) > 0 {
 			out["nics"] = nics
 		}
-	} else if action == ActionUpdate {
-		if len(existingNICs) > 0 {
-			out["nics"] = existingNICs
-		}
 	} else if nics, err := sanitizeNICs(nil, tctx); err != nil {
 		return nil, err
 	} else if len(nics) > 0 {
@@ -332,23 +484,11 @@ func sanitizeWorkloadSpec(
 	return out, nil
 }
 
-func sanitizeSubnetSpec(action, target string, raw map[string]any, tctx *TenantContext) (map[string]any, error) {
+func sanitizeSubnetCreateSpec(raw map[string]any, tctx *TenantContext) (map[string]any, error) {
 	out := map[string]any{}
-	var existing *SubnetContext
-	if action == ActionUpdate {
-		existing = findSubnetContext(tctx, target)
-		if existing == nil || existing.CIDRBlock == "" {
-			return nil, fmt.Errorf("update subnet %q requires existing subnet in tenant_context", target)
-		}
-	}
-
 	cidr := readString(raw["cidr_block"])
 	if cidr == "" {
-		if existing != nil {
-			cidr = existing.CIDRBlock
-		} else {
-			cidr = "10.100.1.0/24"
-		}
+		cidr = "10.100.1.0/24"
 	}
 	prefix, err := netip.ParsePrefix(cidr)
 	if err != nil {
@@ -356,20 +496,12 @@ func sanitizeSubnetSpec(action, target string, raw map[string]any, tctx *TenantC
 	}
 	vpcID := readString(raw["vpc_id"])
 	if vpcID == "" {
-		if existing != nil && existing.VPCID != "" {
-			vpcID = existing.VPCID
-		} else {
-			vpcID = defaultVPCID(tctx)
-		}
+		vpcID = defaultVPCID(tctx)
 	}
 	out["vpc_id"] = vpcID
 	out["cidr_block"] = cidr
 
-	gw := readString(raw["gateway_ip"])
-	if gw == "" && existing != nil {
-		gw = existing.GatewayIP
-	}
-	if gw != "" {
+	if gw := readString(raw["gateway_ip"]); gw != "" {
 		addr, err := netip.ParseAddr(gw)
 		if err != nil || !prefix.Contains(addr) {
 			return nil, fmt.Errorf("gateway_ip %q must belong to %s", gw, cidr)
@@ -384,8 +516,6 @@ func sanitizeSubnetSpec(action, target string, raw map[string]any, tctx *TenantC
 		out["vlan_id"] = vlan
 	} else if _, exists := raw["vlan_id"]; exists {
 		return nil, fmt.Errorf("vlan_id must be between 1 and 4094")
-	} else if existing != nil && existing.VLANID > 0 {
-		out["vlan_id"] = int(existing.VLANID)
 	}
 
 	if rawNat, exists := raw["nat_outgoing"]; exists {
@@ -455,6 +585,9 @@ func sanitizeNICs(raw any, tctx *TenantContext) ([]map[string]any, error) {
 				return nil, fmt.Errorf("nic %s vlan_id must be between 1 and 4094", nicName)
 			}
 			entry["vlan_id"] = vlan
+		}
+		if mac := readString(m["mac_address"]); mac != "" {
+			entry["mac_address"] = mac
 		}
 		out = append(out, entry)
 	}

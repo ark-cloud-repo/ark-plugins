@@ -25,11 +25,12 @@ const (
 	EngineSourceGemini                = "DECISION_ENGINE_SOURCE_GEMINI"
 	EngineSourceDeterministicFallback = "DECISION_ENGINE_SOURCE_DETERMINISTIC_FALLBACK"
 
-	DefaultGeminiModel     = "gemini-3.5-flash-lite"
-	DefaultGeminiBaseURL   = "https://generativelanguage.googleapis.com"
-	DefaultGeminiTimeoutMs = 8000
-	DefaultMaxBodyBytes    = 65536
-	DefaultMaxConcurrent   = 4
+	DefaultGeminiModel       = "gemini-3.5-flash-lite"
+	DefaultGeminiBaseURL     = "https://generativelanguage.googleapis.com"
+	DefaultGeminiTimeoutMs   = 8000
+	DefaultMaxBodyBytes      = 65536
+	DefaultMaxConcurrent     = 4
+	DefaultBodyReadTimeoutMs = 5000
 )
 
 type VPCContext struct {
@@ -52,22 +53,35 @@ type NICContext struct {
 	NICName    string `json:"nic_name"`
 	SubnetID   string `json:"subnet_id"`
 	IPAddress  string `json:"ip_address,omitempty"`
+	MACAddress string `json:"mac_address,omitempty"`
 	VLANID     uint32 `json:"vlan_id,omitempty"`
 	FloatingIP string `json:"floating_ip,omitempty"`
 }
 
+type VolumeContext struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	PoolName   string `json:"pool_name,omitempty"`
+	SizeGiB    int    `json:"size_gib,omitempty"`
+	MountPath  string `json:"mount_path,omitempty"`
+	Bootable   bool   `json:"bootable,omitempty"`
+	AccessMode string `json:"access_mode,omitempty"`
+}
+
 type WorkloadContext struct {
-	ID        string       `json:"id"`
-	Name      string       `json:"name"`
-	Kind      string       `json:"kind"`
-	VCPU      int          `json:"vcpu,omitempty"`
-	MemoryMiB int          `json:"memory_mib,omitempty"`
-	ImageRef  string       `json:"image_ref,omitempty"`
-	NodeName  string       `json:"node_name,omitempty"`
-	SubnetID  string       `json:"subnet_id,omitempty"`
-	IPAddress string       `json:"ip_address,omitempty"`
-	NICs      []NICContext `json:"nics,omitempty"`
-	Status    string       `json:"status,omitempty"`
+	ID         string          `json:"id"`
+	Name       string          `json:"name"`
+	Kind       string          `json:"kind"`
+	VCPU       int             `json:"vcpu,omitempty"`
+	MemoryMiB  int             `json:"memory_mib,omitempty"`
+	ImageRef   string          `json:"image_ref,omitempty"`
+	GPUProfile string          `json:"gpu_profile,omitempty"`
+	NodeName   string          `json:"node_name,omitempty"`
+	SubnetID   string          `json:"subnet_id,omitempty"`
+	IPAddress  string          `json:"ip_address,omitempty"`
+	NICs       []NICContext    `json:"nics,omitempty"`
+	Volumes    []VolumeContext `json:"volumes,omitempty"`
+	Status     string          `json:"status,omitempty"`
 }
 
 type StoragePoolContext struct {
@@ -80,6 +94,7 @@ type TenantContext struct {
 	VPCs         []VPCContext         `json:"vpcs,omitempty"`
 	Subnets      []SubnetContext      `json:"subnets,omitempty"`
 	Workloads    []WorkloadContext    `json:"workloads,omitempty"`
+	Volumes      []VolumeContext      `json:"volumes,omitempty"`
 	StoragePools []StoragePoolContext `json:"storage_pools,omitempty"`
 	AllocatedIPs []string             `json:"allocated_ips,omitempty"`
 }
@@ -92,6 +107,7 @@ type Config struct {
 	AllowedHosts           []string
 	AllowLocalTestEndpoint bool
 	Timeout                time.Duration
+	BodyReadTimeout        time.Duration
 	MaxBodyBytes           int64
 	MaxConcurrent          int
 	HTTPClient             *http.Client
@@ -136,15 +152,22 @@ func ConfigFromEnv() Config {
 			maxConc = parsed
 		}
 	}
+	bodyReadMs := DefaultBodyReadTimeoutMs
+	if raw := strings.TrimSpace(os.Getenv("MCP_BODY_READ_TIMEOUT_MS")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			bodyReadMs = parsed
+		}
+	}
 	return Config{
-		APIKey:        strings.TrimSpace(os.Getenv("GEMINI_API_KEY")),
-		AuthToken:     strings.TrimSpace(os.Getenv("JEV_MCP_AUTH_TOKEN")),
-		Model:         model,
-		BaseURL:       strings.TrimRight(baseURL, "/"),
-		AllowedHosts:  allowedHosts,
-		Timeout:       time.Duration(timeoutMs) * time.Millisecond,
-		MaxBodyBytes:  maxBody,
-		MaxConcurrent: maxConc,
+		APIKey:          strings.TrimSpace(os.Getenv("GEMINI_API_KEY")),
+		AuthToken:       strings.TrimSpace(os.Getenv("JEV_MCP_AUTH_TOKEN")),
+		Model:           model,
+		BaseURL:         strings.TrimRight(baseURL, "/"),
+		AllowedHosts:    allowedHosts,
+		Timeout:         time.Duration(timeoutMs) * time.Millisecond,
+		BodyReadTimeout: time.Duration(bodyReadMs) * time.Millisecond,
+		MaxBodyBytes:    maxBody,
+		MaxConcurrent:   maxConc,
 	}
 }
 
@@ -155,12 +178,14 @@ type CompileInput struct {
 }
 
 type TransactionOperation struct {
-	OperationID string         `json:"operation_id"`
-	Action      string         `json:"action"`
-	Kind        string         `json:"kind"`
-	TenantID    string         `json:"tenant_id"`
-	TargetName  string         `json:"target_name"`
-	Spec        map[string]any `json:"spec"`
+	OperationID      string         `json:"operation_id"`
+	Action           string         `json:"action"`
+	Kind             string         `json:"kind"`
+	TenantID         string         `json:"tenant_id"`
+	TargetName       string         `json:"target_name"`
+	Spec             map[string]any `json:"spec"`
+	PartialNicRewire bool           `json:"partial_nic_rewire,omitempty"`
+	PatchUpdate      bool           `json:"patch_update,omitempty"`
 }
 
 type GhostResourceDiff struct {

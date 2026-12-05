@@ -5,8 +5,11 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
+	"os"
 	"strings"
+	"time"
 )
 
 type rpcRequest struct {
@@ -61,6 +64,10 @@ func NewHandlerWithConfig(defaultTenant string, cfg Config) http.Handler {
 	if maxConc <= 0 {
 		maxConc = DefaultMaxConcurrent
 	}
+	bodyTimeout := cfg.BodyReadTimeout
+	if bodyTimeout <= 0 {
+		bodyTimeout = DefaultBodyReadTimeoutMs * time.Millisecond
+	}
 	sem := make(chan struct{}, maxConc)
 
 	mux := http.NewServeMux()
@@ -81,15 +88,40 @@ func NewHandlerWithConfig(defaultTenant string, cfg Config) http.Handler {
 			return
 		}
 
+		select {
+		case sem <- struct{}{}:
+			defer func() { <-sem }()
+		default:
+			writeJSON(w, http.StatusTooManyRequests, rpcResponse{
+				JSONRPC: "2.0",
+				ID:      nil,
+				Error:   &rpcError{Code: -32002, Message: "too many concurrent compile requests"},
+			})
+			return
+		}
+
+		rc := http.NewResponseController(w)
+		_ = rc.SetReadDeadline(time.Now().Add(bodyTimeout))
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		var req rpcRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		err := json.NewDecoder(r.Body).Decode(&req)
+		_ = rc.SetReadDeadline(time.Time{})
+		if err != nil {
 			var maxErr *http.MaxBytesError
+			var netErr net.Error
 			if errors.As(err, &maxErr) {
 				writeJSON(w, http.StatusRequestEntityTooLarge, rpcResponse{
 					JSONRPC: "2.0",
 					ID:      nil,
 					Error:   &rpcError{Code: -32600, Message: "request body exceeds size limit"},
+				})
+				return
+			}
+			if (errors.As(err, &netErr) && netErr.Timeout()) || errors.Is(err, os.ErrDeadlineExceeded) {
+				writeJSON(w, http.StatusRequestTimeout, rpcResponse{
+					JSONRPC: "2.0",
+					ID:      nil,
+					Error:   &rpcError{Code: -32003, Message: "request body read timeout"},
 				})
 				return
 			}
@@ -136,17 +168,6 @@ func NewHandlerWithConfig(defaultTenant string, cfg Config) http.Handler {
 				},
 			})
 		case "tools/call":
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			default:
-				writeJSON(w, http.StatusTooManyRequests, rpcResponse{
-					JSONRPC: "2.0",
-					ID:      req.ID,
-					Error:   &rpcError{Code: -32002, Message: "too many concurrent compile requests"},
-				})
-				return
-			}
 			handleToolCall(r.Context(), w, req, defaultTenant, cfg)
 		default:
 			writeJSON(w, http.StatusOK, rpcResponse{

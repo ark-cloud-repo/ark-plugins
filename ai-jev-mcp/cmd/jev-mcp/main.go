@@ -24,6 +24,9 @@ func main() {
 		Addr:              *addr,
 		Handler:           compiler.NewHandlerWithConfig(*defaultTenant, cfg),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	sigCh := make(chan os.Signal, 1)

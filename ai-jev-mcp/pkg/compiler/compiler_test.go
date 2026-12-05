@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -500,13 +501,13 @@ func TestDeterministicSubnetRefAndSafeUpdateMerge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resize update failed: %v", err)
 	}
-	spec := updTx.Operations[0].Spec
-	if spec["vcpu"] != 4 || spec["memory_mib"] != 16384 || spec["image_ref"] != "debian:12-custom" || spec["node_name"] != "ark-node-02" {
-		t.Fatalf("update did not preserve existing workload spec: %+v", spec)
+	updOp := updTx.Operations[0]
+	if !updOp.PatchUpdate || updOp.PartialNicRewire {
+		t.Fatalf("expected patch_update=true partial_nic_rewire=false, got %+v", updOp)
 	}
-	updNICs := spec["nics"].([]map[string]any)
-	if len(updNICs) != 1 || updNICs[0]["subnet_id"] != "sub-blue" || updNICs[0]["ip_address"] != "10.20.2.15" {
-		t.Fatalf("update did not preserve existing NICs: %+v", updNICs)
+	spec := updOp.Spec
+	if spec["vcpu"] != 4 || len(spec) != 1 {
+		t.Fatalf("expected patch-only update with only vcpu=4, got %+v", spec)
 	}
 
 	if _, err := CompileWithContext(context.Background(), CompileInput{
@@ -515,6 +516,181 @@ func TestDeterministicSubnetRefAndSafeUpdateMerge(t *testing.T) {
 		TenantContext: tctx,
 	}, Config{}); err == nil {
 		t.Fatal("expected error updating unknown VM without existing spec")
+	}
+}
+
+func TestPatchOnlyUpdatePreservesMultiNICVolumeGPUAndRejectsCreateDefaults(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs:     []VPCContext{{ID: "vpc-prod", Name: "vpc-prod", CIDRBlock: "10.20.0.0/16"}},
+		Subnets: []SubnetContext{
+			{ID: "sub-red", VPCID: "vpc-prod", Name: "red", CIDRBlock: "10.20.1.0/24", GatewayIP: "10.20.1.1"},
+			{ID: "sub-blue", VPCID: "vpc-prod", Name: "blue", CIDRBlock: "10.20.2.0/24", GatewayIP: "10.20.2.1"},
+		},
+		StoragePools: []StoragePoolContext{{Name: "first-pool"}},
+		Volumes:      []VolumeContext{{ID: "vol-data", Name: "vol-data", PoolName: "second-pool", SizeGiB: 40}},
+		Workloads: []WorkloadContext{
+			{
+				ID:         "gpu-vm",
+				Name:       "gpu-vm",
+				Kind:       "WORKLOAD_KIND_VM",
+				VCPU:       8,
+				MemoryMiB:  32768,
+				ImageRef:   "custom-gpu:v1",
+				GPUProfile: "nvidia-l40s",
+				NodeName:   "ark-node-03",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "sub-red", IPAddress: "10.20.1.10", MACAddress: "52:54:00:aa:bb:01"},
+					{NICName: "eth1", SubnetID: "sub-blue", IPAddress: "10.20.2.20", MACAddress: "52:54:00:aa:bb:02"},
+				},
+				Volumes: []VolumeContext{
+					{ID: "root-disk", Name: "root-disk", PoolName: "nvme-pool", SizeGiB: 100, Bootable: true},
+				},
+			},
+		},
+	}
+
+	cpuPatch, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "resize vm gpu-vm to 16 vcpu",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{})
+	if err != nil {
+		t.Fatalf("cpu resize patch error: %v", err)
+	}
+	if !cpuPatch.Operations[0].PatchUpdate || cpuPatch.Operations[0].PartialNicRewire {
+		t.Fatalf("unexpected flags on cpu resize: %+v", cpuPatch.Operations[0])
+	}
+	if len(cpuPatch.Operations[0].Spec) != 1 || cpuPatch.Operations[0].Spec["vcpu"] != 16 {
+		t.Fatalf("cpu resize must emit only vcpu patch, got %+v", cpuPatch.Operations[0].Spec)
+	}
+	for _, forbidden := range []string{"nics", "volumes", "gpu_profile", "image_ref"} {
+		if _, exists := cpuPatch.Operations[0].Spec[forbidden]; exists {
+			t.Fatalf("patch update must not emit untouched field %s: %+v", forbidden, cpuPatch.Operations[0].Spec)
+		}
+	}
+
+	nicPatch, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "update vm gpu-vm eth0 to subnet blue",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{})
+	if err != nil {
+		t.Fatalf("nic patch error: %v", err)
+	}
+	nicOp := nicPatch.Operations[0]
+	if !nicOp.PatchUpdate || !nicOp.PartialNicRewire {
+		t.Fatalf("expected patch_update=true partial_nic_rewire=true, got %+v", nicOp)
+	}
+	patchedNICs, _ := nicOp.Spec["nics"].([]map[string]any)
+	if len(patchedNICs) != 1 || patchedNICs[0]["nic_name"] != "eth0" || patchedNICs[0]["subnet_id"] != "sub-blue" {
+		t.Fatalf("expected single eth0 patch to sub-blue, got %+v", nicOp.Spec["nics"])
+	}
+
+	volPatch, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "resize volume vol-data to 80gb",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{})
+	if err != nil {
+		t.Fatalf("volume resize patch error: %v", err)
+	}
+	if !volPatch.Operations[0].PatchUpdate {
+		t.Fatalf("expected patch_update=true on volume update")
+	}
+	if volPatch.Operations[0].Spec["size_gib"] != 80 {
+		t.Fatalf("expected size_gib=80, got %+v", volPatch.Operations[0].Spec)
+	}
+	if _, hasPool := volPatch.Operations[0].Spec["pool_name"]; hasPool {
+		t.Fatalf("volume size update must not inject CREATE default pool_name: %+v", volPatch.Operations[0].Spec)
+	}
+
+	if _, err := ValidateDecisionOutput(CompileInput{TenantID: "prod-core", TenantContext: tctx}, []TransactionOperation{
+		{Action: ActionUpdate, Kind: KindVolume, TargetName: "unknown-vol", Spec: map[string]any{"size_gib": 50}},
+	}); err == nil {
+		t.Fatal("expected unknown volume update rejection")
+	}
+
+	vpcPatch, err := ValidateDecisionOutput(CompileInput{TenantID: "prod-core", TenantContext: tctx}, []TransactionOperation{
+		{Action: ActionUpdate, Kind: KindVPC, TargetName: "vpc-prod", Spec: map[string]any{"mtu": 1500}},
+	})
+	if err != nil {
+		t.Fatalf("vpc mtu patch failed: %v", err)
+	}
+	if _, hasCIDR := vpcPatch[0].Spec["cidr_block"]; hasCIDR {
+		t.Fatalf("vpc mtu update must not inject default cidr_block: %+v", vpcPatch[0].Spec)
+	}
+
+	if _, err := ValidateDecisionOutput(CompileInput{TenantID: "prod-core", TenantContext: tctx}, []TransactionOperation{
+		{Action: ActionUpdate, Kind: KindVPC, TargetName: "vpc-prod", Spec: map[string]any{}},
+	}); err == nil {
+		t.Fatal("expected empty vpc update patch rejection")
+	}
+}
+
+func TestMCPBodyReadTimeoutAndConcurrencyBeforeBodyRead(t *testing.T) {
+	h := NewHandlerWithConfig("default", Config{
+		AuthToken:       "tok",
+		BodyReadTimeout: 100 * time.Millisecond,
+		MaxConcurrent:   1,
+	})
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+
+	slowStart := time.Now()
+	pr, pw := io.Pipe()
+
+	slowReq, err := http.NewRequest(http.MethodPost, srv.URL+"/mcp", pr)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	slowReq.Header.Set("Authorization", "Bearer tok")
+	slowReq.Header.Set("Content-Type", "application/json")
+	slowReq.ContentLength = -1
+
+	type respResult struct {
+		status int
+		err    error
+	}
+	slowDone := make(chan respResult, 1)
+	go func() {
+		resp, reqErr := srv.Client().Do(slowReq)
+		if reqErr != nil {
+			slowDone <- respResult{err: reqErr}
+			return
+		}
+		_ = resp.Body.Close()
+		slowDone <- respResult{status: resp.StatusCode}
+	}()
+
+	_, _ = io.WriteString(pw, `{"jsonrpc":"2.0"`)
+	time.Sleep(25 * time.Millisecond)
+
+	secondReq, err := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`))
+	if err != nil {
+		t.Fatalf("NewRequest second: %v", err)
+	}
+	secondReq.Header.Set("Authorization", "Bearer tok")
+	secondReq.Header.Set("Content-Type", "application/json")
+	secondResp, err := srv.Client().Do(secondReq)
+	if err != nil {
+		t.Fatalf("second request failed: %v", err)
+	}
+	_ = secondResp.Body.Close()
+	if secondResp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 before stalled body read while semaphore occupied, got %d", secondResp.StatusCode)
+	}
+
+	slowRes := <-slowDone
+	_ = pw.Close()
+	if slowRes.err != nil {
+		t.Fatalf("slow request transport err: %v", slowRes.err)
+	}
+	if slowRes.status != http.StatusRequestTimeout {
+		t.Fatalf("expected 408 on stalled request body, got %d", slowRes.status)
+	}
+	if elapsed := time.Since(slowStart); elapsed > 2*time.Second {
+		t.Fatalf("body read timeout took too long: %s", elapsed)
 	}
 }
 

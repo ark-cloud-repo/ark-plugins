@@ -18,6 +18,8 @@ var (
 	reMemGiB      = regexp.MustCompile(`(?i)\b(\d+)\s*(?:gb|gib|g)\s*(?:ram|mem|memory)?\b`)
 	reSizeGiB     = regexp.MustCompile(`(?i)\b(\d+)\s*(?:gb|gib)\b`)
 	reVLAN        = regexp.MustCompile(`(?i)\bvlan\s*(\d{1,4})\b`)
+	reMTU         = regexp.MustCompile(`(?i)\bmtu\s*(\d{3,5})\b`)
+	reNICName     = regexp.MustCompile(`(?i)\b(eth\d+)\b`)
 	reSplitConj   = regexp.MustCompile(`(?i)\s*(?:;|&&|\bthen\b|\band\b|,|\s+그리고\s+|\s+하고\s+)\s*`)
 	reSubnetRefEN = regexp.MustCompile(`(?i)\b(?:in|on|under|into|to|within|using)\s+(?:the\s+)?subnet\s+([a-z0-9][a-z0-9-]{0,62})\b`)
 	reSubnetRefKO = regexp.MustCompile(`(?i)서브넷\s+([a-z0-9][a-z0-9-]{0,62})\s*(?:에|에서|으로|로)|([a-z0-9][a-z0-9-]{0,62})\s*서브넷\s*(?:에|에서|으로|로)`)
@@ -192,13 +194,16 @@ func compileClauseWithContext(
 		refs.lastSubCIDR = cidr
 	}
 
+	_, hasNICsPatch := spec["nics"]
 	return TransactionOperation{
-		OperationID: fmt.Sprintf("jev-op-%02d", index),
-		Action:      action,
-		Kind:        kind,
-		TenantID:    tenant,
-		TargetName:  target,
-		Spec:        spec,
+		OperationID:      fmt.Sprintf("jev-op-%02d", index),
+		Action:           action,
+		Kind:             kind,
+		TenantID:         tenant,
+		TargetName:       target,
+		Spec:             spec,
+		PartialNicRewire: action == ActionUpdate && hasNICsPatch,
+		PatchUpdate:      action == ActionUpdate,
 	}, nil
 }
 
@@ -393,8 +398,8 @@ func buildUpdateSpec(
 	switch kind {
 	case KindVirtualMachine, KindPod:
 		wl := findWorkloadContext(tctx, target)
-		if wl == nil || wl.VCPU <= 0 || wl.MemoryMiB <= 0 || strings.TrimSpace(wl.ImageRef) == "" {
-			return nil, fmt.Errorf("cannot update %s %q: complete existing workload spec missing from tenant_context", kind, target)
+		if wl == nil {
+			return nil, fmt.Errorf("cannot update %s %q: workload not found in tenant_context", kind, target)
 		}
 		if m := reVCPU.FindStringSubmatch(clause); len(m) == 2 {
 			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
@@ -411,7 +416,11 @@ func buildUpdateSpec(
 			if err != nil {
 				return nil, err
 			}
-			nic := map[string]any{"nic_name": "eth0", "subnet_id": subID}
+			nicName := "eth0"
+			if m := reNICName.FindStringSubmatch(clause); len(m) == 2 {
+				nicName = strings.ToLower(m[1])
+			}
+			nic := map[string]any{"nic_name": nicName, "subnet_id": subID}
 			if ip := pickClauseIP(clause); ip != "" {
 				nic["ip_address"] = ip
 				usedIPs[ip] = true
@@ -420,6 +429,18 @@ func buildUpdateSpec(
 				usedIPs[ip] = true
 			}
 			spec["nics"] = []map[string]any{nic}
+		}
+	case KindVPC:
+		if findVPCContext(tctx, target) == nil {
+			return nil, fmt.Errorf("cannot update vpc %q: not found in tenant_context", target)
+		}
+		if m := reCIDR.FindStringSubmatch(clause); len(m) == 2 {
+			spec["cidr_block"] = m[1]
+		}
+		if m := reMTU.FindStringSubmatch(clause); len(m) == 2 {
+			if mtu, err := strconv.Atoi(m[1]); err == nil && mtu > 0 {
+				spec["mtu"] = mtu
+			}
 		}
 	case KindSubnet:
 		sub := findSubnetContext(tctx, target)
@@ -438,11 +459,24 @@ func buildUpdateSpec(
 			spec["nat_outgoing"] = false
 		}
 	case KindVolume:
+		if findVolumeContext(tctx, target) == nil {
+			return nil, fmt.Errorf("cannot update volume %q: not found in tenant_context", target)
+		}
 		if m := reSizeGiB.FindStringSubmatch(clause); len(m) == 2 {
 			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
 				spec["size_gib"] = n
 			}
 		}
+	case KindFloatingIP:
+		if !floatingIPTargetExists(tctx, target, target) {
+			return nil, fmt.Errorf("cannot update floating_ip %q: not found in tenant_context", target)
+		}
+		if ip := pickClauseIP(clause); ip != "" {
+			spec["floating_ip"] = ip
+		}
+	}
+	if len(spec) == 0 {
+		return nil, fmt.Errorf("cannot update %s %q: no patch fields parsed", kind, target)
 	}
 	return spec, nil
 }
@@ -522,6 +556,57 @@ func findSubnetContext(tctx *TenantContext, target string) *SubnetContext {
 		}
 	}
 	return nil
+}
+
+func findVPCContext(tctx *TenantContext, target string) *VPCContext {
+	if tctx == nil {
+		return nil
+	}
+	for i := range tctx.VPCs {
+		v := &tctx.VPCs[i]
+		if strings.EqualFold(v.ID, target) || strings.EqualFold(v.Name, target) {
+			return v
+		}
+	}
+	return nil
+}
+
+func findVolumeContext(tctx *TenantContext, target string) *VolumeContext {
+	if tctx == nil {
+		return nil
+	}
+	for i := range tctx.Volumes {
+		v := &tctx.Volumes[i]
+		if strings.EqualFold(v.ID, target) || strings.EqualFold(v.Name, target) {
+			return v
+		}
+	}
+	for i := range tctx.Workloads {
+		for j := range tctx.Workloads[i].Volumes {
+			v := &tctx.Workloads[i].Volumes[j]
+			if strings.EqualFold(v.ID, target) || strings.EqualFold(v.Name, target) {
+				return v
+			}
+		}
+	}
+	return nil
+}
+
+func floatingIPTargetExists(tctx *TenantContext, target, workloadTarget string) bool {
+	if tctx == nil {
+		return false
+	}
+	if findWorkloadContext(tctx, workloadTarget) != nil {
+		return true
+	}
+	for _, w := range tctx.Workloads {
+		for _, nic := range w.NICs {
+			if strings.EqualFold(nic.FloatingIP, target) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func pickClauseIP(clause string) string {
