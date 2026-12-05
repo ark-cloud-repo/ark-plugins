@@ -210,7 +210,7 @@ func TestValidatePluginManifestsAgainstSchema(t *testing.T) {
 			id:           "ai-jev-mcp",
 			routePath:    "/extensions/jev-assistant",
 			targetDomain: "workload",
-			version:      "0.5.0",
+			version:      "0.6.0",
 		},
 	}
 
@@ -301,8 +301,8 @@ func TestParseHelmChartsAndValues(t *testing.T) {
 		},
 		{
 			plugin:    "ai-jev-mcp",
-			version:   "0.5.0",
-			templates: []string{"deployment.yaml", "service.yaml"},
+			version:   "0.6.0",
+			templates: []string{"deployment.yaml", "service.yaml", "networkpolicy.yaml"},
 		},
 	}
 

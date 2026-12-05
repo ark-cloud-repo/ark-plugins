@@ -27,13 +27,13 @@ type geminiPart struct {
 }
 
 type geminiGenerationConfig struct {
-	Temperature      float64        `json:"temperature"`
 	ResponseMimeType string         `json:"responseMimeType"`
 	ResponseSchema   map[string]any `json:"responseSchema"`
 }
 
 type geminiGenerateResponse struct {
-	Candidates []struct {
+	ModelVersion string `json:"modelVersion,omitempty"`
+	Candidates   []struct {
 		Content struct {
 			Parts []geminiPart `json:"parts"`
 		} `json:"content"`
@@ -51,6 +51,31 @@ type geminiDecisionPayload struct {
 	Operations      []TransactionOperation `json:"operations"`
 }
 
+func validateGeminiBaseURL(baseURL string, cfg Config) error {
+	parsed, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || parsed.Host == "" || parsed.User != nil {
+		return fmt.Errorf("invalid GEMINI_BASE_URL")
+	}
+	host := strings.ToLower(parsed.Hostname())
+	scheme := strings.ToLower(parsed.Scheme)
+	if cfg.AllowLocalTestEndpoint && (host == "127.0.0.1" || host == "localhost") && (scheme == "http" || scheme == "https") {
+		return nil
+	}
+	if scheme != "https" {
+		return fmt.Errorf("GEMINI_BASE_URL must use https")
+	}
+	allowed := cfg.AllowedHosts
+	if len(allowed) == 0 {
+		allowed = []string{"generativelanguage.googleapis.com"}
+	}
+	for _, a := range allowed {
+		if strings.ToLower(strings.TrimSpace(a)) == host {
+			return nil
+		}
+	}
+	return fmt.Errorf("GEMINI_BASE_URL host %q not in allowlist", host)
+}
+
 func compileWithGemini(ctx context.Context, input CompileInput, cfg Config) (TransactionRequest, error) {
 	timeout := cfg.Timeout
 	if timeout <= 0 {
@@ -59,11 +84,6 @@ func compileWithGemini(ctx context.Context, input CompileInput, cfg Config) (Tra
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	client := cfg.HTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: timeout}
-	}
-
 	model := strings.TrimSpace(cfg.Model)
 	if model == "" {
 		model = DefaultGeminiModel
@@ -71,6 +91,20 @@ func compileWithGemini(ctx context.Context, input CompileInput, cfg Config) (Tra
 	baseURL := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	if baseURL == "" {
 		baseURL = DefaultGeminiBaseURL
+	}
+	if err := validateGeminiBaseURL(baseURL, cfg); err != nil {
+		return TransactionRequest{}, err
+	}
+
+	var clientCopy http.Client
+	if cfg.HTTPClient != nil {
+		clientCopy = *cfg.HTTPClient
+	}
+	if clientCopy.Timeout <= 0 {
+		clientCopy.Timeout = timeout
+	}
+	clientCopy.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
 	}
 
 	endpoint := fmt.Sprintf("%s/v1beta/models/%s:generateContent", baseURL, url.PathEscape(model))
@@ -90,7 +124,6 @@ func compileWithGemini(ctx context.Context, input CompileInput, cfg Config) (Tra
 			},
 		},
 		GenerationConfig: geminiGenerationConfig{
-			Temperature:      0.1,
 			ResponseMimeType: "application/json",
 			ResponseSchema:   geminiResponseSchema(),
 		},
@@ -108,7 +141,7 @@ func compileWithGemini(ctx context.Context, input CompileInput, cfg Config) (Tra
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-goog-api-key", cfg.APIKey)
 
-	resp, err := client.Do(req)
+	resp, err := clientCopy.Do(req)
 	if err != nil {
 		return TransactionRequest{}, fmt.Errorf("gemini transport failed")
 	}
@@ -117,6 +150,9 @@ func compileWithGemini(ctx context.Context, input CompileInput, cfg Config) (Tra
 	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return TransactionRequest{}, fmt.Errorf("read gemini response")
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return TransactionRequest{}, fmt.Errorf("gemini redirect blocked (status %d)", resp.StatusCode)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return TransactionRequest{}, fmt.Errorf("gemini returned status %d", resp.StatusCode)
@@ -144,13 +180,18 @@ func compileWithGemini(ctx context.Context, input CompileInput, cfg Config) (Tra
 		return TransactionRequest{}, fmt.Errorf("schema guard rejected decision: %w", err)
 	}
 
+	recordedModel := strings.TrimSpace(genResp.ModelVersion)
+	if recordedModel == "" {
+		recordedModel = model
+	}
+
 	return BuildStagedTransaction(
 		input.Prompt,
 		ops,
 		decision.DecisionSummary,
 		decision.ReasoningTags,
 		EngineSourceGemini,
-		model,
+		recordedModel,
 		"",
 	), nil
 }

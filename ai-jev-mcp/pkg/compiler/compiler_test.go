@@ -75,7 +75,7 @@ func TestCompileWithGeminiDecisionEngine(t *testing.T) {
 		}
 		decision := map[string]any{
 			"decision_summary": "Deploy API VM on subnet-app with 4 vCPU",
-			"reasoning_tags":   []string{"gemini-2.5-flash", "context-matched"},
+			"reasoning_tags":   []string{"gemini-3.5-flash-lite", "context-matched"},
 			"operations": []map[string]any{
 				{
 					"action":      "OPERATION_ACTION_CREATE",
@@ -100,6 +100,7 @@ func TestCompileWithGeminiDecisionEngine(t *testing.T) {
 		decisionBytes, _ := json.Marshal(decision)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
+			"modelVersion": "gemini-3.5-flash-lite-001",
 			"candidates": []any{
 				map[string]any{
 					"content": map[string]any{
@@ -123,10 +124,11 @@ func TestCompileWithGeminiDecisionEngine(t *testing.T) {
 			},
 		},
 	}, Config{
-		APIKey:  secretKey,
-		Model:   DefaultGeminiModel,
-		BaseURL: srv.URL,
-		Timeout: 2 * time.Second,
+		APIKey:                 secretKey,
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srv.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
 	})
 	if err != nil {
 		t.Fatalf("CompileWithContext error: %v", err)
@@ -137,13 +139,13 @@ func TestCompileWithGeminiDecisionEngine(t *testing.T) {
 	if capturedQuery != "" {
 		t.Fatalf("API key must never appear in query string, got %q", capturedQuery)
 	}
-	if capturedPath != "/v1beta/models/gemini-2.5-flash:generateContent" {
+	if capturedPath != "/v1beta/models/gemini-3.5-flash-lite:generateContent" {
 		t.Fatalf("unexpected gemini path: %s", capturedPath)
 	}
 	if capturedReq.GenerationConfig.ResponseMimeType != "application/json" || capturedReq.GenerationConfig.ResponseSchema == nil {
 		t.Fatal("expected structured JSON responseSchema in Gemini request")
 	}
-	if tx.EngineSource != EngineSourceGemini || tx.ModelID != DefaultGeminiModel {
+	if tx.EngineSource != EngineSourceGemini || tx.ModelID != "gemini-3.5-flash-lite-001" {
 		t.Fatalf("expected Gemini engine metadata, got source=%s model=%s", tx.EngineSource, tx.ModelID)
 	}
 	if tx.Mode != TransactionModeStaged || tx.AutoCommit || !tx.GhostState.StagedOnly || tx.GhostState.AutoCommit || !tx.GhostState.RequiresConfirmation {
@@ -204,10 +206,11 @@ func TestGeminiGuardViolationsAndFailuresTriggerSafeFallback(t *testing.T) {
 					Subnets:  []SubnetContext{{ID: "sub-app", CIDRBlock: "10.20.1.0/24"}},
 				},
 			}, Config{
-				APIKey:  secretKey,
-				Model:   DefaultGeminiModel,
-				BaseURL: srv.URL,
-				Timeout: time.Second,
+				APIKey:                 secretKey,
+				Model:                  DefaultGeminiModel,
+				BaseURL:                srv.URL,
+				AllowLocalTestEndpoint: true,
+				Timeout:                time.Second,
 			})
 			if err != nil {
 				t.Fatalf("expected deterministic fallback instead of error, got %v", err)
@@ -342,5 +345,201 @@ func TestMCPUnknownMethod(t *testing.T) {
 	}
 	if resp.Error == nil || resp.Error.Code != -32601 {
 		t.Fatalf("expected -32601 method not found, got %+v", resp.Error)
+	}
+}
+
+func TestMCPAuthTenantBindingBodyAndConcurrencyLimits(t *testing.T) {
+	unauthWithKey := NewHandlerWithConfig("default", Config{APIKey: "gemini-key"})
+	callReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader([]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)))
+	unauthRec := httptest.NewRecorder()
+	unauthWithKey.ServeHTTP(unauthRec, callReq)
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when APIKey configured without AuthToken, got %d", unauthRec.Code)
+	}
+
+	h := NewHandlerWithConfig("default", Config{
+		AuthToken:     "control-plane-token",
+		MaxBodyBytes:  256,
+		MaxConcurrent: 1,
+	})
+
+	noHdrRec := httptest.NewRecorder()
+	h.ServeHTTP(noHdrRec, httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader([]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))))
+	if noHdrRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without bearer token, got %d", noHdrRec.Code)
+	}
+
+	mismatchReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader([]byte(
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"compile_intent_to_staged_tx","arguments":{"prompt":"create vpc v1","tenant_id":"tenant-a","tenant_context":{"tenant_id":"tenant-b"}}}}`,
+	)))
+	mismatchReq.Header.Set("Authorization", "Bearer control-plane-token")
+	mismatchRec := httptest.NewRecorder()
+	h.ServeHTTP(mismatchRec, mismatchReq)
+	if mismatchRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on tenant_context mismatch, got %d", mismatchRec.Code)
+	}
+
+	oversized := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"compile_intent_to_staged_tx","arguments":{"prompt":"` + strings.Repeat("a", 300) + `"}}}`
+	overReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader([]byte(oversized)))
+	overReq.Header.Set("Authorization", "Bearer control-plane-token")
+	overRec := httptest.NewRecorder()
+	h.ServeHTTP(overRec, overReq)
+	if overRec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 on oversized body, got %d", overRec.Code)
+	}
+}
+
+func TestGeminiBlocksRedirectsAndUnallowlistedBaseURL(t *testing.T) {
+	leakedToEvil := false
+	evilTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-goog-api-key") != "" {
+			leakedToEvil = true
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer evilTarget.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, evilTarget.URL, http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	tx, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:   "create vm safe-vm",
+		TenantID: "prod-core",
+	}, Config{
+		APIKey:                 "secret-key",
+		BaseURL:                redirector.URL,
+		AllowLocalTestEndpoint: true,
+		HTTPClient:             &http.Client{Timeout: time.Second},
+	})
+	if err != nil {
+		t.Fatalf("expected fallback after blocked redirect, got %v", err)
+	}
+	if leakedToEvil {
+		t.Fatal("x-goog-api-key leaked across HTTP redirect")
+	}
+	if tx.EngineSource != EngineSourceDeterministicFallback || !strings.Contains(tx.FallbackReason, "redirect blocked") {
+		t.Fatalf("expected redirect blocked fallback, got source=%s reason=%q", tx.EngineSource, tx.FallbackReason)
+	}
+
+	txHTTP, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:   "create vm safe-http",
+		TenantID: "prod-core",
+	}, Config{
+		APIKey:  "secret-key",
+		BaseURL: "http://evil.example.com",
+	})
+	if err != nil {
+		t.Fatalf("expected fallback on unallowlisted non-HTTPS URL, got %v", err)
+	}
+	if txHTTP.EngineSource != EngineSourceDeterministicFallback || !strings.Contains(txHTTP.FallbackReason, "https") {
+		t.Fatalf("expected https rejection fallback reason, got %+v", txHTTP)
+	}
+}
+
+func TestDeterministicSubnetRefAndSafeUpdateMerge(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs:     []VPCContext{{ID: "vpc-prod", Name: "vpc-prod", CIDRBlock: "10.20.0.0/16"}},
+		Subnets: []SubnetContext{
+			{ID: "sub-red", VPCID: "vpc-prod", Name: "red", CIDRBlock: "10.20.1.0/24", GatewayIP: "10.20.1.1"},
+			{ID: "sub-blue", VPCID: "vpc-prod", Name: "blue", CIDRBlock: "10.20.2.0/24", GatewayIP: "10.20.2.1"},
+		},
+		Workloads: []WorkloadContext{
+			{
+				ID:        "app-01",
+				Name:      "app-01",
+				Kind:      "WORKLOAD_KIND_VM",
+				VCPU:      2,
+				MemoryMiB: 16384,
+				ImageRef:  "debian:12-custom",
+				NodeName:  "ark-node-02",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "sub-blue", IPAddress: "10.20.2.15", VLANID: 30},
+				},
+			},
+		},
+	}
+
+	for _, prompt := range []string{
+		"Create VM app-01 in subnet blue",
+		"서브넷 blue에 VM app-01 생성",
+	} {
+		tx, err := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{})
+		if err != nil {
+			t.Fatalf("%q: unexpected error: %v", prompt, err)
+		}
+		op := tx.Operations[0]
+		if op.Kind != KindVirtualMachine || op.TargetName != "app-01" {
+			t.Fatalf("%q: expected VM app-01, got kind=%s target=%s", prompt, op.Kind, op.TargetName)
+		}
+		nics := op.Spec["nics"].([]map[string]any)
+		if len(nics) != 1 || nics[0]["subnet_id"] != "sub-blue" {
+			t.Fatalf("%q: expected sub-blue binding, got %+v", prompt, nics)
+		}
+	}
+
+	if _, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "Create VM app-99 in subnet missing-net",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{}); err == nil {
+		t.Fatal("expected error for nonexistent referenced subnet")
+	}
+
+	updTx, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "resize vm app-01 to 4 vcpu",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{})
+	if err != nil {
+		t.Fatalf("resize update failed: %v", err)
+	}
+	spec := updTx.Operations[0].Spec
+	if spec["vcpu"] != 4 || spec["memory_mib"] != 16384 || spec["image_ref"] != "debian:12-custom" || spec["node_name"] != "ark-node-02" {
+		t.Fatalf("update did not preserve existing workload spec: %+v", spec)
+	}
+	updNICs := spec["nics"].([]map[string]any)
+	if len(updNICs) != 1 || updNICs[0]["subnet_id"] != "sub-blue" || updNICs[0]["ip_address"] != "10.20.2.15" {
+		t.Fatalf("update did not preserve existing NICs: %+v", updNICs)
+	}
+
+	if _, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "resize vm unknown-vm to 4 vcpu",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{}); err == nil {
+		t.Fatal("expected error updating unknown VM without existing spec")
+	}
+}
+
+func TestSchemaGuardRejectsDuplicateIDsAndInvalidSubnetOrNICFields(t *testing.T) {
+	if _, err := ValidateDecisionOutput(CompileInput{TenantID: "prod"}, []TransactionOperation{
+		{OperationID: "dup", Action: ActionCreate, Kind: KindPod, TargetName: "pod-a"},
+		{OperationID: "dup", Action: ActionCreate, Kind: KindPod, TargetName: "pod-b"},
+	}); err == nil {
+		t.Fatal("expected duplicate operation_id rejection")
+	}
+
+	if _, err := ValidateDecisionOutput(CompileInput{TenantID: "prod"}, []TransactionOperation{
+		{Action: ActionCreate, Kind: KindSubnet, TargetName: "sub-a", Spec: map[string]any{
+			"cidr_block":   "10.10.1.0/24",
+			"nat_outgoing": "invalid-string",
+		}},
+	}); err == nil {
+		t.Fatal("expected non-bool nat_outgoing rejection")
+	}
+
+	if _, err := ValidateDecisionOutput(CompileInput{TenantID: "prod"}, []TransactionOperation{
+		{Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "vm-a", Spec: map[string]any{
+			"nics": []map[string]any{{"nic_name": "eth0", "subnet_id": "sub-1", "vlan_id": 5000}},
+		}},
+	}); err == nil {
+		t.Fatal("expected NIC vlan_id > 4094 rejection")
 	}
 }

@@ -2,8 +2,11 @@ package compiler
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"strings"
 )
 
 type rpcRequest struct {
@@ -50,6 +53,16 @@ func NewHandlerWithConfig(defaultTenant string, cfg Config) http.Handler {
 	if defaultTenant == "" {
 		defaultTenant = "default"
 	}
+	maxBody := cfg.MaxBodyBytes
+	if maxBody <= 0 {
+		maxBody = DefaultMaxBodyBytes
+	}
+	maxConc := cfg.MaxConcurrent
+	if maxConc <= 0 {
+		maxConc = DefaultMaxConcurrent
+	}
+	sem := make(chan struct{}, maxConc)
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{
@@ -59,8 +72,27 @@ func NewHandlerWithConfig(defaultTenant string, cfg Config) http.Handler {
 	})
 
 	mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
+		if !isAuthorizedMCPRequest(r, cfg) {
+			writeJSON(w, http.StatusUnauthorized, rpcResponse{
+				JSONRPC: "2.0",
+				ID:      nil,
+				Error:   &rpcError{Code: -32001, Message: "unauthorized caller"},
+			})
+			return
+		}
+
+		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		var req rpcRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				writeJSON(w, http.StatusRequestEntityTooLarge, rpcResponse{
+					JSONRPC: "2.0",
+					ID:      nil,
+					Error:   &rpcError{Code: -32600, Message: "request body exceeds size limit"},
+				})
+				return
+			}
 			writeJSON(w, http.StatusOK, rpcResponse{
 				JSONRPC: "2.0",
 				ID:      nil,
@@ -86,7 +118,7 @@ func NewHandlerWithConfig(defaultTenant string, cfg Config) http.Handler {
 					"protocolVersion": "2024-11-05",
 					"serverInfo": map[string]string{
 						"name":    "ai-jev-mcp",
-						"version": "0.5.0",
+						"version": "0.6.0",
 					},
 					"capabilities": map[string]any{
 						"tools": map[string]bool{"listChanged": false},
@@ -104,6 +136,17 @@ func NewHandlerWithConfig(defaultTenant string, cfg Config) http.Handler {
 				},
 			})
 		case "tools/call":
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			default:
+				writeJSON(w, http.StatusTooManyRequests, rpcResponse{
+					JSONRPC: "2.0",
+					ID:      req.ID,
+					Error:   &rpcError{Code: -32002, Message: "too many concurrent compile requests"},
+				})
+				return
+			}
 			handleToolCall(r.Context(), w, req, defaultTenant, cfg)
 		default:
 			writeJSON(w, http.StatusOK, rpcResponse{
@@ -115,6 +158,19 @@ func NewHandlerWithConfig(defaultTenant string, cfg Config) http.Handler {
 	})
 
 	return mux
+}
+
+func isAuthorizedMCPRequest(r *http.Request, cfg Config) bool {
+	expected := strings.TrimSpace(cfg.AuthToken)
+	if expected == "" {
+		return strings.TrimSpace(cfg.APIKey) == ""
+	}
+	authz := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(authz) <= 7 || !strings.EqualFold(authz[:7], "Bearer ") {
+		return false
+	}
+	provided := strings.TrimSpace(authz[7:])
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
 }
 
 func listTools() []mcpTool {
@@ -185,6 +241,16 @@ func handleToolCall(ctx context.Context, w http.ResponseWriter, req rpcRequest, 
 	tenant := args.TenantID
 	if tenant == "" {
 		tenant = defaultTenant
+	}
+	if args.TenantContext != nil && strings.TrimSpace(args.TenantContext.TenantID) != "" {
+		if normalizeTenant(args.TenantContext.TenantID) != normalizeTenant(tenant) {
+			writeJSON(w, http.StatusForbidden, rpcResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Error:   &rpcError{Code: -32602, Message: "tenant_context.tenant_id does not match request tenant_id"},
+			})
+			return
+		}
 	}
 
 	tx, err := CompileWithContext(ctx, CompileInput{

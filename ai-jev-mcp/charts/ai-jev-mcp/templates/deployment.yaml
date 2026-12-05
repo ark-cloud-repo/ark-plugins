@@ -30,8 +30,21 @@ spec:
               value: {{ .Values.gemini.model | quote }}
             - name: GEMINI_BASE_URL
               value: {{ .Values.gemini.baseUrl | quote }}
+            - name: GEMINI_ALLOWED_HOSTS
+              value: {{ .Values.gemini.allowedHosts | quote }}
             - name: GEMINI_TIMEOUT_MS
               value: {{ .Values.gemini.timeoutMs | quote }}
+            - name: MCP_MAX_BODY_BYTES
+              value: {{ .Values.config.maxBodyBytes | quote }}
+            - name: MCP_MAX_CONCURRENT
+              value: {{ .Values.config.maxConcurrent | quote }}
+            {{- if .Values.auth.existingSecret }}
+            - name: JEV_MCP_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingSecret | quote }}
+                  key: {{ .Values.auth.secretKey | quote }}
+            {{- end }}
             {{- if .Values.gemini.existingSecret }}
             - name: GEMINI_API_KEY
               valueFrom:

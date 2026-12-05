@@ -25,9 +25,11 @@ const (
 	EngineSourceGemini                = "DECISION_ENGINE_SOURCE_GEMINI"
 	EngineSourceDeterministicFallback = "DECISION_ENGINE_SOURCE_DETERMINISTIC_FALLBACK"
 
-	DefaultGeminiModel     = "gemini-2.5-flash"
+	DefaultGeminiModel     = "gemini-3.5-flash-lite"
 	DefaultGeminiBaseURL   = "https://generativelanguage.googleapis.com"
 	DefaultGeminiTimeoutMs = 8000
+	DefaultMaxBodyBytes    = 65536
+	DefaultMaxConcurrent   = 4
 )
 
 type VPCContext struct {
@@ -46,13 +48,26 @@ type SubnetContext struct {
 	NextFreeIP string `json:"next_free_ip,omitempty"`
 }
 
+type NICContext struct {
+	NICName    string `json:"nic_name"`
+	SubnetID   string `json:"subnet_id"`
+	IPAddress  string `json:"ip_address,omitempty"`
+	VLANID     uint32 `json:"vlan_id,omitempty"`
+	FloatingIP string `json:"floating_ip,omitempty"`
+}
+
 type WorkloadContext struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Kind      string `json:"kind"`
-	SubnetID  string `json:"subnet_id,omitempty"`
-	IPAddress string `json:"ip_address,omitempty"`
-	Status    string `json:"status,omitempty"`
+	ID        string       `json:"id"`
+	Name      string       `json:"name"`
+	Kind      string       `json:"kind"`
+	VCPU      int          `json:"vcpu,omitempty"`
+	MemoryMiB int          `json:"memory_mib,omitempty"`
+	ImageRef  string       `json:"image_ref,omitempty"`
+	NodeName  string       `json:"node_name,omitempty"`
+	SubnetID  string       `json:"subnet_id,omitempty"`
+	IPAddress string       `json:"ip_address,omitempty"`
+	NICs      []NICContext `json:"nics,omitempty"`
+	Status    string       `json:"status,omitempty"`
 }
 
 type StoragePoolContext struct {
@@ -70,11 +85,16 @@ type TenantContext struct {
 }
 
 type Config struct {
-	APIKey     string
-	Model      string
-	BaseURL    string
-	Timeout    time.Duration
-	HTTPClient *http.Client
+	APIKey                 string
+	AuthToken              string
+	Model                  string
+	BaseURL                string
+	AllowedHosts           []string
+	AllowLocalTestEndpoint bool
+	Timeout                time.Duration
+	MaxBodyBytes           int64
+	MaxConcurrent          int
+	HTTPClient             *http.Client
 }
 
 func ConfigFromEnv() Config {
@@ -92,11 +112,39 @@ func ConfigFromEnv() Config {
 			timeoutMs = parsed
 		}
 	}
+	allowedHosts := []string{"generativelanguage.googleapis.com"}
+	if rawHosts := strings.TrimSpace(os.Getenv("GEMINI_ALLOWED_HOSTS")); rawHosts != "" {
+		var parsed []string
+		for _, h := range strings.Split(rawHosts, ",") {
+			if trimmed := strings.ToLower(strings.TrimSpace(h)); trimmed != "" {
+				parsed = append(parsed, trimmed)
+			}
+		}
+		if len(parsed) > 0 {
+			allowedHosts = parsed
+		}
+	}
+	maxBody := int64(DefaultMaxBodyBytes)
+	if raw := strings.TrimSpace(os.Getenv("MCP_MAX_BODY_BYTES")); raw != "" {
+		if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil && parsed > 0 {
+			maxBody = parsed
+		}
+	}
+	maxConc := DefaultMaxConcurrent
+	if raw := strings.TrimSpace(os.Getenv("MCP_MAX_CONCURRENT")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			maxConc = parsed
+		}
+	}
 	return Config{
-		APIKey:  strings.TrimSpace(os.Getenv("GEMINI_API_KEY")),
-		Model:   model,
-		BaseURL: strings.TrimRight(baseURL, "/"),
-		Timeout: time.Duration(timeoutMs) * time.Millisecond,
+		APIKey:        strings.TrimSpace(os.Getenv("GEMINI_API_KEY")),
+		AuthToken:     strings.TrimSpace(os.Getenv("JEV_MCP_AUTH_TOKEN")),
+		Model:         model,
+		BaseURL:       strings.TrimRight(baseURL, "/"),
+		AllowedHosts:  allowedHosts,
+		Timeout:       time.Duration(timeoutMs) * time.Millisecond,
+		MaxBodyBytes:  maxBody,
+		MaxConcurrent: maxConc,
 	}
 }
 

@@ -22,6 +22,7 @@ func ValidateDecisionOutput(input CompileInput, ops []TransactionOperation) ([]T
 
 	tenant := normalizeTenant(input.TenantID)
 	validated := make([]TransactionOperation, 0, len(ops))
+	seenOpIDs := make(map[string]bool, len(ops))
 
 	for i, op := range ops {
 		action, err := normalizeAction(op.Action)
@@ -45,6 +46,11 @@ func ValidateDecisionOutput(input CompileInput, ops []TransactionOperation) ([]T
 		if opID == "" {
 			opID = fmt.Sprintf("jev-op-%02d", i+1)
 		}
+		if seenOpIDs[opID] {
+			return nil, fmt.Errorf("operation[%d]: duplicate operation_id %q", i, opID)
+		}
+		seenOpIDs[opID] = true
+
 		validated = append(validated, TransactionOperation{
 			OperationID: opID,
 			Action:      action,
@@ -160,40 +166,7 @@ func sanitizeSpec(
 
 	switch kind {
 	case KindVirtualMachine, KindPod:
-		vcpuDefault := 2
-		memDefault := 4096
-		imgDefault := "ubuntu-24.04-cloudimg"
-		if kind == KindPod {
-			vcpuDefault = 1
-			memDefault = 1024
-			imgDefault = "ghcr.io/ark-cloud-os/workload:latest"
-		}
-		vcpu, ok := readPositiveInt(raw["vcpu"])
-		if !ok {
-			if _, exists := raw["vcpu"]; exists {
-				return nil, fmt.Errorf("vcpu must be a positive integer")
-			}
-			vcpu = vcpuDefault
-		}
-		mem, ok := readPositiveInt(raw["memory_mib"])
-		if !ok {
-			if _, exists := raw["memory_mib"]; exists {
-				return nil, fmt.Errorf("memory_mib must be a positive integer")
-			}
-			mem = memDefault
-		}
-		img := readString(raw["image_ref"])
-		if img == "" {
-			img = imgDefault
-		}
-		out["vcpu"] = vcpu
-		out["memory_mib"] = mem
-		out["image_ref"] = img
-		if nics, err := sanitizeNICs(raw["nics"], tctx); err != nil {
-			return nil, err
-		} else if len(nics) > 0 {
-			out["nics"] = nics
-		}
+		return sanitizeWorkloadSpec(kind, action, target, raw, tctx)
 	case KindVPC:
 		cidr := readString(raw["cidr_block"])
 		if cidr == "" {
@@ -212,40 +185,7 @@ func sanitizeSpec(
 		out["cidr_block"] = cidr
 		out["mtu"] = mtu
 	case KindSubnet:
-		cidr := readString(raw["cidr_block"])
-		if cidr == "" {
-			cidr = "10.100.1.0/24"
-		}
-		prefix, err := netip.ParsePrefix(cidr)
-		if err != nil {
-			return nil, fmt.Errorf("invalid subnet cidr_block %q: %w", cidr, err)
-		}
-		vpcID := readString(raw["vpc_id"])
-		if vpcID == "" {
-			vpcID = defaultVPCID(tctx)
-		}
-		out["vpc_id"] = vpcID
-		out["cidr_block"] = cidr
-		if gw := readString(raw["gateway_ip"]); gw != "" {
-			addr, err := netip.ParseAddr(gw)
-			if err != nil || !prefix.Contains(addr) {
-				return nil, fmt.Errorf("gateway_ip %q must belong to %s", gw, cidr)
-			}
-			out["gateway_ip"] = gw
-		}
-		if vlan, ok := readPositiveInt(raw["vlan_id"]); ok {
-			if vlan > 4094 {
-				return nil, fmt.Errorf("vlan_id %d exceeds 4094", vlan)
-			}
-			out["vlan_id"] = vlan
-		} else if _, exists := raw["vlan_id"]; exists {
-			return nil, fmt.Errorf("vlan_id must be between 1 and 4094")
-		}
-		if nat, ok := raw["nat_outgoing"].(bool); ok {
-			out["nat_outgoing"] = nat
-		} else {
-			out["nat_outgoing"] = true
-		}
+		return sanitizeSubnetSpec(action, target, raw, tctx)
 	case KindVolume:
 		sizeGiB, ok := readPositiveInt(raw["size_gib"])
 		if !ok {
@@ -285,6 +225,178 @@ func sanitizeSpec(
 		}
 	}
 
+	return out, nil
+}
+
+func sanitizeWorkloadSpec(
+	kind string,
+	action string,
+	target string,
+	raw map[string]any,
+	tctx *TenantContext,
+) (map[string]any, error) {
+	out := map[string]any{}
+	vcpuDefault := 2
+	memDefault := 4096
+	imgDefault := "ubuntu-24.04-cloudimg"
+	nodeDefault := ""
+	var existingNICs []map[string]any
+
+	if kind == KindPod {
+		vcpuDefault = 1
+		memDefault = 1024
+		imgDefault = "ghcr.io/ark-cloud-os/workload:latest"
+	}
+
+	if action == ActionUpdate {
+		existing := findWorkloadContext(tctx, target)
+		if existing == nil || existing.VCPU <= 0 || existing.MemoryMiB <= 0 || strings.TrimSpace(existing.ImageRef) == "" {
+			return nil, fmt.Errorf("update workload %q requires complete existing spec in tenant_context", target)
+		}
+		vcpuDefault = existing.VCPU
+		memDefault = existing.MemoryMiB
+		imgDefault = existing.ImageRef
+		nodeDefault = existing.NodeName
+		for _, n := range existing.NICs {
+			entry := map[string]any{
+				"nic_name":  n.NICName,
+				"subnet_id": n.SubnetID,
+			}
+			if n.IPAddress != "" {
+				entry["ip_address"] = n.IPAddress
+			}
+			if n.VLANID > 0 {
+				entry["vlan_id"] = int(n.VLANID)
+			}
+			if n.FloatingIP != "" {
+				entry["floating_ip"] = n.FloatingIP
+			}
+			existingNICs = append(existingNICs, entry)
+		}
+		if len(existingNICs) == 0 && existing.SubnetID != "" {
+			nic := map[string]any{"nic_name": "eth0", "subnet_id": existing.SubnetID}
+			if existing.IPAddress != "" {
+				nic["ip_address"] = existing.IPAddress
+			}
+			existingNICs = []map[string]any{nic}
+		}
+	}
+
+	vcpu, ok := readPositiveInt(raw["vcpu"])
+	if !ok {
+		if _, exists := raw["vcpu"]; exists {
+			return nil, fmt.Errorf("vcpu must be a positive integer")
+		}
+		vcpu = vcpuDefault
+	}
+	mem, ok := readPositiveInt(raw["memory_mib"])
+	if !ok {
+		if _, exists := raw["memory_mib"]; exists {
+			return nil, fmt.Errorf("memory_mib must be a positive integer")
+		}
+		mem = memDefault
+	}
+	img := readString(raw["image_ref"])
+	if img == "" {
+		img = imgDefault
+	}
+	nodeName := readString(raw["node_name"])
+	if nodeName == "" {
+		nodeName = nodeDefault
+	}
+
+	out["vcpu"] = vcpu
+	out["memory_mib"] = mem
+	out["image_ref"] = img
+	if nodeName != "" {
+		out["node_name"] = nodeName
+	}
+
+	if _, hasRawNICs := raw["nics"]; hasRawNICs {
+		nics, err := sanitizeNICs(raw["nics"], tctx)
+		if err != nil {
+			return nil, err
+		}
+		if len(nics) > 0 {
+			out["nics"] = nics
+		}
+	} else if action == ActionUpdate {
+		if len(existingNICs) > 0 {
+			out["nics"] = existingNICs
+		}
+	} else if nics, err := sanitizeNICs(nil, tctx); err != nil {
+		return nil, err
+	} else if len(nics) > 0 {
+		out["nics"] = nics
+	}
+	return out, nil
+}
+
+func sanitizeSubnetSpec(action, target string, raw map[string]any, tctx *TenantContext) (map[string]any, error) {
+	out := map[string]any{}
+	var existing *SubnetContext
+	if action == ActionUpdate {
+		existing = findSubnetContext(tctx, target)
+		if existing == nil || existing.CIDRBlock == "" {
+			return nil, fmt.Errorf("update subnet %q requires existing subnet in tenant_context", target)
+		}
+	}
+
+	cidr := readString(raw["cidr_block"])
+	if cidr == "" {
+		if existing != nil {
+			cidr = existing.CIDRBlock
+		} else {
+			cidr = "10.100.1.0/24"
+		}
+	}
+	prefix, err := netip.ParsePrefix(cidr)
+	if err != nil {
+		return nil, fmt.Errorf("invalid subnet cidr_block %q: %w", cidr, err)
+	}
+	vpcID := readString(raw["vpc_id"])
+	if vpcID == "" {
+		if existing != nil && existing.VPCID != "" {
+			vpcID = existing.VPCID
+		} else {
+			vpcID = defaultVPCID(tctx)
+		}
+	}
+	out["vpc_id"] = vpcID
+	out["cidr_block"] = cidr
+
+	gw := readString(raw["gateway_ip"])
+	if gw == "" && existing != nil {
+		gw = existing.GatewayIP
+	}
+	if gw != "" {
+		addr, err := netip.ParseAddr(gw)
+		if err != nil || !prefix.Contains(addr) {
+			return nil, fmt.Errorf("gateway_ip %q must belong to %s", gw, cidr)
+		}
+		out["gateway_ip"] = gw
+	}
+
+	if vlan, ok := readPositiveInt(raw["vlan_id"]); ok {
+		if vlan > 4094 {
+			return nil, fmt.Errorf("vlan_id %d exceeds 4094", vlan)
+		}
+		out["vlan_id"] = vlan
+	} else if _, exists := raw["vlan_id"]; exists {
+		return nil, fmt.Errorf("vlan_id must be between 1 and 4094")
+	} else if existing != nil && existing.VLANID > 0 {
+		out["vlan_id"] = int(existing.VLANID)
+	}
+
+	if rawNat, exists := raw["nat_outgoing"]; exists {
+		nat, ok := rawNat.(bool)
+		if !ok {
+			return nil, fmt.Errorf("nat_outgoing must be a boolean")
+		}
+		out["nat_outgoing"] = nat
+	} else {
+		out["nat_outgoing"] = true
+	}
 	return out, nil
 }
 
@@ -337,7 +449,11 @@ func sanitizeNICs(raw any, tctx *TenantContext) ([]map[string]any, error) {
 			}
 			entry["ip_address"] = ip
 		}
-		if vlan, ok := readPositiveInt(m["vlan_id"]); ok {
+		if _, exists := m["vlan_id"]; exists {
+			vlan, ok := readPositiveInt(m["vlan_id"])
+			if !ok || vlan > 4094 {
+				return nil, fmt.Errorf("nic %s vlan_id must be between 1 and 4094", nicName)
+			}
 			entry["vlan_id"] = vlan
 		}
 		out = append(out, entry)
