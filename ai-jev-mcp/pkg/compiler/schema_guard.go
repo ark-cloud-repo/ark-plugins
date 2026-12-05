@@ -37,7 +37,7 @@ func ValidateDecisionOutput(input CompileInput, ops []TransactionOperation) ([]T
 		if !reDNS1123Name.MatchString(target) {
 			return nil, fmt.Errorf("operation[%d]: invalid DNS-1123 target_name %q", i, op.TargetName)
 		}
-		spec, partialNIC, err := sanitizeSpec(kind, action, target, op.Spec, input.TenantContext)
+		spec, partialNIC, err := sanitizeSpec(kind, action, target, op.Spec, input.TenantContext, input.Prompt)
 		if err != nil {
 			return nil, fmt.Errorf("operation[%d]: %w", i, err)
 		}
@@ -157,6 +157,7 @@ func sanitizeSpec(
 	target string,
 	raw map[string]any,
 	tctx *TenantContext,
+	prompt string,
 ) (map[string]any, bool, error) {
 	out := map[string]any{}
 	if action == ActionDelete {
@@ -166,7 +167,7 @@ func sanitizeSpec(
 		raw = map[string]any{}
 	}
 	if action == ActionUpdate {
-		return sanitizeUpdatePatch(kind, target, raw, tctx)
+		return sanitizeUpdatePatch(kind, target, raw, tctx, prompt)
 	}
 
 	switch kind {
@@ -240,6 +241,7 @@ func sanitizeUpdatePatch(
 	target string,
 	raw map[string]any,
 	tctx *TenantContext,
+	prompt string,
 ) (map[string]any, bool, error) {
 	out := map[string]any{}
 	partialNIC := false
@@ -286,7 +288,7 @@ func sanitizeUpdatePatch(
 			out["gpu_profile"] = strings.TrimSpace(gpuStr)
 		}
 		if rawNICs, exists := raw["nics"]; exists && rawNICs != nil {
-			nics, err := sanitizeUpdateNICs(rawNICs, existing)
+			nics, err := sanitizeUpdateNICs(rawNICs, existing, prompt)
 			if err != nil {
 				return nil, false, err
 			}
@@ -527,7 +529,7 @@ func sanitizeSubnetCreateSpec(raw map[string]any, tctx *TenantContext) (map[stri
 	return out, nil
 }
 
-func sanitizeUpdateNICs(raw any, existing *WorkloadContext) ([]map[string]any, error) {
+func sanitizeUpdateNICs(raw any, existing *WorkloadContext, prompt string) ([]map[string]any, error) {
 	items, ok := raw.([]any)
 	if !ok {
 		if typed, okTyped := raw.([]map[string]any); okTyped {
@@ -542,13 +544,23 @@ func sanitizeUpdateNICs(raw any, existing *WorkloadContext) ([]map[string]any, e
 	if len(items) == 0 {
 		return nil, fmt.Errorf("nics patch must contain at least one nic")
 	}
-	if existing == nil || len(existing.NICs) == 0 {
-		return nil, fmt.Errorf("update nics requires existing workload nics in tenant_context")
+	promptNICs, knownNICs, _, err := extractExplicitPromptNICs(prompt, existing.Name, existing)
+	if err != nil {
+		return nil, err
 	}
-	knownNICs := make(map[string]struct{}, len(existing.NICs))
-	for _, n := range existing.NICs {
-		if name := strings.TrimSpace(n.NICName); name != "" {
-			knownNICs[name] = struct{}{}
+	var allowedPromptNICs map[string]struct{}
+	if len(knownNICs) > 1 {
+		if len(promptNICs) == 0 {
+			return nil, fmt.Errorf("ambiguous subnet rewire for multi-nic workload %q: user prompt must specify an explicit nic_name", existing.Name)
+		}
+		allowedPromptNICs = make(map[string]struct{}, len(promptNICs))
+		for _, n := range promptNICs {
+			allowedPromptNICs[n] = struct{}{}
+		}
+	} else if len(promptNICs) > 0 {
+		allowedPromptNICs = make(map[string]struct{}, len(promptNICs))
+		for _, n := range promptNICs {
+			allowedPromptNICs[n] = struct{}{}
 		}
 	}
 	seen := make(map[string]struct{}, len(items))
@@ -562,9 +574,16 @@ func sanitizeUpdateNICs(raw any, existing *WorkloadContext) ([]map[string]any, e
 		if nicName == "" {
 			return nil, fmt.Errorf("update nic entry requires explicit nic_name")
 		}
-		if _, exists := knownNICs[nicName]; !exists {
+		canonical, exists := knownNICs[strings.ToLower(nicName)]
+		if !exists {
 			return nil, fmt.Errorf("update nic %q not found on existing workload %q", nicName, existing.Name)
 		}
+		if allowedPromptNICs != nil {
+			if _, ok := allowedPromptNICs[canonical]; !ok {
+				return nil, fmt.Errorf("update nic %q does not match user-specified nic(s) on %q", nicName, existing.Name)
+			}
+		}
+		nicName = canonical
 		if _, dup := seen[nicName]; dup {
 			return nil, fmt.Errorf("duplicate update nic_name %q", nicName)
 		}

@@ -522,9 +522,40 @@ func extractImplicitSubnetRef(clause string, tctx *TenantContext, refs *batchRef
 	return clause, ""
 }
 
-func resolveUpdateNICName(clause, target string, wl *WorkloadContext) (string, error) {
+func scopePromptClausesForWorkload(prompt, target string, wl *WorkloadContext) string {
+	clauses := splitClauses(prompt)
+	if len(clauses) <= 1 {
+		return prompt
+	}
+	var matchers []string
+	for _, raw := range []string{target, wl.Name, wl.ID} {
+		low := strings.ToLower(strings.TrimSpace(raw))
+		if low != "" {
+			matchers = append(matchers, low)
+		}
+	}
+	if len(matchers) == 0 {
+		return prompt
+	}
+	var matched []string
+	for _, c := range clauses {
+		lc := strings.ToLower(c)
+		for _, m := range matchers {
+			if strings.Contains(lc, m) {
+				matched = append(matched, c)
+				break
+			}
+		}
+	}
+	if len(matched) == 0 {
+		return prompt
+	}
+	return strings.Join(matched, " ")
+}
+
+func extractExplicitPromptNICs(clause, target string, wl *WorkloadContext) ([]string, map[string]string, string, error) {
 	if wl == nil || len(wl.NICs) == 0 {
-		return "", fmt.Errorf("cannot rewire subnet for %q: existing nics missing from tenant_context", target)
+		return nil, nil, "", fmt.Errorf("cannot rewire subnet for %q: existing nics missing from tenant_context", target)
 	}
 	knownNICs := make(map[string]string, len(wl.NICs))
 	var onlyNIC string
@@ -540,9 +571,10 @@ func resolveUpdateNICName(clause, target string, wl *WorkloadContext) (string, e
 		}
 	}
 	if len(knownNICs) == 0 {
-		return "", fmt.Errorf("cannot rewire subnet for %q: existing nics missing from tenant_context", wl.Name)
+		return nil, nil, "", fmt.Errorf("cannot rewire subnet for %q: existing nics missing from tenant_context", wl.Name)
 	}
 
+	scoped := scopePromptClausesForWorkload(clause, target, wl)
 	targetLow := strings.ToLower(strings.TrimSpace(target))
 	wlNameLow := strings.ToLower(strings.TrimSpace(wl.Name))
 	wlIDLow := strings.ToLower(strings.TrimSpace(wl.ID))
@@ -557,12 +589,12 @@ func resolveUpdateNICName(clause, target string, wl *WorkloadContext) (string, e
 		requested = append(requested, low)
 	}
 
-	for _, m := range reNICKeyword.FindAllStringSubmatch(clause, -1) {
+	for _, m := range reNICKeyword.FindAllStringSubmatch(scoped, -1) {
 		if len(m) == 2 && !isStopToken(strings.ToLower(m[1])) {
 			addRequested(m[1])
 		}
 	}
-	for _, m := range reNICName.FindAllStringSubmatch(clause, -1) {
+	for _, m := range reNICName.FindAllStringSubmatch(scoped, -1) {
 		if len(m) == 2 {
 			low := strings.ToLower(m[1])
 			if low != targetLow && low != wlNameLow && low != wlIDLow {
@@ -570,7 +602,7 @@ func resolveUpdateNICName(clause, target string, wl *WorkloadContext) (string, e
 			}
 		}
 	}
-	tokens := strings.FieldsFunc(strings.ToLower(clause), func(r rune) bool {
+	tokens := strings.FieldsFunc(strings.ToLower(scoped), func(r rune) bool {
 		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-')
 	})
 	for _, tok := range tokens {
@@ -582,15 +614,27 @@ func resolveUpdateNICName(clause, target string, wl *WorkloadContext) (string, e
 		}
 	}
 
-	if len(requested) > 1 {
-		return "", fmt.Errorf("ambiguous nic target for %q: %s", wl.Name, strings.Join(requested, ", "))
-	}
-	if len(requested) == 1 {
-		canonical, ok := knownNICs[requested[0]]
+	canonicalRequested := make([]string, 0, len(requested))
+	for _, req := range requested {
+		canonical, ok := knownNICs[req]
 		if !ok {
-			return "", fmt.Errorf("update nic %q not found on existing workload %q", requested[0], wl.Name)
+			return nil, knownNICs, onlyNIC, fmt.Errorf("update nic %q not found on existing workload %q", req, wl.Name)
 		}
-		return canonical, nil
+		canonicalRequested = append(canonicalRequested, canonical)
+	}
+	return canonicalRequested, knownNICs, onlyNIC, nil
+}
+
+func resolveUpdateNICName(clause, target string, wl *WorkloadContext) (string, error) {
+	explicit, knownNICs, onlyNIC, err := extractExplicitPromptNICs(clause, target, wl)
+	if err != nil {
+		return "", err
+	}
+	if len(explicit) > 1 {
+		return "", fmt.Errorf("ambiguous nic target for %q: %s", wl.Name, strings.Join(explicit, ", "))
+	}
+	if len(explicit) == 1 {
+		return explicit[0], nil
 	}
 	if len(knownNICs) > 1 {
 		return "", fmt.Errorf("ambiguous subnet rewire for multi-nic workload %q: specify an explicit nic_name", wl.Name)

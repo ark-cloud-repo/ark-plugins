@@ -829,7 +829,11 @@ func TestValidateDecisionOutputUpdateRequiresExplicitExistingNICName(t *testing.
 		t.Fatal("expected rejection when update nic_name does not exist on workload")
 	}
 
-	ops, err := ValidateDecisionOutput(CompileInput{TenantID: "prod-core", TenantContext: tctx}, []TransactionOperation{
+	ops, err := ValidateDecisionOutput(CompileInput{
+		Prompt:        "move gpu-vm eth1 to sub-blue",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, []TransactionOperation{
 		{
 			Action:     ActionUpdate,
 			Kind:       KindVirtualMachine,
@@ -850,6 +854,44 @@ func TestValidateDecisionOutputUpdateRequiresExplicitExistingNICName(t *testing.
 	nics, _ := ops[0].Spec["nics"].([]map[string]any)
 	if len(nics) != 1 || nics[0]["nic_name"] != "eth1" || nics[0]["ip_address"] != "10.20.2.15" {
 		t.Fatalf("unexpected nic update patch: %+v", ops[0].Spec["nics"])
+	}
+
+	if _, err := ValidateDecisionOutput(CompileInput{
+		Prompt:        "move gpu-vm to sub-blue",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, []TransactionOperation{
+		{
+			Action:     ActionUpdate,
+			Kind:       KindVirtualMachine,
+			TargetName: "gpu-vm",
+			Spec: map[string]any{
+				"nics": []map[string]any{
+					{"nic_name": "eth0", "subnet_id": "sub-blue", "ip_address": "10.20.2.15"},
+				},
+			},
+		},
+	}); err == nil || !strings.Contains(err.Error(), "ambiguous subnet rewire") {
+		t.Fatalf("expected rejection when prompt omits nic_name on multi-nic workload and model guesses eth0, got err=%v", err)
+	}
+
+	if _, err := ValidateDecisionOutput(CompileInput{
+		Prompt:        "move gpu-vm eth1 to sub-blue",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, []TransactionOperation{
+		{
+			Action:     ActionUpdate,
+			Kind:       KindVirtualMachine,
+			TargetName: "gpu-vm",
+			Spec: map[string]any{
+				"nics": []map[string]any{
+					{"nic_name": "eth0", "subnet_id": "sub-blue", "ip_address": "10.20.2.15"},
+				},
+			},
+		},
+	}); err == nil || !strings.Contains(err.Error(), "does not match user-specified") {
+		t.Fatalf("expected rejection when model returns eth0 while prompt specified eth1, got err=%v", err)
 	}
 }
 
@@ -900,6 +942,11 @@ func TestMultiNICSubnetRewireParityGeminiAndDeterministic(t *testing.T) {
 			name:   "gemini_omits_nic_name",
 			status: http.StatusOK,
 			body:   `{"candidates":[{"content":{"parts":[{"text":"{\"decision_summary\":\"move\",\"reasoning_tags\":[],\"operations\":[{\"action\":\"OPERATION_ACTION_UPDATE\",\"kind\":\"RESOURCE_KIND_VIRTUAL_MACHINE\",\"target_name\":\"vm-multi\",\"partial_nic_rewire\":true,\"spec\":{\"nics\":[{\"subnet_id\":\"subnet-db\",\"ip_address\":\"10.20.2.15\"}]}}]}"}]}}]}`,
+		},
+		{
+			name:   "gemini_guesses_valid_eth0_when_prompt_omits_nic",
+			status: http.StatusOK,
+			body:   `{"candidates":[{"content":{"parts":[{"text":"{\"decision_summary\":\"move\",\"reasoning_tags\":[],\"operations\":[{\"action\":\"OPERATION_ACTION_UPDATE\",\"kind\":\"RESOURCE_KIND_VIRTUAL_MACHINE\",\"target_name\":\"vm-multi\",\"partial_nic_rewire\":true,\"spec\":{\"nics\":[{\"nic_name\":\"eth0\",\"subnet_id\":\"subnet-db\",\"ip_address\":\"10.20.2.15\"}]}}]}"}]}}]}`,
 		},
 		{
 			name:   "gemini_returns_unknown_nic",
@@ -973,6 +1020,44 @@ func TestMultiNICSubnetRewireParityGeminiAndDeterministic(t *testing.T) {
 		if len(nics) != 1 || nics[0]["nic_name"] != "eth1" || nics[0]["subnet_id"] != "subnet-db" {
 			t.Fatalf("%s explicit multi-NIC move must target only eth1 -> subnet-db, got %+v", label, tx.Operations[0].Spec)
 		}
+	}
+
+	geminiMismatchSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"modelVersion":"gemini-3.5-flash-lite","candidates":[{"content":{"parts":[{"text":"{\"decision_summary\":\"move wrong nic\",\"reasoning_tags\":[\"rewire\"],\"operations\":[{\"action\":\"OPERATION_ACTION_UPDATE\",\"kind\":\"RESOURCE_KIND_VIRTUAL_MACHINE\",\"target_name\":\"vm-multi\",\"partial_nic_rewire\":true,\"patch_update\":true,\"spec\":{\"nics\":[{\"nic_name\":\"eth0\",\"subnet_id\":\"subnet-db\",\"ip_address\":\"10.20.2.15\"}]}}]}"}]}}]}`)
+	}))
+	defer geminiMismatchSrv.Close()
+	if _, err := compileWithGemini(context.Background(), CompileInput{
+		Prompt:        explicitPrompt,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                geminiMismatchSrv.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	}); err == nil || !strings.Contains(err.Error(), "does not match user-specified") {
+		t.Fatalf("compileWithGemini must reject mismatched valid nic eth0 when user requested eth1, got err=%v", err)
+	}
+	fallbackMismatchTx, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        explicitPrompt,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                geminiMismatchSrv.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	})
+	if err != nil {
+		t.Fatalf("CompileWithContext fallback after mismatched nic rejection failed: %v", err)
+	}
+	if fallbackMismatchTx.EngineSource != EngineSourceDeterministicFallback {
+		t.Fatalf("expected deterministic fallback after schema guard rejected mismatched eth0, got %s", fallbackMismatchTx.EngineSource)
+	}
+	fallbackNICs, _ := fallbackMismatchTx.Operations[0].Spec["nics"].([]map[string]any)
+	if len(fallbackNICs) != 1 || fallbackNICs[0]["nic_name"] != "eth1" {
+		t.Fatalf("expected user-specified eth1 after rejecting gemini eth0, got %+v", fallbackNICs)
 	}
 
 	unmatchedPrompt := "move vm-multi eth9 to subnet-db"
