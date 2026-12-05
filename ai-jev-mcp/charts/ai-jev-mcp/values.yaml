@@ -2,7 +2,8 @@ replicaCount: 1
 
 image:
   repository: ghcr.io/ark-cloud-repo/ai-jev-mcp
-  tag: "0.5.0"
+  tag: "0.6.0"
+  digest: ""
   pullPolicy: IfNotPresent
 
 service:
@@ -12,6 +13,25 @@ service:
 config:
   defaultTenant: default
   dryRunOnly: true
+  maxBodyBytes: 65536
+  maxConcurrent: 4
+
+auth:
+  existingSecret: ""
+  secretKey: JEV_MCP_AUTH_TOKEN
+
+networkPolicy:
+  enabled: true
+  controlPlaneNamespace: ark-system
+  controlPlanePodLabel: ark-control-plane
+
+gemini:
+  model: gemini-3.5-flash-lite
+  baseUrl: https://generativelanguage.googleapis.com
+  allowedHosts: generativelanguage.googleapis.com
+  timeoutMs: 8000
+  existingSecret: ""
+  secretKey: GEMINI_API_KEY
 
 resources:
   requests:
