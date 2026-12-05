@@ -1533,6 +1533,138 @@ func TestSchemaGuardAndDeterministicSharedPrefixWorkloadsIsolateNICSelection(t *
 	}
 }
 
+func TestSchemaGuardAndDeterministicReferenceWorkloadMentionDoesNotLeakNIC(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "subnet-app", Name: "subnet-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+			{ID: "subnet-db", Name: "subnet-db", VPCID: "vpc-main", CIDRBlock: "10.20.2.0/24", VLANID: 102},
+		},
+		Workloads: []WorkloadContext{
+			{
+				ID:       "vm-app",
+				Name:     "vm-app",
+				Kind:     KindVirtualMachine,
+				SubnetID: "subnet-app",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "subnet-app", IPAddress: "10.20.1.10"},
+					{NICName: "eth1", SubnetID: "subnet-app", IPAddress: "10.20.1.11"},
+				},
+			},
+			{
+				ID:       "vm-app-canary",
+				Name:     "vm-app-canary",
+				Kind:     KindVirtualMachine,
+				SubnetID: "subnet-app",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "subnet-app", IPAddress: "10.20.1.20"},
+					{NICName: "eth1", SubnetID: "subnet-app", IPAddress: "10.20.1.21"},
+				},
+			},
+		},
+	}
+
+	refPrompts := []string{
+		"Move vm-app to subnet-db. Move vm-app-canary eth1 to the same subnet as vm-app.",
+		"Move vm-app to subnet-db. Move vm-app-canary eth1 so it shares subnet-db with vm-app.",
+		"vm-app을 subnet-db로 이동하고 vm-app-canary eth1을 vm-app과 같은 subnet-db로 이동",
+		"vm-app을 subnet-db로 이동. vm-app과 같은 subnet-db로 vm-app-canary eth1을 이동",
+		"vm-app을 subnet-db로 이동. vm-app 통신을 위해 vm-app-canary eth1을 subnet-db로 이동",
+	}
+
+	for _, prompt := range refPrompts {
+		input := CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:           ActionUpdate,
+				Kind:             KindVirtualMachine,
+				TargetName:       "vm-app",
+				PartialNicRewire: true,
+				PatchUpdate:      true,
+				Spec: map[string]any{
+					"nics": []map[string]any{{"nic_name": "eth1", "subnet_id": "subnet-db"}},
+				},
+			},
+		}); err == nil {
+			t.Fatalf("expected schema guard rejection for vm-app eth1 under reference prompt %q", prompt)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:           ActionUpdate,
+				Kind:             KindVirtualMachine,
+				TargetName:       "vm-app",
+				PartialNicRewire: true,
+				PatchUpdate:      true,
+				Spec: map[string]any{
+					"nics": []map[string]any{{"nic_name": "eth1", "subnet_id": "subnet-db"}},
+				},
+			},
+			{
+				Action:           ActionUpdate,
+				Kind:             KindVirtualMachine,
+				TargetName:       "vm-app-canary",
+				PartialNicRewire: true,
+				PatchUpdate:      true,
+				Spec: map[string]any{
+					"nics": []map[string]any{{"nic_name": "eth1", "subnet_id": "subnet-db"}},
+				},
+			},
+		}); err == nil {
+			t.Fatalf("expected schema guard rejection when both workloads claim eth1 under reference prompt %q", prompt)
+		}
+		canaryOps, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:           ActionUpdate,
+				Kind:             KindVirtualMachine,
+				TargetName:       "vm-app-canary",
+				PartialNicRewire: true,
+				PatchUpdate:      true,
+				Spec: map[string]any{
+					"nics": []map[string]any{{"nic_name": "eth1", "subnet_id": "subnet-db"}},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("expected acceptance for explicit vm-app-canary eth1 under reference prompt %q, got %v", prompt, err)
+		}
+		canaryNICs, _ := canaryOps[0].Spec["nics"].([]map[string]any)
+		if len(canaryNICs) != 1 || canaryNICs[0]["nic_name"] != "eth1" || canaryNICs[0]["subnet_id"] != "subnet-db" {
+			t.Fatalf("unexpected canary NICs for %q: %+v", prompt, canaryOps)
+		}
+		if tx, err := CompileDeterministicWithContext(input, "test"); err == nil {
+			t.Fatalf("expected deterministic planner rejection for ambiguous vm-app under %q, got tx=%+v", prompt, tx)
+		}
+	}
+
+	for _, singleCanaryPrompt := range []string{
+		"Move vm-app-canary eth1 to the same subnet as vm-app",
+		"vm-app과 같은 subnet-db로 vm-app-canary eth1을 이동",
+	} {
+		tx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        singleCanaryPrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if err != nil {
+			t.Fatalf("expected deterministic acceptance for single-clause canary move %q, got %v", singleCanaryPrompt, err)
+		}
+		if len(tx.Operations) != 1 || tx.Operations[0].TargetName != "vm-app-canary" {
+			t.Fatalf("expected single target vm-app-canary for %q, got %+v", singleCanaryPrompt, tx.Operations)
+		}
+		nics, _ := tx.Operations[0].Spec["nics"].([]map[string]any)
+		if len(nics) != 1 || nics[0]["nic_name"] != "eth1" {
+			t.Fatalf("expected eth1 for %q, got %+v", singleCanaryPrompt, nics)
+		}
+	}
+}
+
 func TestGeminiRejectsSharedPrefixWrongWorkloadNIC(t *testing.T) {
 	tctx := &TenantContext{
 		TenantID: "prod-core",
@@ -1666,5 +1798,87 @@ func TestGeminiRejectsSharedPrefixWrongWorkloadNIC(t *testing.T) {
 	}
 	if matchedTx.EngineSource != EngineSourceGemini || len(matchedTx.Operations) != 2 {
 		t.Fatalf("unexpected gemini matched result: %+v", matchedTx)
+	}
+}
+
+func TestGeminiRejectsReferenceMentionWrongWorkloadNIC(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "subnet-app", Name: "subnet-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+			{ID: "subnet-db", Name: "subnet-db", VPCID: "vpc-main", CIDRBlock: "10.20.2.0/24", VLANID: 102},
+		},
+		Workloads: []WorkloadContext{
+			{
+				ID:       "vm-app",
+				Name:     "vm-app",
+				Kind:     KindVirtualMachine,
+				SubnetID: "subnet-app",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "subnet-app", IPAddress: "10.20.1.10"},
+					{NICName: "eth1", SubnetID: "subnet-app", IPAddress: "10.20.1.11"},
+				},
+			},
+			{
+				ID:       "vm-app-canary",
+				Name:     "vm-app-canary",
+				Kind:     KindVirtualMachine,
+				SubnetID: "subnet-app",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "subnet-app", IPAddress: "10.20.1.20"},
+					{NICName: "eth1", SubnetID: "subnet-app", IPAddress: "10.20.1.21"},
+				},
+			},
+		},
+	}
+
+	newMockGemini := func(payloadJSON string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			env := map[string]any{
+				"modelVersion": "gemini-2.5-flash",
+				"candidates": []map[string]any{
+					{
+						"content": map[string]any{
+							"parts": []map[string]any{{"text": payloadJSON}},
+						},
+					},
+				},
+			}
+			_ = json.NewEncoder(w).Encode(env)
+		}))
+	}
+
+	prompts := []string{
+		"Move vm-app to subnet-db. Move vm-app-canary eth1 to the same subnet as vm-app.",
+		"vm-app을 subnet-db로 이동하고 vm-app-canary eth1을 vm-app과 같은 subnet-db로 이동",
+	}
+	payloads := []string{
+		`{"decision_summary":"leak both eth1","reasoning_tags":["rewire"],"operations":[{"action":"OPERATION_ACTION_UPDATE","kind":"RESOURCE_KIND_VIRTUAL_MACHINE","target_name":"vm-app","partial_nic_rewire":true,"patch_update":true,"spec":{"nics":[{"nic_name":"eth1","subnet_id":"subnet-db"}]}},{"action":"OPERATION_ACTION_UPDATE","kind":"RESOURCE_KIND_VIRTUAL_MACHINE","target_name":"vm-app-canary","partial_nic_rewire":true,"patch_update":true,"spec":{"nics":[{"nic_name":"eth1","subnet_id":"subnet-db"}]}}]}`,
+		`{"decision_summary":"leak vm-app eth1 only","reasoning_tags":["rewire"],"operations":[{"action":"OPERATION_ACTION_UPDATE","kind":"RESOURCE_KIND_VIRTUAL_MACHINE","target_name":"vm-app","partial_nic_rewire":true,"patch_update":true,"spec":{"nics":[{"nic_name":"eth1","subnet_id":"subnet-db"}]}}]}`,
+	}
+
+	for _, prompt := range prompts {
+		for _, payload := range payloads {
+			srv := newMockGemini(payload)
+			cfg := Config{
+				APIKey:                 "test-key",
+				BaseURL:                srv.URL,
+				AllowLocalTestEndpoint: true,
+				Timeout:                time.Second,
+			}
+			if tx, err := compileWithGemini(context.Background(), CompileInput{
+				Prompt:        prompt,
+				TenantID:      "prod-core",
+				TenantContext: tctx,
+			}, cfg); err == nil {
+				srv.Close()
+				t.Fatalf("expected compileWithGemini rejection for %q with payload %s, got %+v", prompt, payload, tx)
+			}
+			srv.Close()
+		}
 	}
 }
