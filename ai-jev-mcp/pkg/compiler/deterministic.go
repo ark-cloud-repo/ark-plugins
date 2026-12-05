@@ -30,6 +30,18 @@ var (
 	reSubnetKV         = regexp.MustCompile(`(?i)\b(?:subnet|vpc)\s*=\s*([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)\b`)
 	reDestEN           = regexp.MustCompile(`(?i)\b(?:from|to|into|onto|in|on|under|within|using|toward|towards)\s+(?:the\s+)?(?:(?:subnet|vpc)\s+)?([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)\b`)
 	reDestKO           = regexp.MustCompile(`(?i)([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)(?:으로|로|에|에서)(?:\s|$|[.,;])`)
+	reRefWorkEN1       = regexp.MustCompile(`(?i)\b(?:(?:the\s+)?same\s+(?:subnet|vpc|network)\s+)?(?:as|like|matching|match|similar\s+to|referencing|referenced(?:\s+to)?|beside|alongside|next\s+to|compared\s+to|copying|mirroring)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload)\s+)?[a-z0-9][a-z0-9_-]*(?:'s)?\b`)
+	reRefWorkEN2       = regexp.MustCompile(`(?i)\b(?:to|into|onto|in|on)\s+(?:the\s+)?(?:same\s+)?(?:(?:vm|virtual\s*machine|pod|workload)\s+)?[a-z0-9][a-z0-9_-]*'s\s+(?:subnet|vpc|network)\b`)
+	reRefWorkKO1       = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:과|와|랑|이랑)\s*(?:같은|동일한|같이|함께)`)
+	reRefWorkKO2       = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:처럼|기준으로|참고(?:해|해서|하여|용)?)`)
+	reRefWorkKO3       = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:이|가)\s*(?:있는|속한|사용하는|쓰는|연결된)\s*(?:서브넷|네트워크|vpc)`)
+	reRefWorkKO4       = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:의)?\s*(?:서브넷|네트워크|vpc)(?:으로|로|에|에서)`)
+	reSameSubWLEN      = regexp.MustCompile(`(?i)\bsame\s+(?:subnet|network)\s+as\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload)\s+)?([a-z0-9][a-z0-9_-]*)\b`)
+	reSameSubWLKO      = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:과|와|랑|이랑)\s*(?:같은|동일한)\s*(?:서브넷|네트워크)`)
+	reMutENVerb        = regexp.MustCompile(`(?i)\b(?:move|rewire|update|patch|modify|change|attach|migrate|switch|reconnect|rebind|assign|set)\s+(?:(?:the\s+)?(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)\b`)
+	reMutENOf          = regexp.MustCompile(`(?i)\b(?:nic|interface|eth\d+|net\d+|ens\d+)\s+(?:[a-z0-9][a-z0-9._-]*\s+)?(?:of|on|for)\s+(?:(?:the\s+)?(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)\b`)
+	reMutKONICObj      = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:의\s*(?:(?:nic|interface|인터페이스)\s+)?[a-z0-9][a-z0-9._-]*|[ \t]+(?:(?:nic|interface|인터페이스)\s+)?[a-z0-9][a-z0-9._-]*)\s*(?:을|를)(?:\s|$|[.,;])`)
+	reMutKOObj         = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:을|를)(?:\s|$|[.,;])`)
 )
 
 type batchRefs struct {
@@ -169,11 +181,15 @@ func compileClauseWithContext(
 	if subnetRef == "" {
 		stripped, subnetRef = extractImplicitSubnetRef(stripped, tctx, refs)
 	}
+	cleanedClause := stripped
 	lower := strings.ToLower(stripped)
 	action := detectAction(lower)
-	kindLower := strings.ToLower(reNICKeyword.ReplaceAllString(stripped, " nic "))
+	if action == ActionUpdate {
+		cleanedClause = stripReferenceWorkloadPhrases(stripped)
+	}
+	kindLower := strings.ToLower(reNICKeyword.ReplaceAllString(cleanedClause, " nic "))
 	kind := detectKind(kindLower)
-	target := detectTargetName(stripped, kind, index)
+	target := detectTargetName(cleanedClause, kind, index)
 	if (kind == KindSubnet || kind == KindVPC) && action != ActionCreate && tctx != nil {
 		if wl := findWorkloadContext(tctx, target); wl != nil {
 			if (kind == KindSubnet && findSubnetContext(tctx, target) == nil) ||
@@ -552,7 +568,36 @@ func extractImplicitSubnetRef(clause string, tctx *TenantContext, refs *batchRef
 			}
 		}
 	}
+	if m := reSameSubWLEN.FindStringSubmatch(clause); len(m) == 2 {
+		if wl := findWorkloadContext(tctx, m[1]); wl != nil {
+			if sid := workloadPrimarySubnetID(wl); sid != "" {
+				return clause, sid
+			}
+		}
+	}
+	if m := reSameSubWLKO.FindStringSubmatch(clause); len(m) == 2 {
+		if wl := findWorkloadContext(tctx, m[1]); wl != nil {
+			if sid := workloadPrimarySubnetID(wl); sid != "" {
+				return clause, sid
+			}
+		}
+	}
 	return clause, ""
+}
+
+func workloadPrimarySubnetID(wl *WorkloadContext) string {
+	if wl == nil {
+		return ""
+	}
+	if strings.TrimSpace(wl.SubnetID) != "" {
+		return strings.TrimSpace(wl.SubnetID)
+	}
+	for _, n := range wl.NICs {
+		if strings.TrimSpace(n.SubnetID) != "" {
+			return strings.TrimSpace(n.SubnetID)
+		}
+	}
+	return ""
 }
 
 func collectKnownNetworkRefs(tctx *TenantContext, extraSubnets []string) map[string]bool {
@@ -662,14 +707,78 @@ func containsWholeIdentifier(text, ident string) bool {
 	}
 }
 
-func scopePromptClausesForWorkload(prompt, target string, wl *WorkloadContext, tctx *TenantContext) string {
-	clauses := splitClauses(prompt)
-	var matchers []string
+func stripReferenceWorkloadPhrases(clause string) string {
+	cur := clause
+	for _, re := range []*regexp.Regexp{reRefWorkEN2, reRefWorkEN1, reRefWorkKO1, reRefWorkKO2, reRefWorkKO3, reRefWorkKO4} {
+		cur = re.ReplaceAllString(cur, " ")
+	}
+	return strings.TrimSpace(cur)
+}
+
+func isNICLikeToken(tok string, tctx *TenantContext) bool {
+	if tok == "nic" || tok == "interface" || isStopToken(tok) || reNICName.MatchString(tok) {
+		return true
+	}
+	if tctx != nil && findWorkloadContext(tctx, tok) == nil {
+		for _, w := range tctx.Workloads {
+			for _, n := range w.NICs {
+				if strings.EqualFold(strings.TrimSpace(n.NICName), tok) {
+					return true
+				}
+			}
+		}
+		if findSubnetContext(tctx, tok) != nil || findVPCContext(tctx, tok) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func extractExplicitMutatedTargets(cleaned string, tctx *TenantContext) []string {
+	var out []string
 	seen := make(map[string]bool)
+	add := func(raw string) {
+		low := strings.ToLower(strings.TrimSpace(raw))
+		if low == "" || seen[low] || isNICLikeToken(low, tctx) {
+			return
+		}
+		seen[low] = true
+		out = append(out, low)
+	}
+	for _, re := range []*regexp.Regexp{reMutENVerb, reMutENOf, reMutKONICObj, reMutKOObj} {
+		for _, m := range re.FindAllStringSubmatch(cleaned, -1) {
+			if len(m) >= 2 {
+				add(m[1])
+			}
+		}
+	}
+	return out
+}
+
+func maskOtherWorkloadNICSpans(cleaned string, others []string) string {
+	cur := cleaned
+	for _, other := range others {
+		quoted := regexp.QuoteMeta(other)
+		rePoss := regexp.MustCompile(`(?i)\b` + quoted + `(?:'s|의)?\s+(?:(?:nic|interface|인터페이스)\s+)?[a-z0-9][a-z0-9._-]*\b`)
+		cur = rePoss.ReplaceAllString(cur, " ")
+		reOf := regexp.MustCompile(`(?i)\b(?:nic|interface|eth\d+|net\d+|ens\d+)(?:\s+[a-z0-9][a-z0-9._-]*)?\s+(?:of|on|for)\s+(?:(?:vm|pod|workload)\s+)?` + quoted + `\b`)
+		cur = reOf.ReplaceAllString(cur, " ")
+	}
+	return strings.TrimSpace(cur)
+}
+
+func matchesWorkloadIdent(ident string, matchers map[string]bool) bool {
+	return matchers[strings.ToLower(strings.TrimSpace(ident))]
+}
+
+func scopePromptClausesForWorkload(prompt, target string, wl *WorkloadContext, tctx *TenantContext, extraSubnets ...string) string {
+	clauses := splitClauses(prompt)
+	matcherSet := make(map[string]bool)
+	var matchers []string
 	addMatcher := func(raw string) {
 		low := strings.ToLower(strings.TrimSpace(raw))
-		if low != "" && !seen[low] {
-			seen[low] = true
+		if low != "" && !matcherSet[low] {
+			matcherSet[low] = true
 			matchers = append(matchers, low)
 		}
 	}
@@ -683,30 +792,81 @@ func scopePromptClausesForWorkload(prompt, target string, wl *WorkloadContext, t
 	}
 	var matched []string
 	for _, c := range clauses {
+		cleaned := stripDestinationSubnetPhrases(stripReferenceWorkloadPhrases(c), tctx, extraSubnets)
+		selfMentioned := false
 		for _, m := range matchers {
-			if containsWholeIdentifier(c, m) {
-				matched = append(matched, c)
+			if containsWholeIdentifier(cleaned, m) {
+				selfMentioned = true
 				break
 			}
+		}
+		if !selfMentioned {
+			continue
+		}
+		var otherWorkloads []string
+		if tctx != nil {
+			for i := range tctx.Workloads {
+				other := &tctx.Workloads[i]
+				if matchesWorkloadIdent(other.ID, matcherSet) || matchesWorkloadIdent(other.Name, matcherSet) {
+					continue
+				}
+				if (other.Name != "" && containsWholeIdentifier(cleaned, other.Name)) ||
+					(other.ID != "" && containsWholeIdentifier(cleaned, other.ID)) {
+					if other.Name != "" {
+						otherWorkloads = append(otherWorkloads, other.Name)
+					} else if other.ID != "" {
+						otherWorkloads = append(otherWorkloads, other.ID)
+					}
+				}
+			}
+		}
+		mutTargets := extractExplicitMutatedTargets(cleaned, tctx)
+		selfIsMutated := false
+		otherIsMutated := false
+		for _, mt := range mutTargets {
+			if matcherSet[mt] {
+				selfIsMutated = true
+			} else {
+				otherIsMutated = true
+			}
+		}
+		if otherIsMutated {
+			continue
+		}
+		if len(otherWorkloads) == 0 {
+			matched = append(matched, cleaned)
+			continue
+		}
+		if selfIsMutated {
+			matched = append(matched, maskOtherWorkloadNICSpans(cleaned, otherWorkloads))
 		}
 	}
 	if len(matched) > 0 {
 		return strings.Join(matched, " ")
 	}
 	if len(clauses) == 1 && tctx != nil && len(tctx.Workloads) <= 1 {
+		cleaned := stripDestinationSubnetPhrases(stripReferenceWorkloadPhrases(prompt), tctx, extraSubnets)
 		otherMatched := false
 		for i := range tctx.Workloads {
 			other := &tctx.Workloads[i]
-			if wl != nil && strings.EqualFold(other.ID, wl.ID) && strings.EqualFold(other.Name, wl.Name) {
+			if matchesWorkloadIdent(other.ID, matcherSet) || matchesWorkloadIdent(other.Name, matcherSet) {
 				continue
 			}
-			if containsWholeIdentifier(prompt, other.Name) || containsWholeIdentifier(prompt, other.ID) {
+			if containsWholeIdentifier(cleaned, other.Name) || containsWholeIdentifier(cleaned, other.ID) {
 				otherMatched = true
 				break
 			}
 		}
 		if !otherMatched {
-			return prompt
+			for _, mt := range extractExplicitMutatedTargets(cleaned, tctx) {
+				if !matcherSet[mt] {
+					otherMatched = true
+					break
+				}
+			}
+		}
+		if !otherMatched {
+			return cleaned
 		}
 	}
 	return ""
@@ -733,7 +893,7 @@ func extractExplicitPromptNICs(clause, target string, wl *WorkloadContext, tctx 
 		return nil, nil, "", fmt.Errorf("cannot rewire subnet for %q: existing nics missing from tenant_context", wl.Name)
 	}
 
-	scoped := scopePromptClausesForWorkload(clause, target, wl, tctx)
+	scoped := scopePromptClausesForWorkload(clause, target, wl, tctx, extraSubnets...)
 	scoped = stripDestinationSubnetPhrases(scoped, tctx, extraSubnets)
 	targetLow := strings.ToLower(strings.TrimSpace(target))
 	wlNameLow := strings.ToLower(strings.TrimSpace(wl.Name))
