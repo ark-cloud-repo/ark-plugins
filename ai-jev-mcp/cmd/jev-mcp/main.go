@@ -4,15 +4,38 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/ark-cloud-os/ark-plugins/ai-jev-mcp/pkg/compiler"
 )
+
+func listenAddrOrFD(addr string) (net.Listener, error) {
+	if strings.HasPrefix(addr, "fd:") {
+		fdNum, err := strconv.Atoi(strings.TrimPrefix(addr, "fd:"))
+		if err != nil || fdNum < 3 {
+			return nil, fmt.Errorf("invalid listener fd %q", addr)
+		}
+		if err := ensureListeningSocket(fdNum); err != nil {
+			return nil, err
+		}
+		f := os.NewFile(uintptr(fdNum), addr)
+		if f == nil {
+			return nil, fmt.Errorf("invalid file descriptor %d", fdNum)
+		}
+		defer func() { _ = f.Close() }()
+		return net.FileListener(f)
+	}
+	return net.Listen("tcp", addr)
+}
 
 func main() {
 	addr := flag.String("addr", envOrDefault("LISTEN_ADDR", ":8093"), "listen address")
@@ -32,9 +55,14 @@ func main() {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 
+	ln, err := listenAddrOrFD(*addr)
+	if err != nil {
+		log.Fatalf("listen %s: %v", *addr, err)
+	}
+
 	go func() {
-		log.Printf("ai-jev-mcp listening on %s (gemini_configured=%v model=%s)", *addr, cfg.APIKey != "", cfg.Model)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Printf("ai-jev-mcp listening on %s (gemini_configured=%v model=%s)", ln.Addr().String(), cfg.APIKey != "", cfg.Model)
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("listen: %v", err)
 		}
 	}()

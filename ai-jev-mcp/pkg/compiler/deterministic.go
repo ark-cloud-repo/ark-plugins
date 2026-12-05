@@ -19,7 +19,8 @@ var (
 	reSizeGiB     = regexp.MustCompile(`(?i)\b(\d+)\s*(?:gb|gib)\b`)
 	reVLAN        = regexp.MustCompile(`(?i)\bvlan\s*(\d{1,4})\b`)
 	reMTU         = regexp.MustCompile(`(?i)\bmtu\s*(\d{3,5})\b`)
-	reNICName     = regexp.MustCompile(`(?i)\b(eth\d+)\b`)
+	reNICName     = regexp.MustCompile(`(?i)\b(eth\d+|net\d+|ens\d+)\b`)
+	reNICKeyword  = regexp.MustCompile(`(?i)\b(?:nic|interface)\s+([a-z0-9][a-z0-9._-]*)\b`)
 	reSplitConj   = regexp.MustCompile(`(?i)\s*(?:;|&&|\bthen\b|\band\b|,|\s+그리고\s+|\s+하고\s+)\s*`)
 	reSubnetRefEN = regexp.MustCompile(`(?i)\b(?:in|on|under|into|to|within|using)\s+(?:the\s+)?subnet\s+([a-z0-9][a-z0-9-]{0,62})\b`)
 	reSubnetRefKO = regexp.MustCompile(`(?i)서브넷\s+([a-z0-9][a-z0-9-]{0,62})\s*(?:에|에서|으로|로)|([a-z0-9][a-z0-9-]{0,62})\s*서브넷\s*(?:에|에서|으로|로)`)
@@ -160,6 +161,9 @@ func compileClauseWithContext(
 	usedIPs map[string]bool,
 ) (TransactionOperation, error) {
 	stripped, vpcRef, subnetRef := extractExplicitRefs(clause)
+	if subnetRef == "" {
+		stripped, subnetRef = extractImplicitSubnetRef(stripped, tctx, refs)
+	}
 	lower := strings.ToLower(stripped)
 	action := detectAction(lower)
 	kind := detectKind(lower)
@@ -211,7 +215,7 @@ func detectAction(lower string) string {
 	switch {
 	case containsAny(lower, "delete", "remove", "destroy", "drop", "release", "삭제", "제거"):
 		return ActionDelete
-	case containsAny(lower, "update", "resize", "scale", "patch", "modify", "attach", "수정", "변경", "확장"):
+	case containsAny(lower, "update", "resize", "scale", "patch", "modify", "attach", "move", "rewire", "수정", "변경", "확장", "이동"):
 		return ActionUpdate
 	default:
 		return ActionCreate
@@ -416,9 +420,9 @@ func buildUpdateSpec(
 			if err != nil {
 				return nil, err
 			}
-			nicName := "eth0"
-			if m := reNICName.FindStringSubmatch(clause); len(m) == 2 {
-				nicName = strings.ToLower(m[1])
+			nicName, err := resolveUpdateNICName(clause, target, wl)
+			if err != nil {
+				return nil, err
 			}
 			nic := map[string]any{"nic_name": nicName, "subnet_id": subID}
 			if ip := pickClauseIP(clause); ip != "" {
@@ -479,6 +483,119 @@ func buildUpdateSpec(
 		return nil, fmt.Errorf("cannot update %s %q: no patch fields parsed", kind, target)
 	}
 	return spec, nil
+}
+
+func extractImplicitSubnetRef(clause string, tctx *TenantContext, refs *batchRefs) (string, string) {
+	known := make(map[string]string)
+	if refs != nil {
+		for _, s := range refs.subnets {
+			if s.Name != "" {
+				known[strings.ToLower(s.Name)] = s.ID
+			}
+			if s.ID != "" {
+				known[strings.ToLower(s.ID)] = s.ID
+			}
+		}
+	}
+	if tctx != nil {
+		for _, s := range tctx.Subnets {
+			if s.Name != "" {
+				known[strings.ToLower(s.Name)] = s.ID
+			}
+			if s.ID != "" {
+				known[strings.ToLower(s.ID)] = s.ID
+			}
+		}
+	}
+	if len(known) == 0 {
+		return clause, ""
+	}
+	rePrep := regexp.MustCompile(`(?i)\b(?:to|into|in|on|under)\s+(?:the\s+)?([a-z0-9][a-z0-9_-]*)\b`)
+	for _, m := range rePrep.FindAllStringSubmatch(clause, -1) {
+		if len(m) == 2 {
+			if id, ok := known[strings.ToLower(m[1])]; ok {
+				cleaned := strings.TrimSpace(strings.Replace(clause, m[0], " ", 1))
+				return cleaned, id
+			}
+		}
+	}
+	return clause, ""
+}
+
+func resolveUpdateNICName(clause, target string, wl *WorkloadContext) (string, error) {
+	if wl == nil || len(wl.NICs) == 0 {
+		return "", fmt.Errorf("cannot rewire subnet for %q: existing nics missing from tenant_context", target)
+	}
+	knownNICs := make(map[string]string, len(wl.NICs))
+	var onlyNIC string
+	for _, n := range wl.NICs {
+		trimmed := strings.TrimSpace(n.NICName)
+		if trimmed == "" {
+			continue
+		}
+		low := strings.ToLower(trimmed)
+		if _, exists := knownNICs[low]; !exists {
+			knownNICs[low] = trimmed
+			onlyNIC = trimmed
+		}
+	}
+	if len(knownNICs) == 0 {
+		return "", fmt.Errorf("cannot rewire subnet for %q: existing nics missing from tenant_context", wl.Name)
+	}
+
+	targetLow := strings.ToLower(strings.TrimSpace(target))
+	wlNameLow := strings.ToLower(strings.TrimSpace(wl.Name))
+	wlIDLow := strings.ToLower(strings.TrimSpace(wl.ID))
+	seenReq := make(map[string]bool)
+	var requested []string
+	addRequested := func(raw string) {
+		low := strings.ToLower(strings.TrimSpace(raw))
+		if low == "" || seenReq[low] {
+			return
+		}
+		seenReq[low] = true
+		requested = append(requested, low)
+	}
+
+	for _, m := range reNICKeyword.FindAllStringSubmatch(clause, -1) {
+		if len(m) == 2 && !isStopToken(strings.ToLower(m[1])) {
+			addRequested(m[1])
+		}
+	}
+	for _, m := range reNICName.FindAllStringSubmatch(clause, -1) {
+		if len(m) == 2 {
+			low := strings.ToLower(m[1])
+			if low != targetLow && low != wlNameLow && low != wlIDLow {
+				addRequested(low)
+			}
+		}
+	}
+	tokens := strings.FieldsFunc(strings.ToLower(clause), func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-')
+	})
+	for _, tok := range tokens {
+		if tok == targetLow || tok == wlNameLow || tok == wlIDLow {
+			continue
+		}
+		if _, ok := knownNICs[tok]; ok {
+			addRequested(tok)
+		}
+	}
+
+	if len(requested) > 1 {
+		return "", fmt.Errorf("ambiguous nic target for %q: %s", wl.Name, strings.Join(requested, ", "))
+	}
+	if len(requested) == 1 {
+		canonical, ok := knownNICs[requested[0]]
+		if !ok {
+			return "", fmt.Errorf("update nic %q not found on existing workload %q", requested[0], wl.Name)
+		}
+		return canonical, nil
+	}
+	if len(knownNICs) > 1 {
+		return "", fmt.Errorf("ambiguous subnet rewire for multi-nic workload %q: specify an explicit nic_name", wl.Name)
+	}
+	return onlyNIC, nil
 }
 
 func resolveSubnetRefOrDefault(tctx *TenantContext, refs *batchRefs, subnetRef string) (string, string, error) {
@@ -655,7 +772,9 @@ func nextHostIP(prefix netip.Prefix, after netip.Addr) netip.Addr {
 
 func isStopToken(tok string) bool {
 	switch tok {
-	case "with", "in", "on", "for", "and", "then", "create", "deploy", "add", "update", "resize", "delete", "remove",
+	case "with", "in", "on", "for", "and", "then", "to", "from", "into", "under", "using",
+		"create", "deploy", "add", "update", "resize", "scale", "patch", "modify", "attach",
+		"move", "rewire", "delete", "remove", "nic", "interface", "vlan", "mtu",
 		"vm", "pod", "vpc", "subnet", "volume", "disk", "pvc", "floating", "ip", "fip", "named", "called", "name":
 		return true
 	default:

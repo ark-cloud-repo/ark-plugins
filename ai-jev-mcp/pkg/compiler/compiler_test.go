@@ -852,3 +852,172 @@ func TestValidateDecisionOutputUpdateRequiresExplicitExistingNICName(t *testing.
 		t.Fatalf("unexpected nic update patch: %+v", ops[0].Spec["nics"])
 	}
 }
+
+func TestMultiNICSubnetRewireParityGeminiAndDeterministic(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs:     []VPCContext{{ID: "vpc-prod", Name: "vpc-prod", CIDRBlock: "10.20.0.0/16"}},
+		Subnets: []SubnetContext{
+			{ID: "subnet-app", VPCID: "vpc-prod", Name: "subnet-app", CIDRBlock: "10.20.1.0/24", GatewayIP: "10.20.1.1"},
+			{ID: "subnet-db", VPCID: "vpc-prod", Name: "subnet-db", CIDRBlock: "10.20.2.0/24", GatewayIP: "10.20.2.1"},
+		},
+		Workloads: []WorkloadContext{
+			{
+				ID:   "vm-multi",
+				Name: "vm-multi",
+				Kind: "WORKLOAD_KIND_VM",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "subnet-app", IPAddress: "10.20.1.10"},
+					{NICName: "eth1", SubnetID: "subnet-app", IPAddress: "10.20.1.11"},
+				},
+			},
+			{
+				ID:   "vm-custom-single",
+				Name: "vm-custom-single",
+				Kind: "WORKLOAD_KIND_VM",
+				NICs: []NICContext{
+					{NICName: "net0", SubnetID: "subnet-app", IPAddress: "10.20.1.20"},
+				},
+			},
+		},
+	}
+
+	ambiguousPrompt := "move vm-multi to subnet-db"
+	if tx, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        ambiguousPrompt,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{}); err == nil || !strings.Contains(err.Error(), "ambiguous subnet rewire") {
+		t.Fatalf("deterministic fallback must reject ambiguous multi-NIC move with explicit nic error, got tx=%+v err=%v", tx, err)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{
+			name:   "gemini_omits_nic_name",
+			status: http.StatusOK,
+			body:   `{"candidates":[{"content":{"parts":[{"text":"{\"decision_summary\":\"move\",\"reasoning_tags\":[],\"operations\":[{\"action\":\"OPERATION_ACTION_UPDATE\",\"kind\":\"RESOURCE_KIND_VIRTUAL_MACHINE\",\"target_name\":\"vm-multi\",\"partial_nic_rewire\":true,\"spec\":{\"nics\":[{\"subnet_id\":\"subnet-db\",\"ip_address\":\"10.20.2.15\"}]}}]}"}]}}]}`,
+		},
+		{
+			name:   "gemini_returns_unknown_nic",
+			status: http.StatusOK,
+			body:   `{"candidates":[{"content":{"parts":[{"text":"{\"decision_summary\":\"move\",\"reasoning_tags\":[],\"operations\":[{\"action\":\"OPERATION_ACTION_UPDATE\",\"kind\":\"RESOURCE_KIND_VIRTUAL_MACHINE\",\"target_name\":\"vm-multi\",\"partial_nic_rewire\":true,\"spec\":{\"nics\":[{\"nic_name\":\"eth9\",\"subnet_id\":\"subnet-db\",\"ip_address\":\"10.20.2.15\"}]}}]}"}]}}]}`,
+		},
+		{
+			name:   "gemini_http_500",
+			status: http.StatusInternalServerError,
+		},
+	} {
+		t.Run("ambiguous_fallback_"+tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.status != http.StatusOK {
+					w.WriteHeader(tc.status)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+
+			if tx, err := CompileWithContext(context.Background(), CompileInput{
+				Prompt:        ambiguousPrompt,
+				TenantID:      "prod-core",
+				TenantContext: tctx,
+			}, Config{
+				APIKey:                 "test-key",
+				BaseURL:                srv.URL,
+				AllowLocalTestEndpoint: true,
+				Timeout:                time.Second,
+			}); err == nil || !strings.Contains(err.Error(), "ambiguous subnet rewire") {
+				t.Fatalf("expected ambiguous subnet rewire error on %s without eth0 synthesis, got tx=%+v err=%v", tc.name, tx, err)
+			}
+		})
+	}
+
+	explicitPrompt := "move vm-multi eth1 to subnet-db"
+	detTx, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        explicitPrompt,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{})
+	if err != nil {
+		t.Fatalf("deterministic explicit multi-NIC move failed: %v", err)
+	}
+	geminiExplicitSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"modelVersion":"gemini-3.5-flash-lite","candidates":[{"content":{"parts":[{"text":"{\"decision_summary\":\"move eth1\",\"reasoning_tags\":[\"rewire\"],\"operations\":[{\"action\":\"OPERATION_ACTION_UPDATE\",\"kind\":\"RESOURCE_KIND_VIRTUAL_MACHINE\",\"target_name\":\"vm-multi\",\"partial_nic_rewire\":true,\"patch_update\":true,\"spec\":{\"nics\":[{\"nic_name\":\"eth1\",\"subnet_id\":\"subnet-db\",\"ip_address\":\"10.20.2.2\"}]}}]}"}]}}]}`)
+	}))
+	defer geminiExplicitSrv.Close()
+
+	gemTx, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        explicitPrompt,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                geminiExplicitSrv.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	})
+	if err != nil {
+		t.Fatalf("gemini explicit multi-NIC move failed: %v", err)
+	}
+	for label, tx := range map[string]TransactionRequest{"deterministic": detTx, "gemini": gemTx} {
+		if len(tx.Operations) != 1 || !tx.Operations[0].PatchUpdate || !tx.Operations[0].PartialNicRewire {
+			t.Fatalf("%s explicit multi-NIC move unexpected flags: %+v", label, tx.Operations)
+		}
+		nics, _ := tx.Operations[0].Spec["nics"].([]map[string]any)
+		if len(nics) != 1 || nics[0]["nic_name"] != "eth1" || nics[0]["subnet_id"] != "subnet-db" {
+			t.Fatalf("%s explicit multi-NIC move must target only eth1 -> subnet-db, got %+v", label, tx.Operations[0].Spec)
+		}
+	}
+
+	unmatchedPrompt := "move vm-multi eth9 to subnet-db"
+	if _, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        unmatchedPrompt,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{}); err == nil || !strings.Contains(err.Error(), "eth9") {
+		t.Fatalf("deterministic fallback must reject unmatched eth9, got err=%v", err)
+	}
+	geminiUnknownSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"candidates":[{"content":{"parts":[{"text":"{\"decision_summary\":\"move eth9\",\"reasoning_tags\":[],\"operations\":[{\"action\":\"OPERATION_ACTION_UPDATE\",\"kind\":\"RESOURCE_KIND_VIRTUAL_MACHINE\",\"target_name\":\"vm-multi\",\"partial_nic_rewire\":true,\"spec\":{\"nics\":[{\"nic_name\":\"eth9\",\"subnet_id\":\"subnet-db\"}]}}]}"}]}}]}`)
+	}))
+	defer geminiUnknownSrv.Close()
+	if _, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        unmatchedPrompt,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                geminiUnknownSrv.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	}); err == nil || !strings.Contains(err.Error(), "eth9") {
+		t.Fatalf("gemini path must reject unmatched eth9 without eth0 fallback, got err=%v", err)
+	}
+
+	singleTx, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "move vm-custom-single to subnet-db",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{})
+	if err != nil {
+		t.Fatalf("single-NIC custom name move failed: %v", err)
+	}
+	singleNICs, _ := singleTx.Operations[0].Spec["nics"].([]map[string]any)
+	if len(singleNICs) != 1 || singleNICs[0]["nic_name"] != "net0" || singleNICs[0]["subnet_id"] != "subnet-db" {
+		t.Fatalf("expected single custom NIC net0 (not eth0), got %+v", singleNICs)
+	}
+	if _, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "move vm-custom-single eth1 to subnet-db",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{}); err == nil || !strings.Contains(err.Error(), "eth1") {
+		t.Fatalf("expected unmatched eth1 on single-NIC net0 workload to fail, got err=%v", err)
+	}
+}
