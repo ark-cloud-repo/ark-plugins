@@ -810,3 +810,188 @@ func TestDeterministicAndSchemaGuardNICSameNameAsSubnet(t *testing.T) {
 		t.Fatalf("expected single custom NIC net0, got %+v", singleNICs)
 	}
 }
+
+func TestSchemaGuardAndDeterministicSharedPrefixWorkloadsIsolateNICSelection(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "subnet-app", Name: "subnet-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+			{ID: "subnet-db", Name: "subnet-db", VPCID: "vpc-main", CIDRBlock: "10.20.2.0/24", VLANID: 102},
+		},
+		Workloads: []WorkloadContext{
+			{
+				ID:       "vm-app",
+				Name:     "vm-app",
+				Kind:     KindVirtualMachine,
+				SubnetID: "subnet-app",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "subnet-app", IPAddress: "10.20.1.10"},
+					{NICName: "eth1", SubnetID: "subnet-app", IPAddress: "10.20.1.11"},
+				},
+			},
+			{
+				ID:       "vm-app-canary",
+				Name:     "vm-app-canary",
+				Kind:     KindVirtualMachine,
+				SubnetID: "subnet-app",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "subnet-app", IPAddress: "10.20.1.20"},
+					{NICName: "eth1", SubnetID: "subnet-app", IPAddress: "10.20.1.21"},
+				},
+			},
+		},
+	}
+
+	multiPrompts := []string{
+		"rewire vm-app to subnet-db and rewire vm-app-canary eth1 to subnet-db",
+		"vm-app을 subnet-db로 이동하고 vm-app-canary의 eth1을 subnet-db로 이동",
+	}
+	for _, prompt := range multiPrompts {
+		input := CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:           ActionUpdate,
+				Kind:             KindVirtualMachine,
+				TargetName:       "vm-app",
+				PartialNicRewire: true,
+				PatchUpdate:      true,
+				Spec: map[string]any{
+					"nics": []map[string]any{{"nic_name": "eth1", "subnet_id": "subnet-db"}},
+				},
+			},
+		}); err == nil {
+			t.Fatalf("expected schema guard rejection for vm-app eth1 under prompt %q", prompt)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:           ActionUpdate,
+				Kind:             KindVirtualMachine,
+				TargetName:       "vm-app",
+				PartialNicRewire: true,
+				PatchUpdate:      true,
+				Spec: map[string]any{
+					"nics": []map[string]any{{"nic_name": "eth1", "subnet_id": "subnet-db"}},
+				},
+			},
+			{
+				Action:           ActionUpdate,
+				Kind:             KindVirtualMachine,
+				TargetName:       "vm-app-canary",
+				PartialNicRewire: true,
+				PatchUpdate:      true,
+				Spec: map[string]any{
+					"nics": []map[string]any{{"nic_name": "eth1", "subnet_id": "subnet-db"}},
+				},
+			},
+		}); err == nil {
+			t.Fatalf("expected schema guard rejection when both shared-prefix workloads rewire eth1 under prompt %q", prompt)
+		}
+		canaryOnlyOps, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:           ActionUpdate,
+				Kind:             KindVirtualMachine,
+				TargetName:       "vm-app-canary",
+				PartialNicRewire: true,
+				PatchUpdate:      true,
+				Spec: map[string]any{
+					"nics": []map[string]any{{"nic_name": "eth1", "subnet_id": "subnet-db"}},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("expected acceptance for explicit vm-app-canary eth1 under prompt %q, got %v", prompt, err)
+		}
+		canaryNICs, _ := canaryOnlyOps[0].Spec["nics"].([]map[string]any)
+		if len(canaryNICs) != 1 || canaryNICs[0]["nic_name"] != "eth1" || canaryNICs[0]["subnet_id"] != "subnet-db" {
+			t.Fatalf("unexpected canary NICs for %q: %+v", prompt, canaryOnlyOps)
+		}
+		if tx, err := CompileDeterministicWithContext(input, "test"); err == nil {
+			t.Fatalf("expected deterministic planner rejection when vm-app omitted nic under %q, got tx=%+v", prompt, tx)
+		}
+	}
+
+	singleCanaryInput := CompileInput{
+		Prompt:        "move vm-app-canary eth1 to subnet-db",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}
+	if _, err := ValidateDecisionOutput(singleCanaryInput, []TransactionOperation{
+		{
+			Action:           ActionUpdate,
+			Kind:             KindVirtualMachine,
+			TargetName:       "vm-app",
+			PartialNicRewire: true,
+			PatchUpdate:      true,
+			Spec: map[string]any{
+				"nics": []map[string]any{{"nic_name": "eth1", "subnet_id": "subnet-db"}},
+			},
+		},
+	}); err == nil {
+		t.Fatal("expected schema guard rejection for unrequested vm-app under single-clause vm-app-canary prompt")
+	}
+
+	bothExplicitInput := CompileInput{
+		Prompt:        "move vm-app eth0 to subnet-db and move vm-app-canary eth1 to subnet-db",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}
+	bothOps, err := ValidateDecisionOutput(bothExplicitInput, []TransactionOperation{
+		{
+			Action:           ActionUpdate,
+			Kind:             KindVirtualMachine,
+			TargetName:       "vm-app",
+			PartialNicRewire: true,
+			PatchUpdate:      true,
+			Spec: map[string]any{
+				"nics": []map[string]any{{"nic_name": "eth0", "subnet_id": "subnet-db"}},
+			},
+		},
+		{
+			Action:           ActionUpdate,
+			Kind:             KindVirtualMachine,
+			TargetName:       "vm-app-canary",
+			PartialNicRewire: true,
+			PatchUpdate:      true,
+			Spec: map[string]any{
+				"nics": []map[string]any{{"nic_name": "eth1", "subnet_id": "subnet-db"}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("expected acceptance for disjoint explicit NICs on shared-prefix workloads, got %v", err)
+	}
+	if len(bothOps) != 2 {
+		t.Fatalf("expected 2 operations, got %d", len(bothOps))
+	}
+	if _, err := ValidateDecisionOutput(bothExplicitInput, []TransactionOperation{
+		{
+			Action:           ActionUpdate,
+			Kind:             KindVirtualMachine,
+			TargetName:       "vm-app",
+			PartialNicRewire: true,
+			PatchUpdate:      true,
+			Spec: map[string]any{
+				"nics": []map[string]any{{"nic_name": "eth1", "subnet_id": "subnet-db"}},
+			},
+		},
+		{
+			Action:           ActionUpdate,
+			Kind:             KindVirtualMachine,
+			TargetName:       "vm-app-canary",
+			PartialNicRewire: true,
+			PatchUpdate:      true,
+			Spec: map[string]any{
+				"nics": []map[string]any{{"nic_name": "eth0", "subnet_id": "subnet-db"}},
+			},
+		},
+	}); err == nil {
+		t.Fatal("expected schema guard rejection when NIC selections are swapped between shared-prefix workloads")
+	}
+}
