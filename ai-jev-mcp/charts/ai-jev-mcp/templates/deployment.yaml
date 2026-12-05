@@ -25,6 +25,21 @@ spec:
           args:
             - "-addr=:{{ .Values.service.port }}"
             - "-default-tenant={{ .Values.config.defaultTenant }}"
+          env:
+            - name: GEMINI_MODEL
+              value: {{ .Values.gemini.model | quote }}
+            - name: GEMINI_BASE_URL
+              value: {{ .Values.gemini.baseUrl | quote }}
+            - name: GEMINI_TIMEOUT_MS
+              value: {{ .Values.gemini.timeoutMs | quote }}
+            {{- if .Values.gemini.existingSecret }}
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.gemini.existingSecret | quote }}
+                  key: {{ .Values.gemini.secretKey | quote }}
+                  optional: true
+            {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.service.port }}

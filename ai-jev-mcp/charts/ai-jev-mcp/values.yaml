@@ -13,6 +13,13 @@ config:
   defaultTenant: default
   dryRunOnly: true
 
+gemini:
+  model: gemini-2.5-flash
+  baseUrl: https://generativelanguage.googleapis.com
+  timeoutMs: 8000
+  existingSecret: ""
+  secretKey: GEMINI_API_KEY
+
 resources:
   requests:
     cpu: 50m

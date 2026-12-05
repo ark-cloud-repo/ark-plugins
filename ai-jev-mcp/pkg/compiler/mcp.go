@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 )
@@ -31,11 +32,21 @@ type mcpTool struct {
 }
 
 type toolCallParams struct {
-	Name      string         `json:"name"`
-	Arguments map[string]any `json:"arguments"`
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
+}
+
+type toolCallArgs struct {
+	Prompt        string         `json:"prompt"`
+	TenantID      string         `json:"tenant_id,omitempty"`
+	TenantContext *TenantContext `json:"tenant_context,omitempty"`
 }
 
 func NewHandler(defaultTenant string) http.Handler {
+	return NewHandlerWithConfig(defaultTenant, ConfigFromEnv())
+}
+
+func NewHandlerWithConfig(defaultTenant string, cfg Config) http.Handler {
 	if defaultTenant == "" {
 		defaultTenant = "default"
 	}
@@ -93,7 +104,7 @@ func NewHandler(defaultTenant string) http.Handler {
 				},
 			})
 		case "tools/call":
-			handleToolCall(w, req, defaultTenant)
+			handleToolCall(r.Context(), w, req, defaultTenant, cfg)
 		default:
 			writeJSON(w, http.StatusOK, rpcResponse{
 				JSONRPC: "2.0",
@@ -119,6 +130,10 @@ func listTools() []mcpTool {
 				"type":        "string",
 				"description": "Target tenant ID for staged operations.",
 			},
+			"tenant_context": map[string]any{
+				"type":        "object",
+				"description": "Read-only tenant topology context injected by control plane.",
+			},
 		},
 	}
 	return []mcpTool{
@@ -135,7 +150,7 @@ func listTools() []mcpTool {
 	}
 }
 
-func handleToolCall(w http.ResponseWriter, req rpcRequest, defaultTenant string) {
+func handleToolCall(ctx context.Context, w http.ResponseWriter, req rpcRequest, defaultTenant string, cfg Config) {
 	var params toolCallParams
 	if err := json.Unmarshal(req.Params, &params); err != nil {
 		writeJSON(w, http.StatusOK, rpcResponse{
@@ -155,13 +170,28 @@ func handleToolCall(w http.ResponseWriter, req rpcRequest, defaultTenant string)
 		return
 	}
 
-	prompt, _ := params.Arguments["prompt"].(string)
-	tenant, _ := params.Arguments["tenant_id"].(string)
+	var args toolCallArgs
+	if len(params.Arguments) > 0 {
+		if err := json.Unmarshal(params.Arguments, &args); err != nil {
+			writeJSON(w, http.StatusOK, rpcResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Error:   &rpcError{Code: -32602, Message: "invalid arguments: " + err.Error()},
+			})
+			return
+		}
+	}
+
+	tenant := args.TenantID
 	if tenant == "" {
 		tenant = defaultTenant
 	}
 
-	tx, err := Compile(CompileInput{Prompt: prompt, TenantID: tenant})
+	tx, err := CompileWithContext(ctx, CompileInput{
+		Prompt:        args.Prompt,
+		TenantID:      tenant,
+		TenantContext: args.TenantContext,
+	}, cfg)
 	if err != nil {
 		writeJSON(w, http.StatusOK, rpcResponse{
 			JSONRPC: "2.0",

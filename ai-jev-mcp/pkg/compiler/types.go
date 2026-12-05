@@ -1,5 +1,13 @@
 package compiler
 
+import (
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
 const (
 	TransactionModeStaged = "TRANSACTION_MODE_STAGED"
 
@@ -13,11 +21,89 @@ const (
 	KindSubnet         = "RESOURCE_KIND_SUBNET"
 	KindFloatingIP     = "RESOURCE_KIND_FLOATING_IP"
 	KindVolume         = "RESOURCE_KIND_VOLUME"
+
+	EngineSourceGemini                = "DECISION_ENGINE_SOURCE_GEMINI"
+	EngineSourceDeterministicFallback = "DECISION_ENGINE_SOURCE_DETERMINISTIC_FALLBACK"
+
+	DefaultGeminiModel     = "gemini-2.5-flash"
+	DefaultGeminiBaseURL   = "https://generativelanguage.googleapis.com"
+	DefaultGeminiTimeoutMs = 8000
 )
 
+type VPCContext struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	CIDRBlock string `json:"cidr_block"`
+}
+
+type SubnetContext struct {
+	ID         string `json:"id"`
+	VPCID      string `json:"vpc_id"`
+	Name       string `json:"name"`
+	CIDRBlock  string `json:"cidr_block"`
+	GatewayIP  string `json:"gateway_ip,omitempty"`
+	VLANID     uint32 `json:"vlan_id,omitempty"`
+	NextFreeIP string `json:"next_free_ip,omitempty"`
+}
+
+type WorkloadContext struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	SubnetID  string `json:"subnet_id,omitempty"`
+	IPAddress string `json:"ip_address,omitempty"`
+	Status    string `json:"status,omitempty"`
+}
+
+type StoragePoolContext struct {
+	Name      string `json:"name"`
+	CSIDriver string `json:"csi_driver,omitempty"`
+}
+
+type TenantContext struct {
+	TenantID     string               `json:"tenant_id"`
+	VPCs         []VPCContext         `json:"vpcs,omitempty"`
+	Subnets      []SubnetContext      `json:"subnets,omitempty"`
+	Workloads    []WorkloadContext    `json:"workloads,omitempty"`
+	StoragePools []StoragePoolContext `json:"storage_pools,omitempty"`
+	AllocatedIPs []string             `json:"allocated_ips,omitempty"`
+}
+
+type Config struct {
+	APIKey     string
+	Model      string
+	BaseURL    string
+	Timeout    time.Duration
+	HTTPClient *http.Client
+}
+
+func ConfigFromEnv() Config {
+	model := strings.TrimSpace(os.Getenv("GEMINI_MODEL"))
+	if model == "" {
+		model = DefaultGeminiModel
+	}
+	baseURL := strings.TrimSpace(os.Getenv("GEMINI_BASE_URL"))
+	if baseURL == "" {
+		baseURL = DefaultGeminiBaseURL
+	}
+	timeoutMs := DefaultGeminiTimeoutMs
+	if raw := strings.TrimSpace(os.Getenv("GEMINI_TIMEOUT_MS")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			timeoutMs = parsed
+		}
+	}
+	return Config{
+		APIKey:  strings.TrimSpace(os.Getenv("GEMINI_API_KEY")),
+		Model:   model,
+		BaseURL: strings.TrimRight(baseURL, "/"),
+		Timeout: time.Duration(timeoutMs) * time.Millisecond,
+	}
+}
+
 type CompileInput struct {
-	Prompt   string `json:"prompt"`
-	TenantID string `json:"tenant_id,omitempty"`
+	Prompt        string         `json:"prompt"`
+	TenantID      string         `json:"tenant_id,omitempty"`
+	TenantContext *TenantContext `json:"tenant_context,omitempty"`
 }
 
 type TransactionOperation struct {
@@ -42,13 +128,18 @@ type GhostPreview struct {
 	AutoCommit           bool                `json:"auto_commit"`
 	RequiresConfirmation bool                `json:"requires_confirmation"`
 	DryRunBadge          string              `json:"dry_run_badge"`
+	DecisionSummary      string              `json:"decision_summary,omitempty"`
+	ReasoningTags        []string            `json:"reasoning_tags,omitempty"`
 	ResourceDiffs        []GhostResourceDiff `json:"resource_diffs"`
 }
 
 type TransactionRequest struct {
-	Mode       string                 `json:"mode"`
-	Comment    string                 `json:"comment"`
-	AutoCommit bool                   `json:"auto_commit"`
-	Operations []TransactionOperation `json:"operations"`
-	GhostState GhostPreview           `json:"ghost_state"`
+	Mode           string                 `json:"mode"`
+	Comment        string                 `json:"comment"`
+	AutoCommit     bool                   `json:"auto_commit"`
+	Operations     []TransactionOperation `json:"operations"`
+	GhostState     GhostPreview           `json:"ghost_state"`
+	EngineSource   string                 `json:"engine_source"`
+	ModelID        string                 `json:"model_id,omitempty"`
+	FallbackReason string                 `json:"fallback_reason,omitempty"`
 }
