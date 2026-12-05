@@ -9,26 +9,27 @@ import (
 )
 
 var (
-	reNamed       = regexp.MustCompile(`(?i)\b(?:named|called|name)\s+([a-z0-9][a-z0-9-]{0,62})`)
-	reTarget      = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|vpc|subnet|volume|disk|floating\s*ip|fip)\s+([a-z0-9][a-z0-9-]{0,62})`)
-	reKorTarget   = regexp.MustCompile(`([a-z0-9][a-z0-9-]{1,62})`)
-	reCIDR        = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3}/\d{1,2})\b`)
-	reIP          = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3})\b`)
-	reVCPU        = regexp.MustCompile(`(?i)\b(\d+)\s*(?:vcpu|cpu|cores?)\b`)
-	reMemGiB      = regexp.MustCompile(`(?i)\b(\d+)\s*(?:gb|gib|g)\s*(?:ram|mem|memory)?\b`)
-	reSizeGiB     = regexp.MustCompile(`(?i)\b(\d+)\s*(?:gb|gib)\b`)
-	reVLAN        = regexp.MustCompile(`(?i)\bvlan\s*(\d{1,4})\b`)
-	reMTU         = regexp.MustCompile(`(?i)\bmtu\s*(\d{3,5})\b`)
-	reNICName     = regexp.MustCompile(`(?i)\b(eth\d+|net\d+|ens\d+)\b`)
-	reNICKeyword  = regexp.MustCompile(`(?i)\b(?:nic|interface)\s+([a-z0-9][a-z0-9._-]*)\b`)
-	reSplitConj   = regexp.MustCompile(`(?i)\s*(?:;|&&|\bthen\b|\band\b|,|\s+그리고\s+|\s+하고\s+)\s*`)
-	reSubnetRefEN = regexp.MustCompile(`(?i)\b(?:in|on|under|into|to|within|using)\s+(?:the\s+)?subnet\s+([a-z0-9][a-z0-9-]{0,62})\b`)
-	reSubnetRefKO = regexp.MustCompile(`(?i)서브넷\s+([a-z0-9][a-z0-9-]{0,62})\s*(?:에|에서|으로|로)|([a-z0-9][a-z0-9-]{0,62})\s*서브넷\s*(?:에|에서|으로|로)`)
-	reVPCRefEN    = regexp.MustCompile(`(?i)\b(?:in|on|under|into|to|within)\s+(?:the\s+)?vpc\s+([a-z0-9][a-z0-9-]{0,62})\b`)
-	reVPCRefKO    = regexp.MustCompile(`(?i)vpc\s+([a-z0-9][a-z0-9-]{0,62})\s*(?:에|에서|으로|로)|([a-z0-9][a-z0-9-]{0,62})\s*vpc\s*(?:에|에서|으로|로)`)
-	reSubnetKV    = regexp.MustCompile(`(?i)\b(?:subnet|vpc)\s*=\s*([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)\b`)
-	reDestEN      = regexp.MustCompile(`(?i)\b(?:from|to|into|onto|in|on|under|within|using|toward|towards)\s+(?:the\s+)?(?:(?:subnet|vpc)\s+)?([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)\b`)
-	reDestKO      = regexp.MustCompile(`(?i)([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)(?:으로|로|에|에서)(?:\s|$|[.,;])`)
+	reNamed            = regexp.MustCompile(`(?i)\b(?:named|called|name)\s+([a-z0-9][a-z0-9-]{0,62})`)
+	reTarget           = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|vpc|subnet|volume|disk|floating\s*ip|fip)\s+([a-z0-9][a-z0-9-]{0,62})`)
+	reKorTarget        = regexp.MustCompile(`([a-z0-9][a-z0-9-]{1,62})`)
+	reCIDR             = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3}/\d{1,2})\b`)
+	reIP               = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3})\b`)
+	reVCPU             = regexp.MustCompile(`(?i)\b(\d+)\s*(?:vcpu|cpu|cores?)\b`)
+	reMemGiB           = regexp.MustCompile(`(?i)\b(\d+)\s*(?:gb|gib|g)\s*(?:ram|mem|memory)?\b`)
+	reSizeGiB          = regexp.MustCompile(`(?i)\b(\d+)\s*(?:gb|gib)\b`)
+	reVLAN             = regexp.MustCompile(`(?i)\bvlan\s*(\d{1,4})\b`)
+	reMTU              = regexp.MustCompile(`(?i)\bmtu\s*(\d{3,5})\b`)
+	reNICName          = regexp.MustCompile(`(?i)\b(eth\d+|net\d+|ens\d+)\b`)
+	reNICKeyword       = regexp.MustCompile(`(?i)\b(?:nic|interface)\s+([a-z0-9][a-z0-9._-]*)\b`)
+	reSplitConj        = regexp.MustCompile(`(?i)\s*(?:\r?\n+|;|&&|\bthen\b|\band\b|,|\.\s+|\s+그리고\s+|\s+하고\s+|\s+및\s+)\s*`)
+	reKoreanClauseConj = regexp.MustCompile(`(\p{Hangul}+하고)\s+`)
+	reSubnetRefEN      = regexp.MustCompile(`(?i)\b(?:in|on|under|into|to|within|using)\s+(?:the\s+)?subnet\s+([a-z0-9][a-z0-9-]{0,62})\b`)
+	reSubnetRefKO      = regexp.MustCompile(`(?i)서브넷\s+([a-z0-9][a-z0-9-]{0,62})\s*(?:에|에서|으로|로)|([a-z0-9][a-z0-9-]{0,62})\s*서브넷\s*(?:에|에서|으로|로)`)
+	reVPCRefEN         = regexp.MustCompile(`(?i)\b(?:in|on|under|into|to|within)\s+(?:the\s+)?vpc\s+([a-z0-9][a-z0-9-]{0,62})\b`)
+	reVPCRefKO         = regexp.MustCompile(`(?i)vpc\s+([a-z0-9][a-z0-9-]{0,62})\s*(?:에|에서|으로|로)|([a-z0-9][a-z0-9-]{0,62})\s*vpc\s*(?:에|에서|으로|로)`)
+	reSubnetKV         = regexp.MustCompile(`(?i)\b(?:subnet|vpc)\s*=\s*([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)\b`)
+	reDestEN           = regexp.MustCompile(`(?i)\b(?:from|to|into|onto|in|on|under|within|using|toward|towards)\s+(?:the\s+)?(?:(?:subnet|vpc)\s+)?([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)\b`)
+	reDestKO           = regexp.MustCompile(`(?i)([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)(?:으로|로|에|에서)(?:\s|$|[.,;])`)
 )
 
 type batchRefs struct {
@@ -109,7 +110,8 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 }
 
 func splitClauses(prompt string) []string {
-	parts := reSplitConj.Split(prompt, -1)
+	prepared := reKoreanClauseConj.ReplaceAllString(prompt, "$1\n")
+	parts := reSplitConj.Split(prepared, -1)
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
 		trimmed := strings.TrimSpace(p)
@@ -633,35 +635,81 @@ func stripDestinationSubnetPhrases(clause string, tctx *TenantContext, extraSubn
 	return strings.TrimSpace(cur)
 }
 
-func scopePromptClausesForWorkload(prompt, target string, wl *WorkloadContext) string {
-	clauses := splitClauses(prompt)
-	if len(clauses) <= 1 {
-		return prompt
+func isIdentifierChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+}
+
+func containsWholeIdentifier(text, ident string) bool {
+	needle := strings.ToLower(strings.TrimSpace(ident))
+	if needle == "" {
+		return false
 	}
+	haystack := strings.ToLower(text)
+	offset := 0
+	for {
+		idx := strings.Index(haystack[offset:], needle)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(needle)
+		leftOK := start == 0 || (!isIdentifierChar(haystack[start-1]) && !(haystack[start-1] == '.' && start >= 2 && isIdentifierChar(haystack[start-2])))
+		rightOK := end == len(haystack) || (!isIdentifierChar(haystack[end]) && !(haystack[end] == '.' && end+1 < len(haystack) && isIdentifierChar(haystack[end+1])))
+		if leftOK && rightOK {
+			return true
+		}
+		offset = start + 1
+	}
+}
+
+func scopePromptClausesForWorkload(prompt, target string, wl *WorkloadContext, tctx *TenantContext) string {
+	clauses := splitClauses(prompt)
 	var matchers []string
-	for _, raw := range []string{target, wl.Name, wl.ID} {
+	seen := make(map[string]bool)
+	addMatcher := func(raw string) {
 		low := strings.ToLower(strings.TrimSpace(raw))
-		if low != "" {
+		if low != "" && !seen[low] {
+			seen[low] = true
 			matchers = append(matchers, low)
 		}
+	}
+	addMatcher(target)
+	if wl != nil {
+		addMatcher(wl.Name)
+		addMatcher(wl.ID)
 	}
 	if len(matchers) == 0 {
 		return prompt
 	}
 	var matched []string
 	for _, c := range clauses {
-		lc := strings.ToLower(c)
 		for _, m := range matchers {
-			if strings.Contains(lc, m) {
+			if containsWholeIdentifier(c, m) {
 				matched = append(matched, c)
 				break
 			}
 		}
 	}
-	if len(matched) == 0 {
-		return prompt
+	if len(matched) > 0 {
+		return strings.Join(matched, " ")
 	}
-	return strings.Join(matched, " ")
+	if len(clauses) == 1 && tctx != nil && len(tctx.Workloads) <= 1 {
+		otherMatched := false
+		for i := range tctx.Workloads {
+			other := &tctx.Workloads[i]
+			if wl != nil && strings.EqualFold(other.ID, wl.ID) && strings.EqualFold(other.Name, wl.Name) {
+				continue
+			}
+			if containsWholeIdentifier(prompt, other.Name) || containsWholeIdentifier(prompt, other.ID) {
+				otherMatched = true
+				break
+			}
+		}
+		if !otherMatched {
+			return prompt
+		}
+	}
+	return ""
 }
 
 func extractExplicitPromptNICs(clause, target string, wl *WorkloadContext, tctx *TenantContext, extraSubnets ...string) ([]string, map[string]string, string, error) {
@@ -685,7 +733,7 @@ func extractExplicitPromptNICs(clause, target string, wl *WorkloadContext, tctx 
 		return nil, nil, "", fmt.Errorf("cannot rewire subnet for %q: existing nics missing from tenant_context", wl.Name)
 	}
 
-	scoped := scopePromptClausesForWorkload(clause, target, wl)
+	scoped := scopePromptClausesForWorkload(clause, target, wl, tctx)
 	scoped = stripDestinationSubnetPhrases(scoped, tctx, extraSubnets)
 	targetLow := strings.ToLower(strings.TrimSpace(target))
 	wlNameLow := strings.ToLower(strings.TrimSpace(wl.Name))
