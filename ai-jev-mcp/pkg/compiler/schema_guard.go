@@ -254,6 +254,9 @@ func sanitizeUpdatePatch(
 			if _, confirmed := scopeConfirmedUpdateClausesForWorkload(prompt, existing.Name, existing, tctx, extraSubnets...); !confirmed {
 				return nil, false, fmt.Errorf("update workload %q is not confirmed as an update target in prompt", existing.Name)
 			}
+			if !isUpdateTargetConfirmedInPrompt(prompt, kind, target, raw, tctx, extraSubnets...) {
+				return nil, false, fmt.Errorf("update %s %q is not confirmed as an update target in prompt", kind, existing.Name)
+			}
 		}
 		if _, exists := raw["vcpu"]; exists {
 			vcpu, ok := readPositiveInt(raw["vcpu"])
@@ -302,6 +305,9 @@ func sanitizeUpdatePatch(
 		if findVPCContext(tctx, target) == nil {
 			return nil, false, fmt.Errorf("update vpc %q requires existing vpc in tenant_context", target)
 		}
+		if strings.TrimSpace(prompt) != "" && !isUpdateTargetConfirmedInPrompt(prompt, kind, target, raw, tctx, extraSubnets...) {
+			return nil, false, fmt.Errorf("update vpc %q is not confirmed as an update target in prompt", target)
+		}
 		if _, exists := raw["cidr_block"]; exists {
 			cidr := readString(raw["cidr_block"])
 			if _, err := netip.ParsePrefix(cidr); err != nil {
@@ -320,6 +326,9 @@ func sanitizeUpdatePatch(
 		existing := findSubnetContext(tctx, target)
 		if existing == nil || existing.CIDRBlock == "" {
 			return nil, false, fmt.Errorf("update subnet %q requires existing subnet in tenant_context", target)
+		}
+		if strings.TrimSpace(prompt) != "" && !isUpdateTargetConfirmedInPrompt(prompt, kind, target, raw, tctx, extraSubnets...) {
+			return nil, false, fmt.Errorf("update subnet %q is not confirmed as an update target in prompt", target)
 		}
 		effectiveCIDR := existing.CIDRBlock
 		if _, exists := raw["cidr_block"]; exists {
@@ -367,6 +376,9 @@ func sanitizeUpdatePatch(
 		if findVolumeContext(tctx, target) == nil {
 			return nil, false, fmt.Errorf("update volume %q requires existing volume in tenant_context", target)
 		}
+		if strings.TrimSpace(prompt) != "" && !isUpdateTargetConfirmedInPrompt(prompt, kind, target, raw, tctx, extraSubnets...) {
+			return nil, false, fmt.Errorf("update volume %q is not confirmed as an update target in prompt", target)
+		}
 		if _, exists := raw["size_gib"]; exists {
 			sizeGiB, ok := readPositiveInt(raw["size_gib"])
 			if !ok {
@@ -401,6 +413,9 @@ func sanitizeUpdatePatch(
 		}
 		if !floatingIPTargetExists(tctx, target, wlTarget) {
 			return nil, false, fmt.Errorf("update floating_ip %q requires existing workload or floating IP in tenant_context", target)
+		}
+		if strings.TrimSpace(prompt) != "" && !isUpdateTargetConfirmedInPrompt(prompt, kind, target, raw, tctx, extraSubnets...) {
+			return nil, false, fmt.Errorf("update floating_ip %q is not confirmed as an update target in prompt", target)
 		}
 		if _, exists := raw["nic_name"]; exists {
 			nicName := readString(raw["nic_name"])

@@ -1210,3 +1210,129 @@ func TestIncidentalResourceMentionDoesNotOverrideDeleteKindOrTarget(t *testing.T
 		}
 	}
 }
+
+func TestSchemaGuardRejectsCrossKindAndUnconfirmedUpdateCandidates(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Volumes: []VolumeContext{
+			{ID: "app-01", Name: "app-01", PoolName: "ceph-nvme", SizeGiB: 20},
+		},
+		Workloads: []WorkloadContext{
+			{
+				ID:        "app-01",
+				Name:      "app-01",
+				Kind:      KindVirtualMachine,
+				VCPU:      4,
+				MemoryMiB: 8192,
+				SubnetID:  "sub-app",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "sub-app", IPAddress: "10.20.1.10"},
+				},
+			},
+			{
+				ID:        "db-01",
+				Name:      "db-01",
+				Kind:      KindVirtualMachine,
+				VCPU:      4,
+				MemoryMiB: 8192,
+				SubnetID:  "sub-app",
+			},
+		},
+	}
+
+	for _, prompt := range []string{
+		"Update VM app-01 to 8 vcpu",
+		"VM app-01의 vcpu를 8로 변경해줘",
+		"Update app-01 to 8 vcpu",
+	} {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		accepted, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{Action: ActionUpdate, Kind: KindVirtualMachine, TargetName: "app-01", Spec: map[string]any{"vcpu": 8}},
+		})
+		if err != nil || len(accepted) != 1 || accepted[0].Kind != KindVirtualMachine {
+			t.Fatalf("%q: expected guard acceptance for UPDATE VIRTUAL_MACHINE app-01, got ops=%+v err=%v", prompt, accepted, err)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{Action: ActionUpdate, Kind: KindVolume, TargetName: "app-01", Spec: map[string]any{"size_gib": 100}},
+		}); err == nil {
+			t.Fatalf("%q: expected guard rejection for same-name UPDATE VOLUME app-01", prompt)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{Action: ActionUpdate, Kind: KindVPC, TargetName: "vpc-main", Spec: map[string]any{"mtu": 1500}},
+		}); err == nil {
+			t.Fatalf("%q: expected guard rejection for unrequested UPDATE VPC vpc-main", prompt)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{Action: ActionUpdate, Kind: KindSubnet, TargetName: "sub-app", Spec: map[string]any{"vlan_id": 200}},
+		}); err == nil {
+			t.Fatalf("%q: expected guard rejection for unrequested UPDATE SUBNET sub-app", prompt)
+		}
+	}
+
+	for _, prompt := range []string{
+		"Resize volume app-01 to 100gb",
+		"볼륨 app-01 용량을 100gb로 확장해줘",
+	} {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		accepted, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{Action: ActionUpdate, Kind: KindVolume, TargetName: "app-01", Spec: map[string]any{"size_gib": 100}},
+		})
+		if err != nil || len(accepted) != 1 || accepted[0].Kind != KindVolume {
+			t.Fatalf("%q: expected guard acceptance for UPDATE VOLUME app-01, got ops=%+v err=%v", prompt, accepted, err)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{Action: ActionUpdate, Kind: KindVirtualMachine, TargetName: "app-01", Spec: map[string]any{"vcpu": 8}},
+		}); err == nil {
+			t.Fatalf("%q: expected guard rejection for cross-kind UPDATE VIRTUAL_MACHINE app-01", prompt)
+		}
+	}
+
+	vpcInput := CompileInput{Prompt: "Update vpc vpc-main mtu to 1500", TenantID: "prod-core", TenantContext: tctx}
+	if ops, err := ValidateDecisionOutput(vpcInput, []TransactionOperation{
+		{Action: ActionUpdate, Kind: KindVPC, TargetName: "vpc-main", Spec: map[string]any{"mtu": 1500}},
+	}); err != nil || len(ops) != 1 {
+		t.Fatalf("expected VPC update pass, got ops=%+v err=%v", ops, err)
+	}
+	if _, err := ValidateDecisionOutput(vpcInput, []TransactionOperation{
+		{Action: ActionUpdate, Kind: KindSubnet, TargetName: "sub-app", Spec: map[string]any{"vlan_id": 200}},
+	}); err == nil {
+		t.Fatal("expected guard rejection for unrequested subnet update on VPC prompt")
+	}
+
+	subInput := CompileInput{Prompt: "Update subnet sub-app vlan to 200", TenantID: "prod-core", TenantContext: tctx}
+	if ops, err := ValidateDecisionOutput(subInput, []TransactionOperation{
+		{Action: ActionUpdate, Kind: KindSubnet, TargetName: "sub-app", Spec: map[string]any{"vlan_id": 200}},
+	}); err != nil || len(ops) != 1 {
+		t.Fatalf("expected Subnet update pass, got ops=%+v err=%v", ops, err)
+	}
+	if _, err := ValidateDecisionOutput(subInput, []TransactionOperation{
+		{Action: ActionUpdate, Kind: KindVPC, TargetName: "vpc-main", Spec: map[string]any{"mtu": 1500}},
+	}); err == nil {
+		t.Fatal("expected guard rejection for unrequested VPC update on subnet prompt")
+	}
+
+	moveInput := CompileInput{Prompt: "Move vm app-01 eth0 to sub-app", TenantID: "prod-core", TenantContext: tctx}
+	if _, err := ValidateDecisionOutput(moveInput, []TransactionOperation{
+		{Action: ActionUpdate, Kind: KindSubnet, TargetName: "sub-app", Spec: map[string]any{"vlan_id": 200}},
+	}); err == nil {
+		t.Fatal("expected guard rejection when destination subnet is targeted by UPDATE SUBNET")
+	}
+
+	delMixInput := CompileInput{Prompt: "Do not ever delete vm db-01 and delete vm app-01", TenantID: "prod-core", TenantContext: tctx}
+	if _, err := ValidateDecisionOutput(delMixInput, []TransactionOperation{
+		{Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "db-01"},
+	}); err == nil {
+		t.Fatal("expected guard rejection for negated DELETE VIRTUAL_MACHINE db-01")
+	}
+	if ops, err := ValidateDecisionOutput(delMixInput, []TransactionOperation{
+		{Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "app-01"},
+	}); err != nil || len(ops) != 1 {
+		t.Fatalf("expected guard acceptance for affirmative DELETE VIRTUAL_MACHINE app-01, got ops=%+v err=%v", ops, err)
+	}
+}
