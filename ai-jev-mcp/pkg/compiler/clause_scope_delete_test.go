@@ -56,6 +56,7 @@ func TestClauseScopeMultilineProhibitionListsNeverConfirmDeleteTargets(t *testin
 		"VM db-01 삭제,\nVM db-02 제거하지 마세요",
 		"Create vm web-01,\nand do not delete vm db-01,\nremove vm db-02,\nor destroy vm app-01",
 		"Create vm web-01\nand do not delete vm db-01\nremove vm db-02\nor destroy vm app-01",
+		"Do not\ndelete vm db-01,\nremove vm db-02,\nor destroy vm app-01",
 	}
 
 	for _, prompt := range prohibitionPrompts {
@@ -75,6 +76,7 @@ func TestClauseScopeMultilineProhibitionListsNeverConfirmDeleteTargets(t *testin
 		"VM db-01은 삭제 금지\nVM web-01 삭제해줘",
 		"VM db-01 삭제 대신\nVM web-01 삭제해줘",
 		"Delete vm web-01\ninstead of deleting vm db-01\nremoving vm db-02\nor destroying vm app-01",
+		"Delete vm web-01 instead of\ndeleting vm db-01,\nremoving vm db-02,\nor destroying vm app-01",
 	}
 
 	for _, prompt := range mixedAffirmative {

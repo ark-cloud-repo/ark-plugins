@@ -46,7 +46,7 @@ var (
 	reListBulletPrefix      = regexp.MustCompile(`^(?:[-*•·])\s+`)
 	reListNumberPrefix      = regexp.MustCompile(`^\d+[.)]\s+`)
 	reHardContrastStart     = regexp.MustCompile(`(?i)^(?:but|however|whereas)\b|^instead\b(?:\s*,|\s+[^o]|\s+o[^f]|\s*$)|^(?:하지만|그러나)(?:\s|$)`)
-	reTrailingCoordWord     = regexp.MustCompile(`(?i)(?:^|[\s,])(?:and|or|nor|및|그리고|또는|혹은|이거나|거나|대신(?:에)?)$`)
+	reTrailingCoordWord     = regexp.MustCompile(`(?i)(?:^|[\s,])(?:and|or|nor|instead\s+of|rather\s+than|without|except|excluding|및|그리고|또는|혹은|이거나|거나|대신(?:에)?)$`)
 	reStartCoordOrSubord    = regexp.MustCompile(`(?i)^(?:,|and\b|or\b|nor\b|instead\s+of\b|rather\s+than\b|without\b|except\b|excluding\b|leaving\b|keeping\b|preserving\b|retaining\b|및\b|또는\b|혹은\b)|^(?:및|또는|혹은|대신)\s+`)
 	reKOSentenceEnding      = regexp.MustCompile(`(?:해\s*줘|해줘|해\s*주세요|해주세요|하세요|하십시오|해라|하라|줘|주세요)[.!?]?$`)
 	reKOClosedProtEnding    = regexp.MustCompile(`(?:금지|불가|말고|마시고|않고|마세요|말아줘|말아|하지\s*마|안\s*돼|안\s*됨|안됨|유지|보존|제외)[.!?]?$`)
@@ -153,7 +153,16 @@ func paragraphRequiresJoinAhead(lines []string, startIdx int, cur string, tctx *
 	return false
 }
 
-func appendJoinedLine(cur, next string) string {
+func isOpenNegationLead(cur string, tctx *TenantContext) bool {
+	trimmed := strings.TrimSpace(cur)
+	if trimmed == "" || hasExplicitActionKeywordWithContext(trimmed, tctx) {
+		return false
+	}
+	low := strings.ToLower(trimmed)
+	return hasEnglishNegationPrefix(low) || containsAny(trimmed, "절대", "절대로", "결코")
+}
+
+func appendJoinedLine(cur, next string, tctx *TenantContext) string {
 	trimmedCur := strings.TrimSpace(cur)
 	trimmedNext := strings.TrimSpace(next)
 	if trimmedCur == "" {
@@ -162,7 +171,7 @@ func appendJoinedLine(cur, next string) string {
 	if strings.HasSuffix(trimmedCur, ":") || strings.HasSuffix(trimmedCur, ",") {
 		return trimmedCur + " " + trimmedNext
 	}
-	if endsWithContinuationConnector(trimmedCur) || startsWithContinuationOrSubordinate(trimmedNext) || reStandaloneProhibTail.MatchString(strings.ToLower(trimmedNext)) {
+	if endsWithContinuationConnector(trimmedCur) || isOpenNegationLead(trimmedCur, tctx) || startsWithContinuationOrSubordinate(trimmedNext) || reStandaloneProhibTail.MatchString(strings.ToLower(trimmedNext)) {
 		if strings.HasPrefix(trimmedNext, ",") {
 			return trimmedCur + trimmedNext
 		}
@@ -201,28 +210,28 @@ func joinListAndScopedLines(src string, tctx *TenantContext) []string {
 			stripped, _ := stripLeadingListMarker(line)
 			cur = stripped
 			sawBlank = false
-			curListProhibited = isListProhibitionIntro(cur, tctx)
-			negScopeActive = hasOpenEnglishNegationScope(cur, tctx) || (strings.HasSuffix(cur, ":") && isClauseNegatedOrProtective(cur, tctx))
+			curListProhibited = isListProhibitionIntro(cur, tctx) || isOpenNegationLead(cur, tctx)
+			negScopeActive = hasOpenEnglishNegationScope(cur, tctx) || isOpenNegationLead(cur, tctx) || (strings.HasSuffix(cur, ":") && isClauseNegatedOrProtective(cur, tctx))
 			continue
 		}
 
 		bare, isListItem := stripLeadingListMarker(line)
-		connectorEnd := endsWithContinuationConnector(cur)
+		connectorEnd := endsWithContinuationConnector(cur) || isOpenNegationLead(cur, tctx)
 		subordStart := startsWithContinuationOrSubordinate(bare)
 
 		if startsWithHardContrastive(bare) && !connectorEnd {
 			flush()
 			cur = bare
-			curListProhibited = isListProhibitionIntro(cur, tctx)
-			negScopeActive = hasOpenEnglishNegationScope(cur, tctx)
+			curListProhibited = isListProhibitionIntro(cur, tctx) || isOpenNegationLead(cur, tctx)
+			negScopeActive = hasOpenEnglishNegationScope(cur, tctx) || isOpenNegationLead(cur, tctx)
 			continue
 		}
 
 		if endsWithHardSentenceTerminator(cur) && !(negScopeActive && reLeadingOrNor.MatchString(bare)) {
 			flush()
 			cur = bare
-			curListProhibited = isListProhibitionIntro(cur, tctx)
-			negScopeActive = hasOpenEnglishNegationScope(cur, tctx)
+			curListProhibited = isListProhibitionIntro(cur, tctx) || isOpenNegationLead(cur, tctx)
+			negScopeActive = hasOpenEnglishNegationScope(cur, tctx) || isOpenNegationLead(cur, tctx)
 			continue
 		}
 
@@ -235,15 +244,15 @@ func joinListAndScopedLines(src string, tctx *TenantContext) []string {
 
 		if ruleA || ruleB || ruleC || ruleD || ruleE || ruleLookahead {
 			if ruleC || isListItem {
-				cur = appendJoinedLine(cur, bare)
+				cur = appendJoinedLine(cur, bare, tctx)
 			} else {
-				cur = appendJoinedLine(cur, line)
+				cur = appendJoinedLine(cur, line, tctx)
 			}
 			sawBlank = false
-			if hasOpenEnglishNegationScope(bare, tctx) {
+			if hasOpenEnglishNegationScope(bare, tctx) || isOpenNegationLead(bare, tctx) {
 				negScopeActive = true
 			}
-			if isListProhibitionIntro(cur, tctx) {
+			if isListProhibitionIntro(cur, tctx) || isOpenNegationLead(cur, tctx) {
 				curListProhibited = true
 			}
 			continue
@@ -251,8 +260,8 @@ func joinListAndScopedLines(src string, tctx *TenantContext) []string {
 
 		flush()
 		cur = bare
-		curListProhibited = isListProhibitionIntro(cur, tctx)
-		negScopeActive = hasOpenEnglishNegationScope(cur, tctx)
+		curListProhibited = isListProhibitionIntro(cur, tctx) || isOpenNegationLead(cur, tctx)
+		negScopeActive = hasOpenEnglishNegationScope(cur, tctx) || isOpenNegationLead(cur, tctx)
 	}
 	flush()
 	return blocks
