@@ -535,6 +535,12 @@ func TestGeminiRejectsMultilineProhibitionListDeleteCandidatesWithNoDraft(t *tes
 		"VM db-01 삭제,\nVM db-02 제거,\nVM app-01 폐기 금지",
 		"VM db-01 삭제,\nVM db-02 제거\n하지 마",
 		"다음 작업 금지:\n- vm db-01 삭제\n- vm db-02 제거\n- vm app-01 폐기",
+		"Do not delete:\n- delete vm db-01.\n- remove vm db-02.\n- destroy vm app-01.",
+		"Never delete the following VMs.\n- delete vm db-01.\n- remove vm db-02.\n- destroy vm app-01.",
+		"다음 작업 금지:\n- vm db-01 삭제.\n- vm db-02 제거.\n- vm app-01 폐기.",
+		"- Deleting vm db-01.\n- Removing vm db-02.\n- Destroying vm app-01.\nis prohibited.",
+		"Do not delete (delete vm db-01; remove vm db-02; destroy vm app-01)",
+		"금지 (vm db-01 삭제; vm db-02 제거; vm app-01 폐기)",
 	}
 
 	candidatePayloads := [][]map[string]any{
@@ -580,6 +586,8 @@ func TestGeminiRejectsMultilineProhibitionListDeleteCandidatesWithNoDraft(t *tes
 		"Do not delete vm db-01,\nremove vm db-02,\nor destroy vm db-03;\ndelete vm app-01",
 		"Do not delete vm db-01,\nremove vm db-02,\nor destroy vm db-03.\nDelete vm app-01",
 		"VM db-01 삭제,\nVM db-02 제거하지 마세요.\nVM app-01 삭제해줘",
+		"Do not delete:\n- delete vm db-01.\n- remove vm db-02.\n- destroy vm db-03.\nDelete vm app-01.",
+		"Do not delete (delete vm db-01; remove vm db-02; destroy vm db-03); delete vm app-01",
 	} {
 		mixedSrv := newMockGeminiEnvelopeServer([]map[string]any{
 			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "db-02", "spec": map[string]any{}},

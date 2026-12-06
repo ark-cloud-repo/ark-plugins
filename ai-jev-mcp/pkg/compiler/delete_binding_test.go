@@ -335,6 +335,10 @@ func TestMultilineProhibitionListsRejectedWithZeroOps(t *testing.T) {
 		"VM db-01 삭제,\nVM db-02 제거,\nVM app-01 폐기 금지",
 		"VM db-01 삭제,\nVM db-02 제거\n하지 마",
 		"다음 작업 금지:\n- vm db-01 삭제\n- vm db-02 제거\n- vm app-01 폐기",
+		"Do not delete:\n- delete vm db-01.\n- remove vm db-02.\n- destroy vm app-01.",
+		"Never delete the following VMs.\n- delete vm db-01.\n- remove vm db-02.\n- destroy vm app-01.",
+		"Do not delete (delete vm db-01; remove vm db-02; destroy vm app-01)",
+		"삭제 금지 (vm db-01 삭제; vm db-02 제거; vm app-01 폐기)",
 	}
 
 	for _, prompt := range multilineProhibitions {
@@ -359,6 +363,8 @@ func TestMultilineProhibitionListsRejectedWithZeroOps(t *testing.T) {
 		"Do not delete vm db-01,\nremove vm db-02,\nor destroy vm db-03.\nDelete vm app-01",
 		"Do not delete vm db-01\nremove vm db-02\nor destroy vm db-03\nbut delete vm app-01",
 		"VM db-01 삭제하지 말고\nVM app-01 삭제해줘",
+		"Do not delete:\n- delete vm db-01.\n- remove vm db-02.\nDelete vm app-01.",
+		"Do not delete (delete vm db-01; remove vm db-02); delete vm app-01",
 	} {
 		tx, err := Compile(CompileInput{
 			Prompt:        prompt,

@@ -210,6 +210,10 @@ func TestGeminiClientRejectsSchemaGuardAndProhibitionListViolations(t *testing.T
 		"Do not delete vm db-01,\nremove vm db-02,\nor destroy vm app-01",
 		"Never delete:\n- vm db-01\n- vm db-02\n- vm app-01",
 		"VM db-01 삭제,\nVM db-02 제거,\nVM app-01 폐기 금지",
+		"Do not delete:\n- delete vm db-01.\n- remove vm db-02.\n- destroy vm app-01.",
+		"다음 작업 금지:\n- vm db-01 삭제.\n- vm db-02 제거.\n- vm app-01 폐기.",
+		"Do not delete (delete vm db-01; remove vm db-02; destroy vm app-01)",
+		"금지 (vm db-01 삭제; vm db-02 제거; vm app-01 폐기)",
 	}
 	payloads := [][]map[string]any{
 		{{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "app-01", "spec": map[string]any{}}},

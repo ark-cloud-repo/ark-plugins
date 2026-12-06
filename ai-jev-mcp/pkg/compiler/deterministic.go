@@ -830,4 +830,3 @@ func nextHostIP(prefix netip.Prefix, after netip.Addr) netip.Addr {
 	}
 	return cand
 }
-
