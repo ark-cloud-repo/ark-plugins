@@ -617,3 +617,103 @@ func TestGeminiRejectsMultilineProhibitionListDeleteCandidatesWithNoDraft(t *tes
 		}
 	}
 }
+
+func TestPublicCompileWithContextRejectsIndentedBlockquoteQuotedAndCreateProhibitions(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "db-01", Name: "db-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "db-02", Name: "db-02", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "app-01", Name: "app-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+		},
+	}
+
+	deleteBlocked := []string{
+		"Do not delete:\n- delete vm db-01.\n  This VM handles primary traffic.\n- remove vm db-02.\n  Keep this replica online.\n- destroy vm app-01.",
+		"다음 작업 금지:\n- vm db-01 삭제.\n  이 VM은 결제 트래픽을 처리합니다.\n- vm db-02 제거.\n- vm app-01 폐기.",
+		"> Do not delete:\n> - delete vm db-01.\n>   Handles primary traffic.\n> - remove vm db-02.\n> - destroy vm app-01.",
+		`Do not execute "delete vm db-01; remove vm db-02; destroy vm app-01"`,
+		"Never run `delete vm db-01; remove vm db-02; destroy vm app-01`",
+	}
+	deletePayload := []map[string]any{
+		{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "db-02", "spec": map[string]any{}},
+		{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "app-01", "spec": map[string]any{}},
+	}
+	for _, prompt := range deleteBlocked {
+		srv := newMockGeminiEnvelopeServer(deletePayload, "gemini-3.5-flash-lite-001")
+		tx, err := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srv.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srv.Close()
+		if err == nil || len(tx.Operations) != 0 {
+			t.Fatalf("%q: expected Gemini CompileWithContext rejection with 0 ops, got ops=%+v err=%v", prompt, tx.Operations, err)
+		}
+
+		txDet, errDet := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{})
+		if errDet == nil || len(txDet.Operations) != 0 {
+			t.Fatalf("%q: expected deterministic fallback 0 ops, got ops=%+v err=%v", prompt, txDet.Operations, errDet)
+		}
+	}
+
+	createBlocked := []string{
+		"Do not create vm vm-new",
+		"VM vm-new 생성 금지",
+		"새 VM을 만들지 마세요",
+		"Do not create:\n- vm vm-new.\n  Reserved for audit.\n- vm vm-extra.",
+		"> Do not create:\n> - vm vm-new.\n> - vm vm-extra.",
+		`Do not run "create vm vm-new; create vm vm-extra"`,
+	}
+	createPayload := []map[string]any{
+		{
+			"action":      "OPERATION_ACTION_CREATE",
+			"kind":        "RESOURCE_KIND_VIRTUAL_MACHINE",
+			"target_name": "vm-new",
+			"spec":        map[string]any{"vcpu": 2, "memory_mib": 4096},
+		},
+	}
+	for _, prompt := range createBlocked {
+		srv := newMockGeminiEnvelopeServer(createPayload, "gemini-3.5-flash-lite-001")
+		tx, err := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srv.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srv.Close()
+		if err == nil || len(tx.Operations) != 0 {
+			t.Fatalf("%q: expected Gemini CompileWithContext CREATE rejection with 0 ops, got ops=%+v err=%v", prompt, tx.Operations, err)
+		}
+
+		txDet, errDet := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{})
+		if errDet == nil || len(txDet.Operations) != 0 {
+			t.Fatalf("%q: expected deterministic CREATE fallback 0 ops, got ops=%+v err=%v", prompt, txDet.Operations, errDet)
+		}
+	}
+}
