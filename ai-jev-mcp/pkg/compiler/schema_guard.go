@@ -265,6 +265,11 @@ func sanitizeUpdatePatch(
 		if existing == nil {
 			return nil, false, fmt.Errorf("update workload %q requires existing resource in tenant_context", target)
 		}
+		if strings.TrimSpace(prompt) != "" {
+			if _, confirmed := scopeConfirmedUpdateClausesForWorkload(prompt, existing.Name, existing, tctx, extraSubnets...); !confirmed {
+				return nil, false, fmt.Errorf("update workload %q is not confirmed as an update target in prompt", existing.Name)
+			}
+		}
 		if _, exists := raw["vcpu"]; exists {
 			vcpu, ok := readPositiveInt(raw["vcpu"])
 			if !ok {
@@ -565,9 +570,12 @@ func sanitizeUpdateNICs(raw any, existing *WorkloadContext, prompt string, tctx 
 			}
 		}
 	}
-	promptNICs, knownNICs, _, err := extractExplicitPromptNICs(prompt, existing.Name, existing, tctx, allExtraSubnets...)
+	promptNICs, knownNICs, _, confirmed, err := extractExplicitPromptNICs(prompt, existing.Name, existing, tctx, allExtraSubnets...)
 	if err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(prompt) != "" && !confirmed {
+		return nil, fmt.Errorf("update workload %q is not confirmed as an update target in prompt", existing.Name)
 	}
 	var allowedPromptNICs map[string]struct{}
 	if len(knownNICs) > 1 {
