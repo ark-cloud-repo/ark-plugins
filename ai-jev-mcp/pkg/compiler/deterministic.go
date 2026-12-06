@@ -22,7 +22,7 @@ var (
 	reNICName          = regexp.MustCompile(`(?i)\b(eth\d+|net\d+|ens\d+)\b`)
 	reNICKeyword       = regexp.MustCompile(`(?i)\b(?:nic|interface)\s+([a-z0-9][a-z0-9._-]*)\b`)
 	reSplitConjNoComma = regexp.MustCompile(`(?i)\s*(?:\r?\n+|;|&&|\bthen\b|\bbut\b|\bhowever\b|\bwhereas\b|\bwhile\b|\binstead\b|\.\s+|\s+그리고\s+|\s+하고\s+|\s+및\s+|\s+하지만\s+|\s+그러나\s+|\s+대신(?:에)?\s+)\s*`)
-	reKoreanClauseConj = regexp.MustCompile(`(\p{Hangul}+하고|하지\s*(?:말고|마시고|않고|말며|않으며|않으면서)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|그대로\s+두고)\s+`)
+	reKoreanClauseConj = regexp.MustCompile(`(\p{Hangul}+하고|\p{Hangul}+지\s*(?:말고|마시고|않고|말며|않으며|않으면서)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|그대로\s+두고)\s+`)
 	reSoftAnd          = regexp.MustCompile(`(?i)\s+\band\b\s+`)
 	reSubnetRefEN      = regexp.MustCompile(`(?i)\b(?:in|on|under|into|to|within|using)\s+(?:the\s+)?subnet\s+([a-z0-9][a-z0-9-]{0,62})\b`)
 	reSubnetRefKO      = regexp.MustCompile(`(?i)서브넷\s+([a-z0-9][a-z0-9-]{0,62})\s*(?:에|에서|으로|로)|([a-z0-9][a-z0-9-]{0,62})\s*서브넷\s*(?:에|에서|으로|로)`)
