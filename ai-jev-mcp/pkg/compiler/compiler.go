@@ -4,40 +4,67 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
+const maxOperationsPerBlueprint = 16
+
 var (
 	ErrEmptyPrompt = errors.New("intent prompt is required")
-
-	reNamed     = regexp.MustCompile(`(?i)\b(?:named|called|name)\s+([a-z0-9][a-z0-9-]{0,62})`)
-	reTarget    = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|vpc|subnet|volume|disk|floating\s*ip|fip)\s+([a-z0-9][a-z0-9-]{0,62})`)
-	reCIDR      = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3}/\d{1,2})\b`)
-	reVCPU      = regexp.MustCompile(`(?i)\b(\d+)\s*(?:vcpu|cpu|cores?)\b`)
-	reMemGiB    = regexp.MustCompile(`(?i)\b(\d+)\s*(?:gb|gib|g)\s*(?:ram|mem|memory)?\b`)
-	reSizeGiB   = regexp.MustCompile(`(?i)\b(\d+)\s*(?:gb|gib)\b`)
-	reSplitConj = regexp.MustCompile(`(?i)\s*(?:;|&&|\bthen\b|\band\b)\s*`)
+	reDNS1123Name  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 )
 
 func Compile(input CompileInput) (TransactionRequest, error) {
+	return CompileWithContext(context.Background(), input, Config{})
+}
+
+func CompileWithContext(_ context.Context, input CompileInput, _ Config) (TransactionRequest, error) {
 	prompt := strings.TrimSpace(input.Prompt)
 	if prompt == "" {
 		return TransactionRequest{}, ErrEmptyPrompt
 	}
-	tenant := strings.TrimSpace(input.TenantID)
-	if tenant == "" {
-		tenant = "default"
+	return CompileDeterministicWithContext(input, "deterministic compiler")
+}
+
+func finalizeDeterministicOps(input CompileInput, ops []TransactionOperation) ([]TransactionOperation, error) {
+	if len(ops) == 0 {
+		return nil, fmt.Errorf("decision must contain at least one operation")
 	}
+	if len(ops) > maxOperationsPerBlueprint {
+		return nil, fmt.Errorf("decision exceeds max %d operations", maxOperationsPerBlueprint)
+	}
+	tenant := normalizeTenant(input.TenantID)
+	out := make([]TransactionOperation, 0, len(ops))
+	for i, op := range ops {
+		target := strings.ToLower(strings.TrimSpace(op.TargetName))
+		if !reDNS1123Name.MatchString(target) {
+			return nil, fmt.Errorf("operation[%d]: invalid DNS-1123 target_name %q", i, op.TargetName)
+		}
+		opID := strings.TrimSpace(op.OperationID)
+		if opID == "" {
+			opID = fmt.Sprintf("jev-op-%02d", i+1)
+		}
+		op.OperationID = opID
+		op.TenantID = tenant
+		op.TargetName = target
+		out = append(out, op)
+	}
+	return out, nil
+}
 
-	clauses := splitClauses(prompt)
-	ops := make([]TransactionOperation, 0, len(clauses))
-	diffs := make([]GhostResourceDiff, 0, len(clauses))
-
-	for idx, clause := range clauses {
-		op := compileClause(idx+1, clause, tenant)
-		ops = append(ops, op)
+func BuildStagedTransaction(
+	prompt string,
+	ops []TransactionOperation,
+	decisionSummary string,
+	reasoningTags []string,
+	engineSource string,
+	modelID string,
+	fallbackReason string,
+) TransactionRequest {
+	diffs := make([]GhostResourceDiff, 0, len(ops))
+	for _, op := range ops {
 		diffs = append(diffs, GhostResourceDiff{
 			OperationID: op.OperationID,
 			Action:      op.Action,
@@ -45,6 +72,11 @@ func Compile(input CompileInput) (TransactionRequest, error) {
 			TargetName:  op.TargetName,
 			PreviewNote: fmt.Sprintf("Ghost preview: %s %s %q (staged, not committed)", op.Action, op.Kind, op.TargetName),
 		})
+	}
+
+	summary := strings.TrimSpace(decisionSummary)
+	if summary == "" {
+		summary = fmt.Sprintf("Staged %d infrastructure operation(s) from intent", len(ops))
 	}
 
 	return TransactionRequest{
@@ -57,189 +89,75 @@ func Compile(input CompileInput) (TransactionRequest, error) {
 			AutoCommit:           false,
 			RequiresConfirmation: true,
 			DryRunBadge:          "STAGED_GHOST_PREVIEW",
+			DecisionSummary:      summary,
+			ReasoningTags:        sanitizeTags(reasoningTags),
 			ResourceDiffs:        diffs,
 		},
-	}, nil
+		EngineSource:   engineSource,
+		ModelID:        modelID,
+		FallbackReason: fallbackReason,
+	}
 }
 
-func splitClauses(prompt string) []string {
-	parts := reSplitConj.Split(prompt, -1)
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		trimmed := strings.TrimSpace(p)
+func normalizeTenant(tenant string) string {
+	t := strings.TrimSpace(tenant)
+	if t == "" {
+		return "default"
+	}
+	return t
+}
+
+func sanitizeTags(tags []string) []string {
+	if len(tags) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(tags))
+	for _, t := range tags {
+		trimmed := strings.TrimSpace(t)
 		if trimmed != "" {
 			out = append(out, trimmed)
 		}
 	}
-	if len(out) == 0 {
-		return []string{prompt}
-	}
 	return out
 }
 
-func compileClause(index int, clause, tenant string) TransactionOperation {
-	lower := strings.ToLower(clause)
-	action := detectAction(lower)
-	kind := detectKind(lower)
-	target := detectTargetName(clause, kind, index)
-	spec := buildSpec(clause, lower, kind, action)
-
-	return TransactionOperation{
-		OperationID: fmt.Sprintf("jev-op-%02d", index),
-		Action:      action,
-		Kind:        kind,
-		TenantID:    tenant,
-		TargetName:  target,
-		Spec:        spec,
+func defaultVPCID(tctx *TenantContext) string {
+	if tctx != nil && len(tctx.VPCs) > 0 && strings.TrimSpace(tctx.VPCs[0].ID) != "" {
+		return strings.TrimSpace(tctx.VPCs[0].ID)
 	}
+	return "vpc-default"
 }
 
-func detectAction(lower string) string {
-	switch {
-	case containsAny(lower, "delete", "remove", "destroy", "drop", "release"):
-		return ActionDelete
-	case containsAny(lower, "update", "resize", "scale", "patch", "modify", "attach"):
-		return ActionUpdate
+func defaultPoolName(tctx *TenantContext) string {
+	if tctx != nil && len(tctx.StoragePools) > 0 && strings.TrimSpace(tctx.StoragePools[0].Name) != "" {
+		return strings.TrimSpace(tctx.StoragePools[0].Name)
+	}
+	return "local-path"
+}
+
+func readString(v any) string {
+	s, ok := v.(string)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(s)
+}
+
+func readPositiveInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, n > 0
+	case int64:
+		if n <= 0 || n > math.MaxInt {
+			return 0, false
+		}
+		return int(n), true
+	case float64:
+		if math.IsNaN(n) || math.IsInf(n, 0) || n <= 0 || n != math.Trunc(n) || n > float64(math.MaxInt) {
+			return 0, false
+		}
+		return int(n), true
 	default:
-		return ActionCreate
+		return 0, false
 	}
-}
-
-func detectKind(lower string) string {
-	switch {
-	case containsAny(lower, "floating ip", "floating-ip", "fip"):
-		return KindFloatingIP
-	case containsAny(lower, "subnet"):
-		return KindSubnet
-	case containsAny(lower, "vpc"):
-		return KindVPC
-	case containsAny(lower, "volume", "disk", "pvc", "storage"):
-		return KindVolume
-	case containsAny(lower, "pod", "container", "function"):
-		return KindPod
-	default:
-		return KindVirtualMachine
-	}
-}
-
-func detectTargetName(clause, kind string, index int) string {
-	if m := reNamed.FindStringSubmatch(clause); len(m) == 2 {
-		return strings.ToLower(m[1])
-	}
-	if m := reTarget.FindStringSubmatch(clause); len(m) == 2 {
-		candidate := strings.ToLower(m[1])
-		if candidate != "with" && candidate != "in" && candidate != "on" && candidate != "for" {
-			return candidate
-		}
-	}
-	prefix := "vm"
-	switch kind {
-	case KindPod:
-		prefix = "pod"
-	case KindVPC:
-		prefix = "vpc"
-	case KindSubnet:
-		prefix = "subnet"
-	case KindVolume:
-		prefix = "vol"
-	case KindFloatingIP:
-		prefix = "fip"
-	}
-	return fmt.Sprintf("ghost-%s-%02d", prefix, index)
-}
-
-func buildSpec(clause, lower, kind, action string) map[string]any {
-	spec := map[string]any{
-		"ghostPreview": true,
-		"sourceClause": clause,
-	}
-	if action == ActionDelete {
-		return spec
-	}
-	switch kind {
-	case KindVirtualMachine:
-		vcpu := 2
-		if m := reVCPU.FindStringSubmatch(clause); len(m) == 2 {
-			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
-				vcpu = n
-			}
-		}
-		memMiB := 4096
-		if m := reMemGiB.FindStringSubmatch(clause); len(m) == 2 {
-			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
-				memMiB = n * 1024
-			}
-		}
-		spec["vcpu"] = vcpu
-		spec["memory_mib"] = memMiB
-		spec["image_ref"] = "ubuntu-24.04-cloudimg"
-	case KindPod:
-		vcpu := 1
-		if m := reVCPU.FindStringSubmatch(clause); len(m) == 2 {
-			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
-				vcpu = n
-			}
-		}
-		memMiB := 1024
-		if m := reMemGiB.FindStringSubmatch(clause); len(m) == 2 {
-			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
-				memMiB = n * 1024
-			}
-		}
-		spec["vcpu"] = vcpu
-		spec["memory_mib"] = memMiB
-		spec["image_ref"] = "ghcr.io/ark-cloud-os/workload:latest"
-	case KindVPC:
-		cidr := "10.100.0.0/16"
-		if m := reCIDR.FindStringSubmatch(clause); len(m) == 2 {
-			cidr = m[1]
-		}
-		spec["cidr_block"] = cidr
-		spec["mtu"] = 1400
-	case KindSubnet:
-		cidr := "10.100.1.0/24"
-		if m := reCIDR.FindStringSubmatch(clause); len(m) == 2 {
-			cidr = m[1]
-		}
-		spec["cidr_block"] = cidr
-		spec["nat_outgoing"] = !strings.Contains(lower, "private")
-	case KindVolume:
-		sizeGiB := 20
-		if m := reSizeGiB.FindStringSubmatch(clause); len(m) == 2 {
-			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
-				sizeGiB = n
-			}
-		}
-		spec["size_gib"] = sizeGiB
-		spec["storage_pool"] = "ceph-rbd-nvme"
-	case KindFloatingIP:
-		spec["nic_name"] = "eth0"
-	}
-	return spec
-}
-
-func CompileWithContext(_ context.Context, input CompileInput, _ Config) (TransactionRequest, error) {
-	tx, err := Compile(input)
-	if err != nil {
-		return TransactionRequest{}, err
-	}
-	tx.EngineSource = EngineSourceDeterministicFallback
-	return tx, nil
-}
-
-func normalizeTenant(tenant string) string {
-	trimmed := strings.ToLower(strings.TrimSpace(tenant))
-	if trimmed == "" {
-		return "default"
-	}
-	return trimmed
-}
-
-func containsAny(s string, needles ...string) bool {
-	for _, n := range needles {
-		if strings.Contains(s, n) {
-			return true
-		}
-	}
-	return false
 }
