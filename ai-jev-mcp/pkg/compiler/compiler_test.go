@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -26,17 +27,23 @@ func TestCompileStagedGhostBlueprint(t *testing.T) {
 	if !tx.GhostState.StagedOnly || !tx.GhostState.RequiresConfirmation {
 		t.Fatalf("expected staged confirmation flags, got %+v", tx.GhostState)
 	}
+	if tx.EngineSource != EngineSourceDeterministicFallback {
+		t.Fatalf("expected fallback engine source without API key, got %s", tx.EngineSource)
+	}
 	if len(tx.Operations) != 3 {
 		t.Fatalf("expected 3 operations, got %d", len(tx.Operations))
 	}
 	if tx.Operations[0].Kind != KindVPC || tx.Operations[0].TargetName != "prod-vpc" || tx.Operations[0].Spec["cidr_block"] != "10.50.0.0/16" {
 		t.Fatalf("unexpected op[0]: %+v", tx.Operations[0])
 	}
-	if tx.Operations[1].Kind != KindSubnet || tx.Operations[1].TargetName != "app-net" || tx.Operations[1].Spec["cidr_block"] != "10.50.1.0/24" {
+	if tx.Operations[1].Kind != KindSubnet || tx.Operations[1].TargetName != "app-net" || tx.Operations[1].Spec["cidr_block"] != "10.50.1.0/24" || tx.Operations[1].Spec["vpc_id"] != "prod-vpc" {
 		t.Fatalf("unexpected op[1]: %+v", tx.Operations[1])
 	}
 	if tx.Operations[2].Kind != KindVirtualMachine || tx.Operations[2].TargetName != "web-01" || tx.Operations[2].Spec["vcpu"] != 4 || tx.Operations[2].Spec["memory_mib"] != 8192 {
 		t.Fatalf("unexpected op[2]: %+v", tx.Operations[2])
+	}
+	if _, legacyKey := tx.Operations[2].Spec["ghostPreview"]; legacyKey {
+		t.Fatal("non-standard ghostPreview key must not be emitted")
 	}
 	if len(tx.GhostState.ResourceDiffs) != 3 {
 		t.Fatalf("expected 3 ghost diffs, got %d", len(tx.GhostState.ResourceDiffs))
@@ -50,8 +57,35 @@ func TestCompileRejectsEmptyPrompt(t *testing.T) {
 	}
 }
 
-func TestMCPToolsListAndCall(t *testing.T) {
-	h := NewHandler("tenant-alpha")
+func TestDeterministicContextBindingKoreanAndVolumePool(t *testing.T) {
+	tx, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:   "vm app-kr-01 4 vcpu 8gb 생성 그리고 volume data-kr 50gb 생성",
+		TenantID: "prod-core",
+		TenantContext: &TenantContext{
+			TenantID:     "prod-core",
+			VPCs:         []VPCContext{{ID: "vpc-prod", Name: "vpc-prod", CIDRBlock: "10.20.0.0/16"}},
+			Subnets:      []SubnetContext{{ID: "sub-app", VPCID: "vpc-prod", Name: "sub-app", CIDRBlock: "10.20.1.0/24", GatewayIP: "10.20.1.1"}},
+			AllocatedIPs: []string{"10.20.1.2"},
+			StoragePools: []StoragePoolContext{{Name: "longhorn-nvme"}},
+		},
+	}, Config{})
+	if err != nil {
+		t.Fatalf("CompileWithContext error: %v", err)
+	}
+	if len(tx.Operations) != 2 {
+		t.Fatalf("expected 2 operations, got %d", len(tx.Operations))
+	}
+	nics, ok := tx.Operations[0].Spec["nics"].([]map[string]any)
+	if !ok || len(nics) != 1 || nics[0]["subnet_id"] != "sub-app" || nics[0]["ip_address"] != "10.20.1.3" {
+		t.Fatalf("expected context-bound NIC with next free IP 10.20.1.3, got %+v", tx.Operations[0].Spec["nics"])
+	}
+	if tx.Operations[1].Kind != KindVolume || tx.Operations[1].Spec["pool_name"] != "longhorn-nvme" || tx.Operations[1].Spec["size_gib"] != 50 {
+		t.Fatalf("unexpected volume op: %+v", tx.Operations[1])
+	}
+}
+
+func TestMCPToolsListAndCallWithTenantContext(t *testing.T) {
+	h := NewHandlerWithConfig("tenant-alpha", Config{})
 
 	hzReq := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	hzRec := httptest.NewRecorder()
@@ -79,7 +113,7 @@ func TestMCPToolsListAndCall(t *testing.T) {
 		t.Fatalf("expected 2 MCP tools, got %d", len(listResp.Result.Tools))
 	}
 
-	callBody := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"compile_intent_to_staged_tx","arguments":{"prompt":"create volume data-vol 50gb"}}}`
+	callBody := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"compile_intent_to_staged_tx","arguments":{"prompt":"create volume data-vol 50gb","tenant_context":{"tenant_id":"tenant-alpha","storage_pools":[{"name":"ceph-nvme"}]}}}}`
 	callReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader([]byte(callBody)))
 	callRec := httptest.NewRecorder()
 	h.ServeHTTP(callRec, callReq)
@@ -104,13 +138,13 @@ func TestMCPToolsListAndCall(t *testing.T) {
 	if tx.Mode != TransactionModeStaged || tx.AutoCommit {
 		t.Fatalf("expected staged non-autocommit transaction, got mode=%s auto=%v", tx.Mode, tx.AutoCommit)
 	}
-	if len(tx.Operations) != 1 || tx.Operations[0].TenantID != "tenant-alpha" || tx.Operations[0].Kind != KindVolume {
+	if len(tx.Operations) != 1 || tx.Operations[0].TenantID != "tenant-alpha" || tx.Operations[0].Kind != KindVolume || tx.Operations[0].Spec["pool_name"] != "ceph-nvme" {
 		t.Fatalf("unexpected compiled operation: %+v", tx.Operations)
 	}
 }
 
 func TestMCPUnknownMethod(t *testing.T) {
-	h := NewHandler("default")
+	h := NewHandlerWithConfig("default", Config{})
 	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader([]byte(`{"jsonrpc":"2.0","id":9,"method":"unknown/op"}`)))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -121,5 +155,172 @@ func TestMCPUnknownMethod(t *testing.T) {
 	}
 	if resp.Error == nil || resp.Error.Code != -32601 {
 		t.Fatalf("expected -32601 method not found, got %+v", resp.Error)
+	}
+}
+
+func TestDeterministicSubnetRefAndSafeUpdateMerge(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs:     []VPCContext{{ID: "vpc-prod", Name: "vpc-prod", CIDRBlock: "10.20.0.0/16"}},
+		Subnets: []SubnetContext{
+			{ID: "sub-red", VPCID: "vpc-prod", Name: "red", CIDRBlock: "10.20.1.0/24", GatewayIP: "10.20.1.1"},
+			{ID: "sub-blue", VPCID: "vpc-prod", Name: "blue", CIDRBlock: "10.20.2.0/24", GatewayIP: "10.20.2.1"},
+		},
+		Workloads: []WorkloadContext{
+			{
+				ID:        "app-01",
+				Name:      "app-01",
+				Kind:      "WORKLOAD_KIND_VM",
+				VCPU:      2,
+				MemoryMiB: 16384,
+				ImageRef:  "debian:12-custom",
+				NodeName:  "ark-node-02",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "sub-blue", IPAddress: "10.20.2.15", VLANID: 30},
+				},
+			},
+		},
+	}
+
+	for _, prompt := range []string{
+		"Create VM app-01 in subnet blue",
+		"서브넷 blue에 VM app-01 생성",
+	} {
+		tx, err := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{})
+		if err != nil {
+			t.Fatalf("%q: unexpected error: %v", prompt, err)
+		}
+		op := tx.Operations[0]
+		if op.Kind != KindVirtualMachine || op.TargetName != "app-01" {
+			t.Fatalf("%q: expected VM app-01, got kind=%s target=%s", prompt, op.Kind, op.TargetName)
+		}
+		nics := op.Spec["nics"].([]map[string]any)
+		if len(nics) != 1 || nics[0]["subnet_id"] != "sub-blue" {
+			t.Fatalf("%q: expected sub-blue binding, got %+v", prompt, nics)
+		}
+	}
+
+	if _, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "Create VM app-99 in subnet missing-net",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{}); err == nil {
+		t.Fatal("expected error for nonexistent referenced subnet")
+	}
+
+	updTx, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "resize vm app-01 to 4 vcpu",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{})
+	if err != nil {
+		t.Fatalf("resize update failed: %v", err)
+	}
+	updOp := updTx.Operations[0]
+	if !updOp.PatchUpdate || updOp.PartialNicRewire {
+		t.Fatalf("expected patch_update=true partial_nic_rewire=false, got %+v", updOp)
+	}
+	spec := updOp.Spec
+	if spec["vcpu"] != 4 || len(spec) != 1 {
+		t.Fatalf("expected patch-only update with only vcpu=4, got %+v", spec)
+	}
+
+	if _, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "resize vm unknown-vm to 4 vcpu",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{}); err == nil {
+		t.Fatal("expected error updating unknown VM without existing spec")
+	}
+}
+
+func TestPatchOnlyUpdatePreservesMultiNICVolumeGPUAndRejectsCreateDefaults(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs:     []VPCContext{{ID: "vpc-prod", Name: "vpc-prod", CIDRBlock: "10.20.0.0/16"}},
+		Subnets: []SubnetContext{
+			{ID: "sub-red", VPCID: "vpc-prod", Name: "red", CIDRBlock: "10.20.1.0/24", GatewayIP: "10.20.1.1"},
+			{ID: "sub-blue", VPCID: "vpc-prod", Name: "blue", CIDRBlock: "10.20.2.0/24", GatewayIP: "10.20.2.1"},
+		},
+		StoragePools: []StoragePoolContext{{Name: "first-pool"}},
+		Volumes:      []VolumeContext{{ID: "vol-data", Name: "vol-data", PoolName: "second-pool", SizeGiB: 40}},
+		Workloads: []WorkloadContext{
+			{
+				ID:         "gpu-vm",
+				Name:       "gpu-vm",
+				Kind:       "WORKLOAD_KIND_VM",
+				VCPU:       8,
+				MemoryMiB:  32768,
+				ImageRef:   "custom-gpu:v1",
+				GPUProfile: "nvidia-l40s",
+				NodeName:   "ark-node-03",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "sub-red", IPAddress: "10.20.1.10", MACAddress: "52:54:00:aa:bb:01"},
+					{NICName: "eth1", SubnetID: "sub-blue", IPAddress: "10.20.2.20", MACAddress: "52:54:00:aa:bb:02"},
+				},
+				Volumes: []VolumeContext{
+					{ID: "root-disk", Name: "root-disk", PoolName: "nvme-pool", SizeGiB: 100, Bootable: true},
+				},
+			},
+		},
+	}
+
+	cpuPatch, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "resize vm gpu-vm to 16 vcpu",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{})
+	if err != nil {
+		t.Fatalf("cpu resize patch error: %v", err)
+	}
+	if !cpuPatch.Operations[0].PatchUpdate || cpuPatch.Operations[0].PartialNicRewire {
+		t.Fatalf("unexpected flags on cpu resize: %+v", cpuPatch.Operations[0])
+	}
+	if len(cpuPatch.Operations[0].Spec) != 1 || cpuPatch.Operations[0].Spec["vcpu"] != 16 {
+		t.Fatalf("cpu resize must emit only vcpu patch, got %+v", cpuPatch.Operations[0].Spec)
+	}
+	for _, forbidden := range []string{"nics", "volumes", "gpu_profile", "image_ref"} {
+		if _, exists := cpuPatch.Operations[0].Spec[forbidden]; exists {
+			t.Fatalf("patch update must not emit untouched field %s: %+v", forbidden, cpuPatch.Operations[0].Spec)
+		}
+	}
+
+	nicPatch, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "update vm gpu-vm eth0 to subnet blue",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{})
+	if err != nil {
+		t.Fatalf("nic patch error: %v", err)
+	}
+	nicOp := nicPatch.Operations[0]
+	if !nicOp.PatchUpdate || !nicOp.PartialNicRewire {
+		t.Fatalf("expected patch_update=true partial_nic_rewire=true, got %+v", nicOp)
+	}
+	patchedNICs, _ := nicOp.Spec["nics"].([]map[string]any)
+	if len(patchedNICs) != 1 || patchedNICs[0]["nic_name"] != "eth0" || patchedNICs[0]["subnet_id"] != "sub-blue" {
+		t.Fatalf("expected single eth0 patch to sub-blue, got %+v", nicOp.Spec["nics"])
+	}
+
+	volPatch, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "resize volume vol-data to 80gb",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{})
+	if err != nil {
+		t.Fatalf("volume resize patch error: %v", err)
+	}
+	if !volPatch.Operations[0].PatchUpdate {
+		t.Fatalf("expected patch_update=true on volume update")
+	}
+	if volPatch.Operations[0].Spec["size_gib"] != 80 {
+		t.Fatalf("expected size_gib=80, got %+v", volPatch.Operations[0].Spec)
+	}
+	if _, hasPool := volPatch.Operations[0].Spec["pool_name"]; hasPool {
+		t.Fatalf("volume size update must not inject CREATE default pool_name: %+v", volPatch.Operations[0].Spec)
 	}
 }
