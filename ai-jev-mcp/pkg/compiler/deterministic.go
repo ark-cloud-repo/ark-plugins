@@ -176,9 +176,52 @@ func isCompoundIdentifier(raw string) bool {
 	return false
 }
 
+func isActionWordToken(tok string) bool {
+	switch strings.ToLower(strings.TrimSpace(tok)) {
+	case "create", "add", "launch", "deploy", "provision", "make",
+		"delete", "remove", "destroy", "drop", "release", "terminate", "purge",
+		"update", "resize", "scale", "patch", "modify", "attach", "move", "rewire",
+		"change", "migrate", "switch", "reconnect", "rebind", "assign", "set":
+		return true
+	default:
+		return false
+	}
+}
+
+func isContextKnownResourceName(tok string, tctx *TenantContext) bool {
+	if tctx == nil || strings.TrimSpace(tok) == "" {
+		return false
+	}
+	return findWorkloadContext(tctx, tok) != nil ||
+		findSubnetContext(tctx, tok) != nil ||
+		findVPCContext(tctx, tok) != nil ||
+		findVolumeContext(tctx, tok) != nil
+}
+
+func maskResourceNounTargets(text string, tctx *TenantContext) string {
+	cur := text
+	searchFrom := 0
+	for searchFrom < len(cur) {
+		locs := reResourceNounID.FindStringSubmatchIndex(cur[searchFrom:])
+		if len(locs) < 4 || locs[2] < 0 || locs[3] <= locs[2] {
+			break
+		}
+		capStart := searchFrom + locs[2]
+		capEnd := searchFrom + locs[3]
+		tok := cur[capStart:capEnd]
+		if !isActionWordToken(tok) || isCompoundIdentifier(tok) || isContextKnownResourceName(tok, tctx) {
+			cur = cur[:capStart] + " " + cur[capEnd:]
+			searchFrom = capStart + 1
+			continue
+		}
+		searchFrom = capEnd
+	}
+	return cur
+}
+
 func maskNamedAndContextResourceNouns(text string, tctx *TenantContext) string {
 	cur := maskCaptureGroup(text, reNamed)
-	cur = maskCaptureGroup(cur, reResourceNounID)
+	cur = maskResourceNounTargets(cur, tctx)
 	if tctx == nil {
 		return cur
 	}
@@ -1112,7 +1155,10 @@ func confirmedDeleteTargetsInClause(clause, kind string, tctx *TenantContext, ex
 	seen := make(map[string]bool)
 	add := func(raw string) {
 		low := strings.ToLower(strings.TrimSpace(raw))
-		if low == "" || seen[low] || isNICLikeToken(low, tctx) || isSpecToken(low) {
+		if low == "" || seen[low] || isStopToken(low) || isSpecToken(low) || low == "nic" || low == "interface" {
+			return
+		}
+		if (kind == KindVirtualMachine || kind == KindPod) && isNICLikeToken(low, tctx) {
 			return
 		}
 		seen[low] = true
