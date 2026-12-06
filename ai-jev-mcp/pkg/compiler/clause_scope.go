@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 var (
@@ -122,13 +123,115 @@ func startsWithContinuationOrSubordinate(line string) bool {
 	return reStartCoordOrSubord.MatchString(strings.TrimSpace(line))
 }
 
-func isListProhibitionIntro(cur string, tctx *TenantContext) bool {
-	return hasOpenEnglishNegationScope(cur, tctx) || isClauseNegatedOrProtective(cur, tctx) || strings.HasSuffix(strings.TrimSpace(cur), ":")
+func computeDelimiterDepths(s string) []int {
+	depths := make([]int, len(s))
+	depth := 0
+	for i, r := range s {
+		if r == ')' || r == ']' || r == '}' || r == '）' || r == '」' || r == '』' {
+			if depth > 0 {
+				depth--
+			}
+		}
+		w := utf8.RuneLen(r)
+		if w < 1 {
+			w = 1
+		}
+		for b := 0; b < w && i+b < len(s); b++ {
+			depths[i+b] = depth
+		}
+		if r == '(' || r == '[' || r == '{' || r == '（' || r == '「' || r == '『' {
+			depth++
+		}
+	}
+	return depths
 }
 
-func paragraphRequiresJoinAhead(lines []string, startIdx int, cur string, tctx *TenantContext) bool {
-	if endsWithHardSentenceTerminator(cur) || hasClosedKoreanProtectiveEnding(cur) {
+func unclosedDelimiterDepth(s string) int {
+	depth := 0
+	for _, r := range s {
+		switch r {
+		case '(', '[', '{', '（', '「', '『':
+			depth++
+		case ')', ']', '}', '）', '」', '』':
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	return depth
+}
+
+func stripTrailingListTerminators(item string) string {
+	return strings.TrimSpace(strings.TrimRight(strings.TrimSpace(item), ".;!?"))
+}
+
+func neutralizeProhibitedItemSeparators(item string) string {
+	cur := stripTrailingListTerminators(item)
+	if cur == "" {
+		return ""
+	}
+	for {
+		depths := computeDelimiterDepths(cur)
+		replaced := false
+		for i := 0; i < len(cur); i++ {
+			if depths[i] > 0 {
+				continue
+			}
+			if cur[i] == ';' {
+				rest := strings.TrimLeft(cur[i+1:], " \t")
+				if rest != "" && startsWithHardContrastive(rest) {
+					continue
+				}
+				cur = strings.TrimSpace(cur[:i]) + ", " + rest
+				replaced = true
+				break
+			}
+			if (cur[i] == '.' || cur[i] == '!' || cur[i] == '?') && i+1 < len(cur) && (cur[i+1] == ' ' || cur[i+1] == '\t') {
+				rest := strings.TrimLeft(cur[i+1:], " \t")
+				if rest != "" && startsWithHardContrastive(rest) {
+					continue
+				}
+				cur = strings.TrimSpace(cur[:i]) + ", " + rest
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			break
+		}
+	}
+	return strings.TrimSpace(cur)
+}
+
+func isProhibitionListHeader(cur string, tctx *TenantContext) bool {
+	return hasOpenEnglishNegationScope(cur, tctx) || isClauseNegatedOrProtective(cur, tctx) || isOpenNegationLead(cur, tctx)
+}
+
+func isListIntroCue(cur string) bool {
+	trimmed := strings.TrimSpace(cur)
+	if strings.HasSuffix(trimmed, ":") {
+		return true
+	}
+	low := strings.ToLower(trimmed)
+	return containsAnyWholeWord(low, "following", "below", "listed", "these") ||
+		containsAny(trimmed, "다음", "아래", "목록")
+}
+
+func isListProhibitionIntro(cur string, tctx *TenantContext) bool {
+	return isProhibitionListHeader(cur, tctx) || strings.HasSuffix(strings.TrimSpace(cur), ":")
+}
+
+func paragraphRequiresJoinAhead(lines []string, startIdx int, cur string, inList bool, prevEndedHard bool, tctx *TenantContext) bool {
+	if !inList && (endsWithHardSentenceTerminator(cur) || hasClosedKoreanProtectiveEnding(cur)) {
 		return false
+	}
+	if inList && prevEndedHard {
+		if startIdx >= len(lines) {
+			return false
+		}
+		if _, firstIsList := stripLeadingListMarker(strings.TrimSpace(lines[startIdx])); !firstIsList {
+			return false
+		}
 	}
 	for j := startIdx; j < len(lines); j++ {
 		trimmed := strings.TrimSpace(lines[j])
@@ -138,13 +241,16 @@ func paragraphRequiresJoinAhead(lines []string, startIdx int, cur string, tctx *
 		if startsWithHardContrastive(trimmed) {
 			break
 		}
-		bare, _ := stripLeadingListMarker(trimmed)
+		bare, isListItem := stripLeadingListMarker(trimmed)
 		if reLeadingOrNor.MatchString(bare) {
 			return true
 		}
 		if (hasTrailingClauseFinalProhibition(bare, tctx) || reStandaloneProhibTail.MatchString(strings.ToLower(bare))) &&
 			!reKOContrastiveTopic.MatchString(bare) {
 			return true
+		}
+		if isListItem {
+			continue
 		}
 		if endsWithHardSentenceTerminator(trimmed) || hasClosedKoreanProtectiveEnding(trimmed) {
 			break
@@ -186,7 +292,20 @@ func joinListAndScopedLines(src string, tctx *TenantContext) []string {
 	cur := ""
 	sawBlank := false
 	curListProhibited := false
+	curColonHeader := false
+	inListItems := false
+	prevItemEndedHard := false
 	negScopeActive := false
+
+	startNewBlock := func(rawLine, bareLine string, isItem bool) {
+		cur = bareLine
+		sawBlank = false
+		inListItems = isItem
+		prevItemEndedHard = endsWithHardSentenceTerminator(rawLine)
+		curListProhibited = isProhibitionListHeader(cur, tctx)
+		curColonHeader = strings.HasSuffix(strings.TrimSpace(cur), ":")
+		negScopeActive = hasOpenEnglishNegationScope(cur, tctx) || isOpenNegationLead(cur, tctx) || (curColonHeader && isClauseNegatedOrProtective(cur, tctx))
+	}
 
 	flush := func() {
 		if strings.TrimSpace(cur) != "" {
@@ -195,6 +314,9 @@ func joinListAndScopedLines(src string, tctx *TenantContext) []string {
 		cur = ""
 		sawBlank = false
 		curListProhibited = false
+		curColonHeader = false
+		inListItems = false
+		prevItemEndedHard = false
 		negScopeActive = false
 	}
 
@@ -206,32 +328,79 @@ func joinListAndScopedLines(src string, tctx *TenantContext) []string {
 			}
 			continue
 		}
+		bare, isListItem := stripLeadingListMarker(line)
 		if cur == "" {
-			stripped, _ := stripLeadingListMarker(line)
-			cur = stripped
-			sawBlank = false
-			curListProhibited = isListProhibitionIntro(cur, tctx) || isOpenNegationLead(cur, tctx)
-			negScopeActive = hasOpenEnglishNegationScope(cur, tctx) || isOpenNegationLead(cur, tctx) || (strings.HasSuffix(cur, ":") && isClauseNegatedOrProtective(cur, tctx))
+			startNewBlock(line, bare, isListItem)
 			continue
 		}
 
-		bare, isListItem := stripLeadingListMarker(line)
+		if unclosedDelimiterDepth(cur) > 0 {
+			cur = cur + " " + line
+			sawBlank = false
+			prevItemEndedHard = endsWithHardSentenceTerminator(line)
+			if hasOpenEnglishNegationScope(bare, tctx) || isOpenNegationLead(bare, tctx) {
+				negScopeActive = true
+			}
+			if isProhibitionListHeader(cur, tctx) {
+				curListProhibited = true
+			}
+			continue
+		}
+
 		connectorEnd := endsWithContinuationConnector(cur) || isOpenNegationLead(cur, tctx)
 		subordStart := startsWithContinuationOrSubordinate(bare)
+		lowBare := strings.ToLower(bare)
+		isProhibTail := (hasTrailingClauseFinalProhibition(bare, tctx) || reStandaloneProhibTail.MatchString(lowBare)) &&
+			!hasClosedKoreanProtectiveEnding(cur) && !reKOContrastiveTopic.MatchString(bare)
 
 		if startsWithHardContrastive(bare) && !connectorEnd {
 			flush()
-			cur = bare
-			curListProhibited = isListProhibitionIntro(cur, tctx) || isOpenNegationLead(cur, tctx)
-			negScopeActive = hasOpenEnglishNegationScope(cur, tctx) || isOpenNegationLead(cur, tctx)
+			startNewBlock(line, bare, isListItem)
 			continue
 		}
 
-		if endsWithHardSentenceTerminator(cur) && !(negScopeActive && reLeadingOrNor.MatchString(bare)) {
+		continueProhibList := isListItem && curListProhibited && (inListItems || !prevItemEndedHard || isListIntroCue(cur))
+		continueColonList := isListItem && curColonHeader && !sawBlank && (inListItems || !prevItemEndedHard)
+		if continueProhibList || continueColonList {
+			if !inListItems && endsWithHardSentenceTerminator(cur) {
+				cur = strings.TrimSpace(strings.TrimRight(strings.TrimSpace(cur), ".;!?")) + ":"
+			}
+			var itemText string
+			if curListProhibited {
+				itemText = neutralizeProhibitedItemSeparators(bare)
+			} else {
+				itemText = stripTrailingListTerminators(bare)
+			}
+			if itemText != "" {
+				cur = appendJoinedLine(cur, itemText, tctx)
+			}
+			sawBlank = false
+			inListItems = true
+			prevItemEndedHard = endsWithHardSentenceTerminator(line)
+			if hasOpenEnglishNegationScope(bare, tctx) || isOpenNegationLead(bare, tctx) {
+				negScopeActive = true
+			}
+			if isProhibitionListHeader(cur, tctx) {
+				curListProhibited = true
+			}
+			continue
+		}
+
+		if inListItems && !isListItem && !connectorEnd && !subordStart && !reLeadingOrNor.MatchString(bare) && !isProhibTail {
+			if sawBlank || prevItemEndedHard || hasExplicitActionKeywordWithContext(bare, tctx) {
+				flush()
+				startNewBlock(line, bare, isListItem)
+				continue
+			}
+		}
+
+		lookahead := !sawBlank && paragraphRequiresJoinAhead(lines, i, cur, inListItems, prevItemEndedHard, tctx)
+		if (endsWithHardSentenceTerminator(cur) || (inListItems && prevItemEndedHard)) &&
+			!(negScopeActive && reLeadingOrNor.MatchString(bare)) &&
+			!lookahead &&
+			!(inListItems && !sawBlank && reStandaloneProhibTail.MatchString(lowBare)) {
 			flush()
-			cur = bare
-			curListProhibited = isListProhibitionIntro(cur, tctx) || isOpenNegationLead(cur, tctx)
-			negScopeActive = hasOpenEnglishNegationScope(cur, tctx) || isOpenNegationLead(cur, tctx)
+			startNewBlock(line, bare, isListItem)
 			continue
 		}
 
@@ -239,38 +408,48 @@ func joinListAndScopedLines(src string, tctx *TenantContext) []string {
 		ruleB := !sawBlank && subordStart && !hasClosedKoreanProtectiveEnding(cur)
 		ruleC := isListItem && curListProhibited
 		ruleD := !sawBlank && negScopeActive && (hasDeleteAction(bare, tctx) || !hasExplicitActionKeywordWithContext(bare, tctx) || isListItem || isClauseNegatedOrProtective(bare, tctx))
-		ruleE := !sawBlank && (hasTrailingClauseFinalProhibition(bare, tctx) || reStandaloneProhibTail.MatchString(strings.ToLower(bare))) && !hasClosedKoreanProtectiveEnding(cur) && !reKOContrastiveTopic.MatchString(bare)
-		ruleLookahead := !sawBlank && paragraphRequiresJoinAhead(lines, i, cur, tctx)
+		ruleE := !sawBlank && isProhibTail
 
-		if ruleA || ruleB || ruleC || ruleD || ruleE || ruleLookahead {
+		if ruleA || ruleB || ruleC || ruleD || ruleE || lookahead {
+			if inListItems && (lookahead || ruleE) {
+				cur = neutralizeProhibitedItemSeparators(cur)
+			}
 			if ruleC || isListItem {
-				cur = appendJoinedLine(cur, bare, tctx)
+				nextItem := bare
+				if curListProhibited || lookahead {
+					nextItem = neutralizeProhibitedItemSeparators(bare)
+				}
+				cur = appendJoinedLine(cur, nextItem, tctx)
+				inListItems = true
 			} else {
 				cur = appendJoinedLine(cur, line, tctx)
 			}
 			sawBlank = false
+			prevItemEndedHard = endsWithHardSentenceTerminator(line)
 			if hasOpenEnglishNegationScope(bare, tctx) || isOpenNegationLead(bare, tctx) {
 				negScopeActive = true
 			}
-			if isListProhibitionIntro(cur, tctx) || isOpenNegationLead(cur, tctx) {
+			if isProhibitionListHeader(cur, tctx) {
 				curListProhibited = true
 			}
 			continue
 		}
 
 		flush()
-		cur = bare
-		curListProhibited = isListProhibitionIntro(cur, tctx) || isOpenNegationLead(cur, tctx)
-		negScopeActive = hasOpenEnglishNegationScope(cur, tctx) || isOpenNegationLead(cur, tctx)
+		startNewBlock(line, bare, isListItem)
 	}
 	flush()
 	return blocks
 }
 
 func splitByStandaloneInstead(piece string) []string {
+	depths := computeDelimiterDepths(piece)
 	var out []string
 	start := 0
 	for _, m := range reStandaloneInstead.FindAllStringIndex(piece, -1) {
+		if m[0] < len(depths) && depths[m[0]] > 0 {
+			continue
+		}
 		if reOfPrefix.MatchString(piece[m[1]:]) {
 			continue
 		}
@@ -293,7 +472,14 @@ func splitByKoreanDaesinWithScope(segment string, tctx *TenantContext) []string 
 	}
 	var out []string
 	for {
-		loc := reKoreanDaesin.FindStringIndex(cur)
+		depths := computeDelimiterDepths(cur)
+		var loc []int
+		for _, m := range reKoreanDaesin.FindAllStringIndex(cur, -1) {
+			if m[0] < len(depths) && depths[m[0]] == 0 {
+				loc = m
+				break
+			}
+		}
 		if len(loc) != 2 {
 			out = append(out, cur)
 			break
@@ -327,12 +513,32 @@ func splitByKoreanDaesinWithScope(segment string, tctx *TenantContext) []string 
 	return out
 }
 
+func splitKoreanProtectiveOutsideDelimiters(cur string) string {
+	depths := computeDelimiterDepths(cur)
+	matches := reKoreanProtectiveConj.FindAllStringSubmatchIndex(cur, -1)
+	if len(matches) == 0 {
+		return cur
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range matches {
+		if len(m) < 4 || (m[0] < len(depths) && depths[m[0]] > 0) {
+			continue
+		}
+		b.WriteString(cur[last:m[3]])
+		b.WriteByte('\n')
+		last = m[1]
+	}
+	b.WriteString(cur[last:])
+	return b.String()
+}
+
 func splitHardClauses(block string, tctx *TenantContext) []string {
 	cur := strings.TrimSpace(block)
 	if cur == "" {
 		return nil
 	}
-	cur = reKoreanProtectiveConj.ReplaceAllString(cur, "$1\n")
+	cur = splitKoreanProtectiveOutsideDelimiters(cur)
 	rawLines := strings.Split(cur, "\n")
 	var stage1 []string
 	for _, rl := range rawLines {
@@ -363,9 +569,13 @@ func splitByHardSeparatorsWithScope(segment string, tctx *TenantContext) []strin
 	}
 	var out []string
 	for {
+		depths := computeDelimiterDepths(cur)
 		splitStart := -1
 		splitEnd := -1
 		for i := 0; i < len(cur); i++ {
+			if depths[i] > 0 {
+				continue
+			}
 			if cur[i] == ';' {
 				splitStart = i
 				splitEnd = i + 1
@@ -379,6 +589,9 @@ func splitByHardSeparatorsWithScope(segment string, tctx *TenantContext) []strin
 		}
 		for _, re := range []*regexp.Regexp{reHardClauseSplit, reAndOrThenWhile} {
 			for _, m := range re.FindAllStringIndex(cur, -1) {
+				if m[0] < len(depths) && depths[m[0]] > 0 {
+					continue
+				}
 				if splitStart >= 0 && m[0] >= splitStart {
 					break
 				}
@@ -442,9 +655,13 @@ func splitCommaIfActionClausesWithContext(segment string, tctx *TenantContext) [
 	}
 	var out []string
 	for {
+		depths := computeDelimiterDepths(cur)
 		splitStart := -1
 		splitEnd := -1
 		for i := 0; i < len(cur); i++ {
+			if depths[i] > 0 {
+				continue
+			}
 			if cur[i] != ',' {
 				continue
 			}
@@ -457,6 +674,9 @@ func splitCommaIfActionClausesWithContext(segment string, tctx *TenantContext) [
 			}
 		}
 		for _, m := range reSoftCoord.FindAllStringIndex(cur, -1) {
+			if m[0] < len(depths) && depths[m[0]] > 0 {
+				continue
+			}
 			if splitStart >= 0 && m[0] >= splitStart {
 				break
 			}
@@ -470,6 +690,9 @@ func splitCommaIfActionClausesWithContext(segment string, tctx *TenantContext) [
 		}
 		for _, m := range reKoreanVerbHago.FindAllStringSubmatchIndex(cur, -1) {
 			if len(m) < 4 {
+				continue
+			}
+			if m[0] < len(depths) && depths[m[0]] > 0 {
 				continue
 			}
 			if splitStart >= 0 && m[3] >= splitStart {
