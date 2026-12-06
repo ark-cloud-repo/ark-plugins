@@ -1336,3 +1336,42 @@ func TestSchemaGuardRejectsCrossKindAndUnconfirmedUpdateCandidates(t *testing.T)
 		t.Fatalf("expected guard acceptance for affirmative DELETE VIRTUAL_MACHINE app-01, got ops=%+v err=%v", ops, err)
 	}
 }
+
+func TestSchemaGuardRejectsPunctuatedAndDelimitedProhibitionLists(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "db-01", Name: "db-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "db-02", Name: "db-02", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "app-01", Name: "app-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+		},
+	}
+
+	for _, prompt := range []string{
+		"Do not delete:\n- delete vm db-01.\n- remove vm db-02.\n- destroy vm app-01.",
+		"다음 작업 금지:\n- vm db-01 삭제.\n- vm db-02 제거.\n- vm app-01 폐기.",
+		"Do not delete (delete vm db-01; remove vm db-02; destroy vm app-01)",
+		"금지 (vm db-01 삭제; vm db-02 제거; vm app-01 폐기)",
+	} {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		for _, target := range []string{"db-01", "db-02", "app-01"} {
+			if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+				{Action: ActionDelete, Kind: KindVirtualMachine, TargetName: target},
+			}); err == nil {
+				t.Fatalf("%q: expected guard rejection for single DELETE %s", prompt, target)
+			}
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "db-02"},
+			{Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "app-01"},
+		}); err == nil {
+			t.Fatalf("%q: expected guard rejection for multi-candidate DELETE [db-02, app-01]", prompt)
+		}
+	}
+}
