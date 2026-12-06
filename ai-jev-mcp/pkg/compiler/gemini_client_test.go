@@ -1,0 +1,250 @@
+package compiler
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func newMockGeminiEnvelopeServer(ops []map[string]any, modelVersion string) *httptest.Server {
+	decisionBytes, _ := json.Marshal(map[string]any{
+		"decision_summary": "mock decision",
+		"reasoning_tags":   []string{"test"},
+		"operations":       ops,
+	})
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"modelVersion": modelVersion,
+			"candidates": []any{
+				map[string]any{
+					"content": map[string]any{
+						"parts": []any{
+							map[string]any{"text": string(decisionBytes)},
+						},
+					},
+				},
+			},
+		})
+	}))
+}
+
+func TestGeminiClientTransportAndSafetyEnvelope(t *testing.T) {
+	const secretKey = "test-secret-gemini-key-do-not-leak"
+	var capturedHeaderKey string
+	var capturedQuery string
+	var capturedPath string
+	var capturedReq geminiGenerateRequest
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedHeaderKey = r.Header.Get("x-goog-api-key")
+		capturedQuery = r.URL.RawQuery
+		capturedPath = r.URL.Path
+		if err := json.NewDecoder(r.Body).Decode(&capturedReq); err != nil {
+			t.Fatalf("decode gemini request: %v", err)
+		}
+		decisionBytes, _ := json.Marshal(map[string]any{
+			"decision_summary": "Deploy API VM on subnet-app with 4 vCPU",
+			"reasoning_tags":   []string{"gemini-3.5-flash-lite", "context-matched"},
+			"operations": []map[string]any{
+				{
+					"action":      "OPERATION_ACTION_CREATE",
+					"kind":        "RESOURCE_KIND_VIRTUAL_MACHINE",
+					"tenant_id":   "other-tenant-should-be-overwritten",
+					"target_name": "vm-api-02",
+					"spec": map[string]any{
+						"vcpu":       4,
+						"memory_mib": 8192,
+						"image_ref":  "ubuntu-24.04-cloudimg",
+						"nics": []map[string]any{
+							{
+								"nic_name":   "eth0",
+								"subnet_id":  "subnet-app",
+								"ip_address": "10.20.1.25",
+							},
+						},
+					},
+				},
+			},
+		})
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"modelVersion": "gemini-3.5-flash-lite-001",
+			"candidates": []any{
+				map[string]any{
+					"content": map[string]any{
+						"parts": []any{
+							map[string]any{"text": string(decisionBytes)},
+						},
+					},
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	tx, err := compileWithGemini(context.Background(), CompileInput{
+		Prompt:   "deploy api vm with 4 vcpu 8gb",
+		TenantID: "prod-core",
+		TenantContext: &TenantContext{
+			TenantID: "prod-core",
+			Subnets: []SubnetContext{
+				{ID: "subnet-app", VPCID: "vpc-prod", Name: "subnet-app", CIDRBlock: "10.20.1.0/24", NextFreeIP: "10.20.1.25"},
+			},
+		},
+	}, Config{
+		APIKey:                 secretKey,
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srv.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("compileWithGemini error: %v", err)
+	}
+	if capturedHeaderKey != secretKey {
+		t.Fatalf("expected x-goog-api-key header %q, got %q", secretKey, capturedHeaderKey)
+	}
+	if capturedQuery != "" {
+		t.Fatalf("API key must never appear in query string, got %q", capturedQuery)
+	}
+	if capturedPath != "/v1beta/models/gemini-3.5-flash-lite:generateContent" {
+		t.Fatalf("unexpected gemini path: %s", capturedPath)
+	}
+	if capturedReq.GenerationConfig.ResponseMimeType != "application/json" || capturedReq.GenerationConfig.ResponseSchema == nil {
+		t.Fatal("expected structured JSON responseSchema in Gemini request")
+	}
+	if tx.EngineSource != EngineSourceGemini || tx.ModelID != "gemini-3.5-flash-lite-001" {
+		t.Fatalf("expected Gemini engine metadata, got source=%s model=%s", tx.EngineSource, tx.ModelID)
+	}
+	if tx.Mode != TransactionModeStaged || tx.AutoCommit || !tx.GhostState.StagedOnly || tx.GhostState.AutoCommit || !tx.GhostState.RequiresConfirmation {
+		t.Fatalf("expected forced staged safety envelope, got %+v", tx)
+	}
+	if len(tx.Operations) != 1 || tx.Operations[0].TenantID != "prod-core" {
+		t.Fatalf("expected tenant overwrite to prod-core, got %+v", tx.Operations)
+	}
+}
+
+func TestGeminiClientBlocksRedirectsAndUnallowlistedHosts(t *testing.T) {
+	leakedToEvil := false
+	evilTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-goog-api-key") != "" {
+			leakedToEvil = true
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer evilTarget.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, evilTarget.URL, http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	_, err := compileWithGemini(context.Background(), CompileInput{
+		Prompt:   "create vm safe-vm",
+		TenantID: "prod-core",
+	}, Config{
+		APIKey:                 "secret-key",
+		BaseURL:                redirector.URL,
+		AllowLocalTestEndpoint: true,
+		HTTPClient:             &http.Client{Timeout: time.Second},
+	})
+	if err == nil || !strings.Contains(err.Error(), "redirect blocked") {
+		t.Fatalf("expected redirect blocked error, got %v", err)
+	}
+	if leakedToEvil {
+		t.Fatal("x-goog-api-key leaked across HTTP redirect")
+	}
+
+	if _, err := compileWithGemini(context.Background(), CompileInput{
+		Prompt:   "create vm safe-http",
+		TenantID: "prod-core",
+	}, Config{
+		APIKey:  "secret-key",
+		BaseURL: "http://evil.example.com",
+	}); err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("expected https rejection error, got %v", err)
+	}
+}
+
+func TestGeminiClientRejectsSchemaGuardAndProhibitionListViolations(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "db-01", Name: "db-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "db-02", Name: "db-02", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "app-01", Name: "app-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+		},
+	}
+
+	badNodeSrv := newMockGeminiEnvelopeServer([]map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_NODE_ROLES", "target_name": "node-01", "spec": map[string]any{}},
+	}, "gemini-3.5-flash-lite-001")
+	defer badNodeSrv.Close()
+
+	if tx, err := compileWithGemini(context.Background(), CompileInput{
+		Prompt:        "create vm web-safe 2 vcpu 4gb",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                badNodeSrv.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	}); err == nil || len(tx.Operations) != 0 {
+		t.Fatalf("expected schema guard rejection on NODE_ROLES, got tx=%+v err=%v", tx, err)
+	}
+
+	prohibPrompts := []string{
+		"Do not delete vm db-01, remove vm db-02, or destroy vm app-01",
+		"Do not delete vm db-01,\nremove vm db-02,\nor destroy vm app-01",
+		"Never delete:\n- vm db-01\n- vm db-02\n- vm app-01",
+		"VM db-01 삭제,\nVM db-02 제거,\nVM app-01 폐기 금지",
+		"Do not delete:\n- delete vm db-01.\n- remove vm db-02.\n- destroy vm app-01.",
+		"다음 작업 금지:\n- vm db-01 삭제.\n- vm db-02 제거.\n- vm app-01 폐기.",
+		"Do not delete (delete vm db-01; remove vm db-02; destroy vm app-01)",
+		"금지 (vm db-01 삭제; vm db-02 제거; vm app-01 폐기)",
+	}
+	payloads := [][]map[string]any{
+		{{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "app-01", "spec": map[string]any{}}},
+		{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "db-02", "spec": map[string]any{}},
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "app-01", "spec": map[string]any{}},
+		},
+		{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "db-01", "spec": map[string]any{}},
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "db-02", "spec": map[string]any{}},
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "app-01", "spec": map[string]any{}},
+		},
+	}
+
+	for _, prompt := range prohibPrompts {
+		for _, payload := range payloads {
+			srv := newMockGeminiEnvelopeServer(payload, "gemini-3.5-flash-lite-001")
+			tx, err := compileWithGemini(context.Background(), CompileInput{
+				Prompt:        prompt,
+				TenantID:      "prod-core",
+				TenantContext: tctx,
+			}, Config{
+				APIKey:                 "test-key",
+				BaseURL:                srv.URL,
+				AllowLocalTestEndpoint: true,
+				Timeout:                time.Second,
+			})
+			srv.Close()
+			if err == nil || len(tx.Operations) != 0 {
+				t.Fatalf("%q: expected compileWithGemini rejection, got tx=%+v err=%v", prompt, tx, err)
+			}
+		}
+	}
+}
