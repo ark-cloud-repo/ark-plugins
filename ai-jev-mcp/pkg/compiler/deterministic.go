@@ -75,7 +75,7 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 		rawOps = append(rawOps, op)
 	}
 
-	ops, err := finalizeDeterministicOps(input, rawOps)
+	ops, err := ValidateDecisionOutput(input, rawOps)
 	if err != nil {
 		return TransactionRequest{}, err
 	}
@@ -128,8 +128,32 @@ func compileClauseWithContext(
 		cleanedClause = stripNegatedAndKeepPhrases(stripReferenceWorkloadPhrases(stripped))
 	} else if action == ActionDelete {
 		cleanedClause = stripNegatedAndKeepPhrases(stripDestinationSubnetPhrases(stripReferenceWorkloadPhrases(stripped), tctx, extraClauseSubnets))
+	} else if action == ActionCreate {
+		base := stripNegatedAndKeepPhrases(stripReferenceWorkloadPhrases(stripped))
+		bound := clauseBoundCreateKinds(base, tctx)
+		candKind := ""
+		if len(bound) == 1 {
+			for k := range bound {
+				candKind = k
+			}
+		} else {
+			detKind, _, _ := detectExplicitKind(base, tctx)
+			if detKind == KindFloatingIP {
+				candKind = KindFloatingIP
+			}
+		}
+		if sc := stripCreateReferenceAndModifierPhrases(stripped, candKind, tctx, extraClauseSubnets, nil); sc != "" {
+			cleanedClause = sc
+		}
 	}
 	kind, _, _ := detectExplicitKind(cleanedClause, tctx)
+	if action == ActionCreate {
+		if bound := clauseBoundCreateKinds(cleanedClause, tctx); len(bound) == 1 {
+			for k := range bound {
+				kind = k
+			}
+		}
+	}
 	if action == ActionUpdate {
 		if bKind, bExp, bWorkload := extractBoundUpdateKind(cleanedClause, tctx); bExp || bWorkload {
 			kind = bKind
