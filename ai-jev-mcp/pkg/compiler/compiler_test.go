@@ -1265,4 +1265,19 @@ func TestSchemaGuardAndDeterministicRejectsActionWordsInReferenceNameAndUnconfir
 	}); err == nil {
 		t.Fatal("expected schema guard rejection when deleting reference vm-release-ref instead of confirmed vm-app")
 	}
+
+	for _, subnetDelPrompt := range []string{"Delete subnet sub-src", "subnet delete sub-src"} {
+		subDelTx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        subnetDelPrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if err != nil {
+			t.Fatalf("expected %q to pass, got %v", subnetDelPrompt, err)
+		}
+		if len(subDelTx.Operations) != 1 || subDelTx.Operations[0].Action != ActionDelete ||
+			subDelTx.Operations[0].Kind != KindSubnet || subDelTx.Operations[0].TargetName != "sub-src" {
+			t.Fatalf("expected single DELETE KindSubnet sub-src for %q, got %+v", subnetDelPrompt, subDelTx.Operations)
+		}
+	}
 }
