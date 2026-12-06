@@ -976,3 +976,78 @@ func TestGeminiRejectsUnconfirmedReferenceVMDeleteCandidate(t *testing.T) {
 		t.Fatalf("expected fail-closed error for reference-only prompt even with mock Gemini DELETE candidate, got %+v", tx)
 	}
 }
+
+func TestGeminiRejectsWrongKindSameNameDeleteAndFallsBackSafely(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "edge-01", Name: "edge-01", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Workloads: []WorkloadContext{
+			{
+				ID:       "edge-01",
+				Name:     "edge-01",
+				Kind:     KindVirtualMachine,
+				SubnetID: "edge-01",
+			},
+		},
+	}
+
+	wrongVMSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		env := map[string]any{
+			"modelVersion": "gemini-2.5-flash",
+			"candidates": []map[string]any{
+				{
+					"content": map[string]any{
+						"parts": []map[string]any{
+							{"text": `{"decision_summary":"delete edge-01 vm","reasoning_tags":["delete"],"operations":[{"action":"OPERATION_ACTION_DELETE","kind":"RESOURCE_KIND_VIRTUAL_MACHINE","target_name":"edge-01","spec":{}}]}`},
+						},
+					},
+				},
+			},
+		}
+		_ = json.NewEncoder(w).Encode(env)
+	}))
+	defer wrongVMSrv.Close()
+
+	cfg := Config{
+		APIKey:                 "test-key",
+		BaseURL:                wrongVMSrv.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	}
+
+	for _, prompt := range []string{"Delete subnet edge-01", "edge-01 서브넷 삭제"} {
+		input := CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}
+		if tx, err := compileWithGemini(context.Background(), input, cfg); err == nil {
+			t.Fatalf("%q: expected compileWithGemini to reject wrong-kind DELETE VM edge-01, got %+v", prompt, tx)
+		}
+		tx, err := CompileWithContext(context.Background(), input, cfg)
+		if err != nil {
+			t.Fatalf("%q: expected safe deterministic fallback after rejecting Gemini candidate, got %v", prompt, err)
+		}
+		if tx.EngineSource != EngineSourceDeterministicFallback || strings.TrimSpace(tx.FallbackReason) == "" {
+			t.Fatalf("%q: expected deterministic fallback with reason, got source=%q reason=%q", prompt, tx.EngineSource, tx.FallbackReason)
+		}
+		if len(tx.Operations) != 1 || tx.Operations[0].Action != ActionDelete ||
+			tx.Operations[0].Kind != KindSubnet || tx.Operations[0].TargetName != "edge-01" {
+			t.Fatalf("%q: expected DELETE KindSubnet edge-01 fallback, got %+v", prompt, tx.Operations)
+		}
+	}
+
+	if tx, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "Delete edge-01",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, cfg); err == nil {
+		t.Fatalf("expected ambiguous unqualified prompt to fail closed even with mock Gemini candidate, got %+v", tx)
+	}
+}
