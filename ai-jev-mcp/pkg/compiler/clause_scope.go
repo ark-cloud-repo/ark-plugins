@@ -1,0 +1,1215 @@
+package compiler
+
+import (
+	"net/netip"
+	"regexp"
+	"strings"
+)
+
+var (
+	reIP                    = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3})\b`)
+	reVLAN                  = regexp.MustCompile(`(?i)\bvlan\s*(\d{1,4})\b`)
+	reMTU                   = regexp.MustCompile(`(?i)\bmtu\s*(\d{3,5})\b`)
+	reNICName               = regexp.MustCompile(`(?i)\b(eth\d+|net\d+|ens\d+)\b`)
+	reNICKeyword            = regexp.MustCompile(`(?i)\b(?:nic|interface)\s+([a-z0-9][a-z0-9._-]*)\b`)
+	reKorTarget             = regexp.MustCompile(`([a-z0-9][a-z0-9-]{1,62})`)
+	reSubnetRefEN           = regexp.MustCompile(`(?i)\b(?:in|on|under|into|to|within|using)\s+(?:the\s+)?subnet\s+([a-z0-9][a-z0-9-]{0,62})\b`)
+	reSubnetRefKO           = regexp.MustCompile(`(?i)서브넷\s+([a-z0-9][a-z0-9-]{0,62})\s*(?:에|에서|으로|로)|([a-z0-9][a-z0-9-]{0,62})\s*서브넷\s*(?:에|에서|으로|로)`)
+	reVPCRefEN              = regexp.MustCompile(`(?i)\b(?:in|on|under|into|to|within)\s+(?:the\s+)?vpc\s+([a-z0-9][a-z0-9-]{0,62})\b`)
+	reVPCRefKO              = regexp.MustCompile(`(?i)vpc\s+([a-z0-9][a-z0-9-]{0,62})\s*(?:에|에서|으로|로)|([a-z0-9][a-z0-9-]{0,62})\s*vpc\s*(?:에|에서|으로|로)`)
+	reSubnetKV              = regexp.MustCompile(`(?i)\b(?:subnet|vpc)\s*=\s*([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)\b`)
+	reDestEN                = regexp.MustCompile(`(?i)\b(?:from|to|into|onto|in|on|under|within|using|toward|towards)\s+(?:the\s+)?(?:(?:subnet|vpc)\s+)?([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)\b`)
+	reDestKO                = regexp.MustCompile(`(?i)([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)(?:으로|로|에|에서)(?:\s|$|[.,;])`)
+	reRefWorkEN1            = regexp.MustCompile(`(?i)\b(?:(?:the\s+)?same\s+(?:subnet|vpc|network)\s+)?(?:as(?:\s+(?:in|with|for))?|like|matching|match|similar\s+to|referencing|referring\s+to|referenced(?:\s+to)?|based\s+on|following|beside|alongside|next\s+to|compared?\s+(?:to|with)|comparing|copying|mirroring|unlike|other\s+than|instead\s+of|not)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?[a-z0-9][a-z0-9_-]*(?:'s)?(?:\s+(?:subnet|vpc|network))?\b`)
+	reRefWorkEN2            = regexp.MustCompile(`(?i)\b(?:to|into|onto|in|on|from|using|with|matching|like|per|for)\s+(?:the\s+)?(?:same\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?[a-z0-9][a-z0-9_-]*'s\s+(?:subnet|vpc|network|nic|interface)\b`)
+	reRefWorkEN3            = regexp.MustCompile(`(?i)\b(?:using|with)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?[a-z0-9][a-z0-9_-]*\s+as\s+(?:a\s+)?(?:reference|baseline|template|example)\b`)
+	reRefWorkKO1            = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:과|와|랑|이랑)\s*(?:같은|동일한|같이|함께)`)
+	reRefWorkKO2            = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:처럼|기준으로|기준|참고(?:해|해서|하여|용)?|비교(?:해|해서|하여)?|대신|말고|제외(?:하고)?)`)
+	reRefWorkKO3            = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:이|가)\s*(?:있는|속한|사용하는|쓰는|연결된)\s*(?:서브넷|네트워크|vpc)`)
+	reRefWorkKO4            = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:의)?\s*(?:서브넷|네트워크|vpc)(?:으로|로|에|에서|과|와)`)
+	reRefWorkKO5            = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:을|를)\s*(?:참고|기준|비교|따라|복제|미러링)\S*`)
+	reSameSubWLEN           = regexp.MustCompile(`(?i)(?:same\s+(?:subnet|network)\s+(?:as|like)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)|(?:using|to|into)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)'s\s+(?:subnet|network))\b`)
+	reSameSubWLKO           = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:과|와|랑|이랑)\s*(?:같은|동일한)\s*(?:서브넷|네트워크)|([a-z0-9][a-z0-9_-]*)(?:이|가)\s*(?:있는|속한|사용하는|쓰는|연결된)\s*(?:서브넷|네트워크)|([a-z0-9][a-z0-9_-]*)(?:의)?\s*(?:서브넷|네트워크)`)
+	reMutENVerb             = regexp.MustCompile(`(?i)\b(?:move|rewire|update|patch|modify|change|attach|migrate|switch|reconnect|rebind|assign|set|resize|scale(?:\s+(?:up|down))?|expand|extend|grow|shrink|edit|configure)\s+(?:(?:the|this|that|my|existing|current)\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)(?:'s)?\b`)
+	reMutENOf               = regexp.MustCompile(`(?i)\b(?:nic|interface|eth\d+|net\d+|ens\d+)\s+(?:[a-z0-9][a-z0-9._-]*\s+)?(?:of|on|for)\s+(?:(?:the\s+)?(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)\b`)
+	reMutKONICObj           = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:의\s*(?:(?:nic|interface|인터페이스|vcpu|cpu|ram|memory|메모리)\s+)?[a-z0-9][a-z0-9._-]*|[ \t]+(?:(?:nic|interface|인터페이스|vcpu|cpu|ram|memory|메모리)\s+)?[a-z0-9][a-z0-9._-]*)\s*(?:을|를)(?:\s|$|[.,;])`)
+	reMutKOSpec             = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:의|[ \t]+)\s*(?:vcpu|cpu|ram|memory|메모리|스펙|nic|인터페이스|eth\d+|net\d+|ens\d+)\b`)
+	reMutKOObj              = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:을|를)(?:\s|$|[.,;])`)
+	reResourceNounID        = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|container|function|workload|instance|vpc|subnet|volume|disk|pvc|storage|floating[\s-]+ip|fip)\s+([a-z0-9][a-z0-9._-]*)\b`)
+	reHardClauseSplit       = regexp.MustCompile(`(?i)\s*(?:;|&&|\bthen\b|\bbut\b|\bhowever\b|\bwhereas\b|\bwhile\b|\.\s+|\s+그리고\s+|\s+하지만\s+|\s+그러나\s+)\s*`)
+	reKoreanProtectiveConj  = regexp.MustCompile(`(\p{Hangul}+지\s*(?:말고|마시고|않고|말며|않으며|않으면서)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|그대로\s+두고)\s+`)
+	reSoftCoord             = regexp.MustCompile(`(?i)(?:,\s*|\s+\band\b\s+|\s+및\s+|\s+하고\s+)`)
+	reKoreanVerbHago        = regexp.MustCompile(`(?i)(\p{Hangul}+하고)\s+`)
+	reStandaloneInstead     = regexp.MustCompile(`(?i)\binstead\b(?:\s*,)?`)
+	reOfPrefix              = regexp.MustCompile(`(?i)^\s+of\b`)
+	reKoreanDaesin          = regexp.MustCompile(`\s+대신(?:에)?(?:\s+|$)`)
+	reListBulletPrefix      = regexp.MustCompile(`^(?:[-*•·])\s+`)
+	reListNumberPrefix      = regexp.MustCompile(`^\d+[.)]\s+`)
+	reHardContrastStart     = regexp.MustCompile(`(?i)^(?:but|however|whereas)\b|^instead\b(?:\s*,|\s+[^o]|\s+o[^f]|\s*$)|^(?:하지만|그러나)(?:\s|$)`)
+	reTrailingCoordWord     = regexp.MustCompile(`(?i)(?:^|[\s,])(?:and|or|nor|instead\s+of|rather\s+than|without|except|excluding|및|그리고|또는|혹은|이거나|거나|대신(?:에)?)$`)
+	reStartCoordOrSubord    = regexp.MustCompile(`(?i)^(?:,|and\b|or\b|nor\b|instead\s+of\b|rather\s+than\b|without\b|except\b|excluding\b|leaving\b|keeping\b|preserving\b|retaining\b|및\b|또는\b|혹은\b)|^(?:및|또는|혹은|대신)\s+`)
+	reKOSentenceEnding      = regexp.MustCompile(`(?:해\s*줘|해줘|해\s*주세요|해주세요|하세요|하십시오|해라|하라|줘|주세요)[.!?]?$`)
+	reKOClosedProtEnding    = regexp.MustCompile(`(?:금지|불가|말고|마시고|않고|마세요|말아줘|말아|하지\s*마|안\s*돼|안\s*됨|안됨|유지|보존|제외)[.!?]?$`)
+	reKOContrastiveTopic    = regexp.MustCompile(`(?i)^(?:(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume)\s+)?[a-z0-9][a-z0-9._-]*(?:\s+(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume))?(?:은|는)\s+`)
+	reKOHanunDaesin         = regexp.MustCompile(`하는$`)
+	reKOConnectiveGo        = regexp.MustCompile(`\p{Hangul}+고$`)
+	reAndOrThenWhile        = regexp.MustCompile(`(?i)\s+(?:then|while)\s+|\s+&&\s+|\s+그리고\s+`)
+)
+
+func normalizePromptText(prompt string) string {
+	s := strings.ReplaceAll(prompt, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	return strings.ReplaceAll(s, "’", "'")
+}
+
+func stripLeadingListMarker(line string) (string, bool) {
+	trimmed := strings.TrimSpace(line)
+	if reListBulletPrefix.MatchString(trimmed) {
+		return strings.TrimSpace(reListBulletPrefix.ReplaceAllString(trimmed, "")), true
+	}
+	if reListNumberPrefix.MatchString(trimmed) {
+		return strings.TrimSpace(reListNumberPrefix.ReplaceAllString(trimmed, "")), true
+	}
+	return trimmed, false
+}
+
+func endsWithContinuationConnector(cur string) bool {
+	trimmed := strings.TrimSpace(cur)
+	if trimmed == "" {
+		return false
+	}
+	if strings.HasSuffix(trimmed, ",") || strings.HasSuffix(trimmed, ":") || strings.HasSuffix(trimmed, "/") {
+		return true
+	}
+	low := strings.ToLower(trimmed)
+	if reTrailingCoordWord.MatchString(low) {
+		return true
+	}
+	if strings.HasSuffix(trimmed, "하고") && !hasClosedKoreanProtectiveEnding(trimmed) {
+		return true
+	}
+	return false
+}
+
+func endsWithHardSentenceTerminator(cur string) bool {
+	trimmed := strings.TrimSpace(cur)
+	if trimmed == "" {
+		return false
+	}
+	last := trimmed[len(trimmed)-1]
+	if last == ';' || last == '.' || last == '!' || last == '?' {
+		return true
+	}
+	return reKOSentenceEnding.MatchString(trimmed)
+}
+
+func hasClosedKoreanProtectiveEnding(cur string) bool {
+	trimmed := strings.TrimSpace(cur)
+	if trimmed == "" {
+		return false
+	}
+	if reKOClosedProtEnding.MatchString(trimmed) {
+		return true
+	}
+	return reKoreanProtectiveConj.MatchString(trimmed + " ")
+}
+
+func startsWithHardContrastive(line string) bool {
+	return reHardContrastStart.MatchString(strings.TrimSpace(line))
+}
+
+func startsWithContinuationOrSubordinate(line string) bool {
+	return reStartCoordOrSubord.MatchString(strings.TrimSpace(line))
+}
+
+func isListProhibitionIntro(cur string, tctx *TenantContext) bool {
+	return hasOpenEnglishNegationScope(cur, tctx) || isClauseNegatedOrProtective(cur, tctx) || strings.HasSuffix(strings.TrimSpace(cur), ":")
+}
+
+func paragraphRequiresJoinAhead(lines []string, startIdx int, cur string, tctx *TenantContext) bool {
+	if endsWithHardSentenceTerminator(cur) || hasClosedKoreanProtectiveEnding(cur) {
+		return false
+	}
+	for j := startIdx; j < len(lines); j++ {
+		trimmed := strings.TrimSpace(lines[j])
+		if trimmed == "" {
+			break
+		}
+		if startsWithHardContrastive(trimmed) {
+			break
+		}
+		bare, _ := stripLeadingListMarker(trimmed)
+		if reLeadingOrNor.MatchString(bare) {
+			return true
+		}
+		if (hasTrailingClauseFinalProhibition(bare, tctx) || reStandaloneProhibTail.MatchString(strings.ToLower(bare))) &&
+			!reKOContrastiveTopic.MatchString(bare) {
+			return true
+		}
+		if endsWithHardSentenceTerminator(trimmed) || hasClosedKoreanProtectiveEnding(trimmed) {
+			break
+		}
+	}
+	return false
+}
+
+func isOpenNegationLead(cur string, tctx *TenantContext) bool {
+	trimmed := strings.TrimSpace(cur)
+	if trimmed == "" || hasExplicitActionKeywordWithContext(trimmed, tctx) {
+		return false
+	}
+	low := strings.ToLower(trimmed)
+	return hasEnglishNegationPrefix(low) || containsAny(trimmed, "절대", "절대로", "결코")
+}
+
+func appendJoinedLine(cur, next string, tctx *TenantContext) string {
+	trimmedCur := strings.TrimSpace(cur)
+	trimmedNext := strings.TrimSpace(next)
+	if trimmedCur == "" {
+		return trimmedNext
+	}
+	if strings.HasSuffix(trimmedCur, ":") || strings.HasSuffix(trimmedCur, ",") {
+		return trimmedCur + " " + trimmedNext
+	}
+	if endsWithContinuationConnector(trimmedCur) || isOpenNegationLead(trimmedCur, tctx) || startsWithContinuationOrSubordinate(trimmedNext) || reStandaloneProhibTail.MatchString(strings.ToLower(trimmedNext)) {
+		if strings.HasPrefix(trimmedNext, ",") {
+			return trimmedCur + trimmedNext
+		}
+		return trimmedCur + " " + trimmedNext
+	}
+	return trimmedCur + ", " + trimmedNext
+}
+
+func joinListAndScopedLines(src string, tctx *TenantContext) []string {
+	lines := strings.Split(src, "\n")
+	var blocks []string
+	cur := ""
+	sawBlank := false
+	curListProhibited := false
+	negScopeActive := false
+
+	flush := func() {
+		if strings.TrimSpace(cur) != "" {
+			blocks = append(blocks, strings.TrimSpace(cur))
+		}
+		cur = ""
+		sawBlank = false
+		curListProhibited = false
+		negScopeActive = false
+	}
+
+	for i, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			if cur != "" {
+				sawBlank = true
+			}
+			continue
+		}
+		if cur == "" {
+			stripped, _ := stripLeadingListMarker(line)
+			cur = stripped
+			sawBlank = false
+			curListProhibited = isListProhibitionIntro(cur, tctx) || isOpenNegationLead(cur, tctx)
+			negScopeActive = hasOpenEnglishNegationScope(cur, tctx) || isOpenNegationLead(cur, tctx) || (strings.HasSuffix(cur, ":") && isClauseNegatedOrProtective(cur, tctx))
+			continue
+		}
+
+		bare, isListItem := stripLeadingListMarker(line)
+		connectorEnd := endsWithContinuationConnector(cur) || isOpenNegationLead(cur, tctx)
+		subordStart := startsWithContinuationOrSubordinate(bare)
+
+		if startsWithHardContrastive(bare) && !connectorEnd {
+			flush()
+			cur = bare
+			curListProhibited = isListProhibitionIntro(cur, tctx) || isOpenNegationLead(cur, tctx)
+			negScopeActive = hasOpenEnglishNegationScope(cur, tctx) || isOpenNegationLead(cur, tctx)
+			continue
+		}
+
+		if endsWithHardSentenceTerminator(cur) && !(negScopeActive && reLeadingOrNor.MatchString(bare)) {
+			flush()
+			cur = bare
+			curListProhibited = isListProhibitionIntro(cur, tctx) || isOpenNegationLead(cur, tctx)
+			negScopeActive = hasOpenEnglishNegationScope(cur, tctx) || isOpenNegationLead(cur, tctx)
+			continue
+		}
+
+		ruleA := connectorEnd
+		ruleB := !sawBlank && subordStart && !hasClosedKoreanProtectiveEnding(cur)
+		ruleC := isListItem && curListProhibited
+		ruleD := !sawBlank && negScopeActive && (hasDeleteAction(bare, tctx) || !hasExplicitActionKeywordWithContext(bare, tctx) || isListItem || isClauseNegatedOrProtective(bare, tctx))
+		ruleE := !sawBlank && (hasTrailingClauseFinalProhibition(bare, tctx) || reStandaloneProhibTail.MatchString(strings.ToLower(bare))) && !hasClosedKoreanProtectiveEnding(cur) && !reKOContrastiveTopic.MatchString(bare)
+		ruleLookahead := !sawBlank && paragraphRequiresJoinAhead(lines, i, cur, tctx)
+
+		if ruleA || ruleB || ruleC || ruleD || ruleE || ruleLookahead {
+			if ruleC || isListItem {
+				cur = appendJoinedLine(cur, bare, tctx)
+			} else {
+				cur = appendJoinedLine(cur, line, tctx)
+			}
+			sawBlank = false
+			if hasOpenEnglishNegationScope(bare, tctx) || isOpenNegationLead(bare, tctx) {
+				negScopeActive = true
+			}
+			if isListProhibitionIntro(cur, tctx) || isOpenNegationLead(cur, tctx) {
+				curListProhibited = true
+			}
+			continue
+		}
+
+		flush()
+		cur = bare
+		curListProhibited = isListProhibitionIntro(cur, tctx) || isOpenNegationLead(cur, tctx)
+		negScopeActive = hasOpenEnglishNegationScope(cur, tctx) || isOpenNegationLead(cur, tctx)
+	}
+	flush()
+	return blocks
+}
+
+func splitByStandaloneInstead(piece string) []string {
+	var out []string
+	start := 0
+	for _, m := range reStandaloneInstead.FindAllStringIndex(piece, -1) {
+		if reOfPrefix.MatchString(piece[m[1]:]) {
+			continue
+		}
+		sub := strings.TrimSpace(piece[start:m[0]])
+		if sub != "" {
+			out = append(out, sub)
+		}
+		start = m[1]
+	}
+	if tail := strings.TrimSpace(piece[start:]); tail != "" {
+		out = append(out, tail)
+	}
+	return out
+}
+
+func splitByKoreanDaesinWithScope(segment string, tctx *TenantContext) []string {
+	cur := strings.TrimSpace(segment)
+	if cur == "" {
+		return nil
+	}
+	var out []string
+	for {
+		loc := reKoreanDaesin.FindStringIndex(cur)
+		if len(loc) != 2 {
+			out = append(out, cur)
+			break
+		}
+		left := strings.TrimSpace(cur[:loc[0]])
+		right := strings.TrimSpace(cur[loc[1]:])
+		if left == "" {
+			if right != "" {
+				out = append(out, right)
+			}
+			break
+		}
+		if right == "" {
+			out = append(out, left)
+			break
+		}
+		leftClosed := isClauseNegatedOrProtective(left, tctx) ||
+			endsWithHardSentenceTerminator(left) ||
+			reKOConnectiveGo.MatchString(left)
+		if !leftClosed && !reKOHanunDaesin.MatchString(left) && !hasActionOrProtectiveCue(right, tctx) {
+			out = append(out, cur)
+			break
+		}
+		if !leftClosed {
+			cur = right
+			continue
+		}
+		out = append(out, left)
+		cur = right
+	}
+	return out
+}
+
+func splitHardClauses(block string, tctx *TenantContext) []string {
+	cur := strings.TrimSpace(block)
+	if cur == "" {
+		return nil
+	}
+	cur = reKoreanProtectiveConj.ReplaceAllString(cur, "$1\n")
+	rawLines := strings.Split(cur, "\n")
+	var stage1 []string
+	for _, rl := range rawLines {
+		trimmed := strings.TrimSpace(rl)
+		if trimmed == "" {
+			continue
+		}
+		for _, sub := range splitByKoreanDaesinWithScope(trimmed, tctx) {
+			for _, st := range splitByStandaloneInstead(sub) {
+				if strings.TrimSpace(st) != "" {
+					stage1 = append(stage1, strings.TrimSpace(st))
+				}
+			}
+		}
+	}
+
+	var out []string
+	for _, piece := range stage1 {
+		out = append(out, splitByHardSeparatorsWithScope(piece, tctx)...)
+	}
+	return out
+}
+
+func splitByHardSeparatorsWithScope(segment string, tctx *TenantContext) []string {
+	cur := strings.TrimSpace(segment)
+	if cur == "" {
+		return nil
+	}
+	var out []string
+	for {
+		splitStart := -1
+		splitEnd := -1
+		for i := 0; i < len(cur); i++ {
+			if cur[i] == ';' {
+				splitStart = i
+				splitEnd = i + 1
+				break
+			}
+			if cur[i] == '.' && i+1 < len(cur) && (cur[i+1] == ' ' || cur[i+1] == '\t') {
+				splitStart = i
+				splitEnd = i + 2
+				break
+			}
+		}
+		for _, re := range []*regexp.Regexp{reHardClauseSplit, reAndOrThenWhile} {
+			for _, m := range re.FindAllStringIndex(cur, -1) {
+				if splitStart >= 0 && m[0] >= splitStart {
+					break
+				}
+				left := strings.TrimSpace(cur[:m[0]])
+				right := strings.TrimSpace(cur[m[1]:])
+				isContrastive := re == reHardClauseSplit && !strings.Contains(strings.ToLower(cur[m[0]:m[1]]), "then") && !strings.Contains(strings.ToLower(cur[m[0]:m[1]]), "while") && !strings.Contains(cur[m[0]:m[1]], "&&") && !strings.Contains(cur[m[0]:m[1]], "그리고")
+				if isContrastive || canSplitActionCoordination(left, right, tctx) {
+					splitStart = m[0]
+					splitEnd = m[1]
+					break
+				}
+			}
+		}
+		if splitStart < 0 {
+			if strings.TrimSpace(cur) != "" {
+				out = append(out, strings.TrimSpace(cur))
+			}
+			break
+		}
+		if left := strings.TrimSpace(cur[:splitStart]); left != "" {
+			out = append(out, left)
+		}
+		cur = strings.TrimSpace(cur[splitEnd:])
+		if cur == "" {
+			break
+		}
+	}
+	return out
+}
+
+func hasKoreanRightTopicShift(right string) bool {
+	return reKOContrastiveTopic.MatchString(strings.TrimSpace(right))
+}
+
+func canSplitActionCoordination(left, right string, tctx *TenantContext) bool {
+	if left == "" || right == "" {
+		return false
+	}
+	if !hasActionOrProtectiveCue(left, tctx) || !hasActionOrProtectiveCue(right, tctx) {
+		return false
+	}
+	if hasOpenEnglishNegationScope(left, tctx) {
+		return false
+	}
+	if hasTrailingClauseFinalProhibition(right, tctx) && !hasKoreanRightTopicShift(right) {
+		return false
+	}
+	if reLeadingOrNor.MatchString(right) {
+		return false
+	}
+	if !hasOpenEnglishNegationScope(right, tctx) && hasDisjunctiveActionList(right, tctx) {
+		return false
+	}
+	return true
+}
+
+func splitCommaIfActionClausesWithContext(segment string, tctx *TenantContext) []string {
+	cur := strings.TrimSpace(segment)
+	if cur == "" {
+		return nil
+	}
+	var out []string
+	for {
+		splitStart := -1
+		splitEnd := -1
+		for i := 0; i < len(cur); i++ {
+			if cur[i] != ',' {
+				continue
+			}
+			left := strings.TrimSpace(cur[:i])
+			right := strings.TrimSpace(cur[i+1:])
+			if canSplitActionCoordination(left, right, tctx) {
+				splitStart = i
+				splitEnd = i + 1
+				break
+			}
+		}
+		for _, m := range reSoftCoord.FindAllStringIndex(cur, -1) {
+			if splitStart >= 0 && m[0] >= splitStart {
+				break
+			}
+			left := strings.TrimSpace(cur[:m[0]])
+			right := strings.TrimSpace(cur[m[1]:])
+			if canSplitActionCoordination(left, right, tctx) {
+				splitStart = m[0]
+				splitEnd = m[1]
+				break
+			}
+		}
+		for _, m := range reKoreanVerbHago.FindAllStringSubmatchIndex(cur, -1) {
+			if len(m) < 4 {
+				continue
+			}
+			if splitStart >= 0 && m[3] >= splitStart {
+				break
+			}
+			left := strings.TrimSpace(cur[:m[3]])
+			right := strings.TrimSpace(cur[m[1]:])
+			if canSplitActionCoordination(left, right, tctx) {
+				splitStart = m[3]
+				splitEnd = m[1]
+				break
+			}
+		}
+		if splitStart < 0 {
+			out = append(out, cur)
+			break
+		}
+		out = append(out, strings.TrimSpace(cur[:splitStart]))
+		cur = strings.TrimSpace(cur[splitEnd:])
+	}
+	return out
+}
+
+func splitCommaIfActionClauses(segment string) []string {
+	return splitCommaIfActionClausesWithContext(segment, nil)
+}
+
+func splitClausesWithContext(prompt string, tctx *TenantContext) []string {
+	normalized := normalizePromptText(prompt)
+	src := stripNegatedParentheticals(normalized, tctx)
+	blocks := joinListAndScopedLines(src, tctx)
+	var out []string
+	sawProtective := false
+	for _, block := range blocks {
+		for _, p := range splitHardClauses(block, tctx) {
+			for _, sub := range splitCommaIfActionClausesWithContext(p, tctx) {
+				trimmed, _ := stripLeadingListMarker(sub)
+				trimmed = strings.TrimSpace(trimmed)
+				if trimmed == "" {
+					continue
+				}
+				aff, ok := sanitizeAffirmativeClause(trimmed, tctx)
+				if !ok {
+					sawProtective = true
+					continue
+				}
+				out = append(out, aff)
+			}
+		}
+	}
+	if len(out) == 0 && !sawProtective && strings.TrimSpace(prompt) != "" {
+		return []string{strings.TrimSpace(normalized)}
+	}
+	return out
+}
+
+func splitClauses(prompt string) []string {
+	return splitClausesWithContext(prompt, nil)
+}
+
+func maskWholeIdentifier(text, ident string) string {
+	needle := strings.ToLower(strings.TrimSpace(ident))
+	if needle == "" {
+		return text
+	}
+	cur := text
+	offset := 0
+	for offset < len(cur) {
+		haystack := strings.ToLower(cur)
+		idx := strings.Index(haystack[offset:], needle)
+		if idx < 0 {
+			break
+		}
+		start := offset + idx
+		end := start + len(needle)
+		leftOK := start == 0 || (!isIdentifierChar(haystack[start-1]) && !(haystack[start-1] == '.' && start >= 2 && isIdentifierChar(haystack[start-2])))
+		rightOK := end == len(haystack) || (!isIdentifierChar(haystack[end]) && !(haystack[end] == '.' && end+1 < len(haystack) && isIdentifierChar(haystack[end+1])))
+		if leftOK && rightOK {
+			cur = cur[:start] + " " + cur[end:]
+			offset = start + 1
+			continue
+		}
+		offset = start + 1
+	}
+	return cur
+}
+
+func maskCaptureGroup(text string, re *regexp.Regexp) string {
+	cur := text
+	for {
+		locs := re.FindStringSubmatchIndex(cur)
+		if len(locs) < 4 || locs[2] < 0 || locs[3] <= locs[2] {
+			break
+		}
+		cur = cur[:locs[2]] + " " + cur[locs[3]:]
+	}
+	return cur
+}
+
+func isCompoundIdentifier(raw string) bool {
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if c == '-' || c == '_' || c == '.' || (c >= '0' && c <= '9') {
+			return true
+		}
+	}
+	return false
+}
+
+func isActionWordToken(tok string) bool {
+	switch strings.ToLower(strings.TrimSpace(tok)) {
+	case "create", "add", "launch", "deploy", "provision", "make",
+		"delete", "remove", "destroy", "drop", "release", "terminate", "purge", "erase", "wipe",
+		"update", "resize", "scale", "patch", "modify", "attach", "move", "rewire",
+		"change", "migrate", "switch", "reconnect", "rebind", "assign", "set",
+		"expand", "extend", "grow", "shrink", "edit", "configure":
+		return true
+	default:
+		return false
+	}
+}
+
+func isContextKnownResourceName(tok string, tctx *TenantContext) bool {
+	if tctx == nil || strings.TrimSpace(tok) == "" {
+		return false
+	}
+	return findWorkloadContext(tctx, tok) != nil ||
+		findSubnetContext(tctx, tok) != nil ||
+		findVPCContext(tctx, tok) != nil ||
+		findVolumeContext(tctx, tok) != nil
+}
+
+func maskResourceNounTargets(text string, tctx *TenantContext) string {
+	cur := text
+	searchFrom := 0
+	for searchFrom < len(cur) {
+		locs := reResourceNounID.FindStringSubmatchIndex(cur[searchFrom:])
+		if len(locs) < 4 || locs[2] < 0 || locs[3] <= locs[2] {
+			break
+		}
+		capStart := searchFrom + locs[2]
+		capEnd := searchFrom + locs[3]
+		tok := cur[capStart:capEnd]
+		if !isActionWordToken(tok) || isCompoundIdentifier(tok) || isContextKnownResourceName(tok, tctx) {
+			cur = cur[:capStart] + " " + cur[capEnd:]
+			searchFrom = capStart + 1
+			continue
+		}
+		searchFrom = capEnd
+	}
+	return cur
+}
+
+func maskNamedAndContextResourceNouns(text string, tctx *TenantContext) string {
+	cur := maskCaptureGroup(text, reNamed)
+	cur = maskResourceNounTargets(cur, tctx)
+	if tctx == nil {
+		return cur
+	}
+	seen := make(map[string]bool)
+	maskIfEligible := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		low := strings.ToLower(trimmed)
+		if low == "" || seen[low] {
+			return
+		}
+		seen[low] = true
+		if isCompoundIdentifier(trimmed) {
+			cur = maskWholeIdentifier(cur, trimmed)
+			return
+		}
+		reSuffix := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(low) + `(?:'s|의|을|를|이|가|은|는|에|에서|으로|로)(?:\s|$|[.,;])`)
+		for {
+			locs := reSuffix.FindStringIndex(cur)
+			if len(locs) != 2 {
+				break
+			}
+			cur = cur[:locs[0]] + " " + cur[locs[0]+len(low):]
+		}
+	}
+	for _, w := range tctx.Workloads {
+		maskIfEligible(w.Name)
+		maskIfEligible(w.ID)
+	}
+	for _, s := range tctx.Subnets {
+		maskIfEligible(s.Name)
+		maskIfEligible(s.ID)
+	}
+	for _, v := range tctx.VPCs {
+		maskIfEligible(v.Name)
+		maskIfEligible(v.ID)
+	}
+	for _, vol := range tctx.Volumes {
+		maskIfEligible(vol.Name)
+		maskIfEligible(vol.ID)
+	}
+	return cur
+}
+
+func actionScanText(segment string, tctx *TenantContext) string {
+	cleaned := stripReferenceWorkloadPhrases(segment)
+	masked := maskNamedAndContextResourceNouns(cleaned, tctx)
+	return strings.ToLower(masked)
+}
+
+func containsAnyWholeWord(lower string, words ...string) bool {
+	for _, w := range words {
+		if containsWholeIdentifier(lower, w) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasDeleteAction(segment string, tctx *TenantContext) bool {
+	scan := actionScanText(segment, tctx)
+	return containsAnyWholeWord(scan, "delete", "remove", "destroy", "drop", "release", "terminate", "purge") ||
+		containsAny(scan, "삭제", "제거", "해제", "폐기")
+}
+
+func hasUpdateAction(segment string, tctx *TenantContext) bool {
+	scan := actionScanText(segment, tctx)
+	return containsAnyWholeWord(scan, "update", "resize", "scale", "patch", "modify", "attach", "move", "rewire", "change", "migrate", "switch", "reconnect", "rebind", "assign", "set", "expand", "extend", "grow", "shrink", "edit", "configure") ||
+		containsAny(scan, "수정", "변경", "확장", "이동", "연결", "재배치")
+}
+
+func hasCreateAction(segment string, tctx *TenantContext) bool {
+	scan := actionScanText(segment, tctx)
+	return containsAnyWholeWord(scan, "create", "add", "launch", "deploy", "provision", "make") ||
+		containsAny(scan, "생성", "만들", "추가", "배포")
+}
+
+func hasExplicitActionKeywordWithContext(segment string, tctx *TenantContext) bool {
+	return hasDeleteAction(segment, tctx) || hasUpdateAction(segment, tctx) || hasCreateAction(segment, tctx)
+}
+
+func hasExplicitActionKeyword(segment string) bool {
+	return hasExplicitActionKeywordWithContext(segment, nil)
+}
+
+func extractExplicitRefs(clause string) (string, string, string) {
+	stripped := clause
+	var subnetRef string
+	var vpcRef string
+
+	if m := reSubnetRefEN.FindStringSubmatch(stripped); len(m) == 2 {
+		subnetRef = strings.ToLower(strings.TrimSpace(m[1]))
+		stripped = strings.Replace(stripped, m[0], " ", 1)
+	} else if m := reSubnetRefKO.FindStringSubmatch(stripped); len(m) == 3 {
+		if m[1] != "" {
+			subnetRef = strings.ToLower(strings.TrimSpace(m[1]))
+		} else {
+			subnetRef = strings.ToLower(strings.TrimSpace(m[2]))
+		}
+		stripped = strings.Replace(stripped, m[0], " ", 1)
+	}
+
+	if m := reVPCRefEN.FindStringSubmatch(stripped); len(m) == 2 {
+		vpcRef = strings.ToLower(strings.TrimSpace(m[1]))
+		stripped = strings.Replace(stripped, m[0], " ", 1)
+	} else if m := reVPCRefKO.FindStringSubmatch(stripped); len(m) == 3 {
+		if m[1] != "" {
+			vpcRef = strings.ToLower(strings.TrimSpace(m[1]))
+		} else {
+			vpcRef = strings.ToLower(strings.TrimSpace(m[2]))
+		}
+		stripped = strings.Replace(stripped, m[0], " ", 1)
+	}
+
+	return strings.TrimSpace(stripped), vpcRef, subnetRef
+}
+
+func detectActionWithContext(segment string, tctx *TenantContext) string {
+	switch {
+	case hasDeleteAction(segment, tctx):
+		return ActionDelete
+	case hasUpdateAction(segment, tctx):
+		return ActionUpdate
+	default:
+		return ActionCreate
+	}
+}
+
+func detectAction(lower string) string {
+	return detectActionWithContext(lower, nil)
+}
+
+func detectExplicitKind(clause string, tctx *TenantContext) (string, bool, bool) {
+	scan := actionScanText(reNICKeyword.ReplaceAllString(clause, " nic "), tctx)
+	switch {
+	case containsAnyWholeWord(scan, "fip", "floating-ip") || strings.Contains(scan, "floating ip") || containsAny(scan, "공인ip", "플로팅"):
+		return KindFloatingIP, true, false
+	case containsAnyWholeWord(scan, "subnet") || containsAny(scan, "서브넷"):
+		return KindSubnet, true, false
+	case containsAnyWholeWord(scan, "vpc"):
+		return KindVPC, true, false
+	case containsAnyWholeWord(scan, "volume", "disk", "pvc", "storage") || containsAny(scan, "볼륨", "디스크"):
+		return KindVolume, true, false
+	case containsAnyWholeWord(scan, "pod", "container", "function") || containsAny(scan, "파드", "컨테이너"):
+		return KindPod, true, false
+	case containsAnyWholeWord(scan, "vm", "instance") || strings.Contains(scan, "virtual machine") || containsAny(scan, "가상머신", "인스턴스"):
+		return KindVirtualMachine, true, false
+	case containsAnyWholeWord(scan, "workload") || containsAny(scan, "워크로드"):
+		return KindVirtualMachine, false, true
+	default:
+		return KindVirtualMachine, false, false
+	}
+}
+
+func workloadContextKind(wl *WorkloadContext) string {
+	if wl != nil && strings.Contains(strings.ToUpper(wl.Kind), "POD") {
+		return KindPod
+	}
+	return KindVirtualMachine
+}
+
+func matchingResourceKinds(tctx *TenantContext, target string) []string {
+	if tctx == nil || strings.TrimSpace(target) == "" {
+		return nil
+	}
+	var kinds []string
+	if wl := findWorkloadContext(tctx, target); wl != nil {
+		kinds = append(kinds, workloadContextKind(wl))
+	}
+	if findSubnetContext(tctx, target) != nil {
+		kinds = append(kinds, KindSubnet)
+	}
+	if findVPCContext(tctx, target) != nil {
+		kinds = append(kinds, KindVPC)
+	}
+	if findVolumeContext(tctx, target) != nil {
+		kinds = append(kinds, KindVolume)
+	}
+	isFIP := false
+	if _, err := netip.ParseAddr(strings.TrimSpace(target)); err == nil {
+		isFIP = true
+	} else {
+		for _, w := range tctx.Workloads {
+			for _, nic := range w.NICs {
+				if nic.FloatingIP != "" && strings.EqualFold(nic.FloatingIP, strings.TrimSpace(target)) {
+					isFIP = true
+					break
+				}
+			}
+			if isFIP {
+				break
+			}
+		}
+	}
+	if isFIP {
+		kinds = append(kinds, KindFloatingIP)
+	}
+	return kinds
+}
+
+func detectKind(lower string) string {
+	kind, _, _ := detectExplicitKind(lower, nil)
+	return kind
+}
+
+func collectKnownNetworkRefs(tctx *TenantContext, extraSubnets []string) map[string]bool {
+	known := make(map[string]bool)
+	add := func(raw string) {
+		low := strings.ToLower(strings.TrimSpace(raw))
+		if low != "" {
+			known[low] = true
+		}
+	}
+	for _, extra := range extraSubnets {
+		add(extra)
+	}
+	if tctx != nil {
+		for _, s := range tctx.Subnets {
+			add(s.ID)
+			add(s.Name)
+		}
+		for _, v := range tctx.VPCs {
+			add(v.ID)
+			add(v.Name)
+		}
+	}
+	return known
+}
+
+func precededByNICKeyword(s string, idx int) bool {
+	prefix := strings.ToLower(strings.TrimRight(s[:idx], " \t"))
+	return strings.HasSuffix(prefix, "nic") || strings.HasSuffix(prefix, "interface")
+}
+
+func stripDestinationSubnetPhrases(clause string, tctx *TenantContext, extraSubnets []string) string {
+	cur := clause
+	for {
+		next, vpcRef, subnetRef := extractExplicitRefs(cur)
+		if vpcRef == "" && subnetRef == "" {
+			break
+		}
+		cur = next
+	}
+	cur = reSubnetKV.ReplaceAllString(cur, " ")
+	known := collectKnownNetworkRefs(tctx, extraSubnets)
+	if len(known) > 0 {
+		for {
+			changed := false
+			locs := reDestEN.FindAllStringSubmatchIndex(cur, -1)
+			for i := len(locs) - 1; i >= 0; i-- {
+				m := locs[i]
+				if len(m) >= 4 && !precededByNICKeyword(cur, m[0]) {
+					ref := strings.ToLower(strings.TrimSpace(cur[m[2]:m[3]]))
+					if known[ref] {
+						cur = cur[:m[0]] + " " + cur[m[1]:]
+						changed = true
+					}
+				}
+			}
+			if !changed {
+				break
+			}
+		}
+		koLocs := reDestKO.FindAllStringSubmatchIndex(cur, -1)
+		for i := len(koLocs) - 1; i >= 0; i-- {
+			m := koLocs[i]
+			if len(m) >= 4 && !precededByNICKeyword(cur, m[0]) {
+				ref := strings.ToLower(strings.TrimSpace(cur[m[2]:m[3]]))
+				if known[ref] {
+					endIdx := m[1]
+					tail := ""
+					if endIdx > 0 {
+						last := cur[endIdx-1]
+						if last == ' ' || last == '\t' || last == '.' || last == ',' || last == ';' {
+							tail = cur[endIdx-1 : endIdx]
+						}
+					}
+					cur = cur[:m[0]] + " " + tail + cur[endIdx:]
+				}
+			}
+		}
+	}
+	return strings.TrimSpace(cur)
+}
+
+func isIdentifierChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+}
+
+func containsWholeIdentifier(text, ident string) bool {
+	needle := strings.ToLower(strings.TrimSpace(ident))
+	if needle == "" {
+		return false
+	}
+	haystack := strings.ToLower(text)
+	offset := 0
+	for {
+		idx := strings.Index(haystack[offset:], needle)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(needle)
+		leftOK := start == 0 || (!isIdentifierChar(haystack[start-1]) && !(haystack[start-1] == '.' && start >= 2 && isIdentifierChar(haystack[start-2])))
+		rightOK := end == len(haystack) || (!isIdentifierChar(haystack[end]) && !(haystack[end] == '.' && end+1 < len(haystack) && isIdentifierChar(haystack[end+1])))
+		if leftOK && rightOK {
+			return true
+		}
+		offset = start + 1
+	}
+}
+
+func stripReferenceWorkloadPhrases(clause string) string {
+	cur := clause
+	for _, re := range []*regexp.Regexp{reRefWorkEN3, reRefWorkEN2, reRefWorkEN1, reRefWorkKO5, reRefWorkKO1, reRefWorkKO2, reRefWorkKO3, reRefWorkKO4} {
+		cur = re.ReplaceAllString(cur, " ")
+	}
+	return strings.TrimSpace(cur)
+}
+
+func isNICLikeToken(tok string, tctx *TenantContext) bool {
+	if tok == "nic" || tok == "interface" || isStopToken(tok) || isSpecToken(tok) || reNICName.MatchString(tok) {
+		return true
+	}
+	if tctx != nil && findWorkloadContext(tctx, tok) == nil {
+		for _, w := range tctx.Workloads {
+			for _, n := range w.NICs {
+				if strings.EqualFold(strings.TrimSpace(n.NICName), tok) {
+					return true
+				}
+			}
+		}
+		if findSubnetContext(tctx, tok) != nil || findVPCContext(tctx, tok) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func extractExplicitMutatedTargets(cleaned string, tctx *TenantContext) []string {
+	var out []string
+	seen := make(map[string]bool)
+	add := func(raw string) {
+		low := strings.ToLower(strings.TrimSpace(raw))
+		if low == "" || seen[low] || isNICLikeToken(low, tctx) {
+			return
+		}
+		seen[low] = true
+		out = append(out, low)
+	}
+	for _, re := range []*regexp.Regexp{reMutENVerb, reMutENOf, reMutKONICObj, reMutKOSpec, reMutKOObj} {
+		for _, m := range re.FindAllStringSubmatch(cleaned, -1) {
+			if len(m) >= 2 {
+				add(m[1])
+			}
+		}
+	}
+	return out
+}
+
+func confirmedUpdateTargetsInClause(clause string, tctx *TenantContext, extraSubnets []string) []string {
+	aff, ok := sanitizeAffirmativeClause(clause, tctx)
+	if !ok {
+		return nil
+	}
+	cleaned := stripNegatedAndKeepPhrases(stripDestinationSubnetPhrases(stripReferenceWorkloadPhrases(aff), tctx, extraSubnets))
+	if detectActionWithContext(cleaned, tctx) != ActionUpdate {
+		return nil
+	}
+	mutTargets := extractExplicitMutatedTargets(cleaned, tctx)
+	if len(mutTargets) > 0 {
+		return mutTargets
+	}
+	if tctx == nil || len(tctx.Workloads) == 0 {
+		return nil
+	}
+	var matched []string
+	for i := range tctx.Workloads {
+		w := &tctx.Workloads[i]
+		name := strings.ToLower(strings.TrimSpace(w.Name))
+		id := strings.ToLower(strings.TrimSpace(w.ID))
+		if (name != "" && containsWholeIdentifier(cleaned, name)) || (id != "" && containsWholeIdentifier(cleaned, id)) {
+			if name != "" {
+				matched = append(matched, name)
+			} else if id != "" {
+				matched = append(matched, id)
+			}
+		}
+	}
+	if len(matched) == 1 {
+		return matched
+	}
+	return nil
+}
+
+func confirmedDeleteTargetsInClause(clause, kind string, tctx *TenantContext, extraSubnets []string) []string {
+	bound := extractBoundDeleteTargets(clause, tctx, extraSubnets)
+	if len(bound) != 1 {
+		return nil
+	}
+	obj := bound[0]
+	if kind != "" && !boundDeleteMatchesCandidate(obj, kind, tctx) {
+		return nil
+	}
+	return []string{obj.Target}
+}
+
+func isDeleteTargetConfirmedInPrompt(prompt, kind, target string, raw map[string]any, tctx *TenantContext, extraSubnets ...string) bool {
+	matcherSet := make(map[string]bool)
+	addMatcher := func(v string) {
+		low := strings.ToLower(strings.TrimSpace(v))
+		if low != "" {
+			matcherSet[low] = true
+		}
+	}
+	addMatcher(target)
+	if tctx != nil {
+		switch kind {
+		case KindVirtualMachine, KindPod:
+			if wl := findWorkloadContext(tctx, target); wl != nil {
+				addMatcher(wl.Name)
+				addMatcher(wl.ID)
+			}
+		case KindSubnet:
+			if sub := findSubnetContext(tctx, target); sub != nil {
+				addMatcher(sub.Name)
+				addMatcher(sub.ID)
+			}
+		case KindVPC:
+			if vpc := findVPCContext(tctx, target); vpc != nil {
+				addMatcher(vpc.Name)
+				addMatcher(vpc.ID)
+			}
+		case KindVolume:
+			if vol := findVolumeContext(tctx, target); vol != nil {
+				addMatcher(vol.Name)
+				addMatcher(vol.ID)
+			}
+		case KindFloatingIP:
+			if wl := findWorkloadContext(tctx, readString(raw["workload_id"])); wl != nil {
+				addMatcher(wl.Name)
+				addMatcher(wl.ID)
+			}
+			addMatcher(readString(raw["floating_ip"]))
+			addMatcher(readString(raw["workload_id"]))
+		}
+	} else if kind == KindFloatingIP {
+		addMatcher(readString(raw["floating_ip"]))
+		addMatcher(readString(raw["workload_id"]))
+	}
+	if len(matcherSet) == 0 {
+		return false
+	}
+	for _, c := range splitClausesWithContext(prompt, tctx) {
+		for _, dt := range confirmedDeleteTargetsInClause(c, kind, tctx, extraSubnets) {
+			if matcherSet[dt] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func findWorkloadContext(tctx *TenantContext, target string) *WorkloadContext {
+	if tctx == nil {
+		return nil
+	}
+	for i := range tctx.Workloads {
+		w := &tctx.Workloads[i]
+		if strings.EqualFold(w.ID, target) || strings.EqualFold(w.Name, target) {
+			return w
+		}
+	}
+	return nil
+}
+
+func findSubnetContext(tctx *TenantContext, target string) *SubnetContext {
+	if tctx == nil {
+		return nil
+	}
+	for i := range tctx.Subnets {
+		s := &tctx.Subnets[i]
+		if strings.EqualFold(s.ID, target) || strings.EqualFold(s.Name, target) {
+			return s
+		}
+	}
+	return nil
+}
+
+func findVPCContext(tctx *TenantContext, target string) *VPCContext {
+	if tctx == nil {
+		return nil
+	}
+	for i := range tctx.VPCs {
+		v := &tctx.VPCs[i]
+		if strings.EqualFold(v.ID, target) || strings.EqualFold(v.Name, target) {
+			return v
+		}
+	}
+	return nil
+}
+
+func findVolumeContext(tctx *TenantContext, target string) *VolumeContext {
+	if tctx == nil {
+		return nil
+	}
+	for i := range tctx.Volumes {
+		v := &tctx.Volumes[i]
+		if strings.EqualFold(v.ID, target) || strings.EqualFold(v.Name, target) {
+			return v
+		}
+	}
+	for i := range tctx.Workloads {
+		for j := range tctx.Workloads[i].Volumes {
+			v := &tctx.Workloads[i].Volumes[j]
+			if strings.EqualFold(v.ID, target) || strings.EqualFold(v.Name, target) {
+				return v
+			}
+		}
+	}
+	return nil
+}
+
+func floatingIPTargetExists(tctx *TenantContext, target, workloadTarget string) bool {
+	if tctx == nil {
+		return false
+	}
+	if findWorkloadContext(tctx, workloadTarget) != nil {
+		return true
+	}
+	for _, w := range tctx.Workloads {
+		for _, nic := range w.NICs {
+			if strings.EqualFold(nic.FloatingIP, target) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isStopToken(tok string) bool {
+	switch tok {
+	case "with", "in", "on", "for", "and", "then", "to", "from", "into", "under", "using",
+		"create", "deploy", "add", "update", "resize", "scale", "patch", "modify", "attach",
+		"move", "rewire", "delete", "remove", "nic", "interface", "vlan", "mtu",
+		"vm", "pod", "vpc", "subnet", "volume", "disk", "pvc", "floating", "ip", "fip", "named", "called", "name":
+		return true
+	default:
+		return false
+	}
+}
+
+func isSpecToken(tok string) bool {
+	if len(tok) == 0 {
+		return false
+	}
+	allDigits := true
+	for i := 0; i < len(tok); i++ {
+		if tok[i] < '0' || tok[i] > '9' {
+			allDigits = false
+			break
+		}
+	}
+	if allDigits {
+		return true
+	}
+	if strings.HasSuffix(tok, "vcpu") || strings.HasSuffix(tok, "gb") || strings.HasSuffix(tok, "gib") || strings.HasSuffix(tok, "mb") {
+		return true
+	}
+	return false
+}
+
+func containsAny(s string, needles ...string) bool {
+	for _, n := range needles {
+		if strings.Contains(s, n) {
+			return true
+		}
+	}
+	return false
+}
+
+func readString(v any) string {
+	s, ok := v.(string)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(s)
+}

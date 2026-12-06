@@ -320,3 +320,56 @@ func TestCoordinatedProhibitionListsNeverLeakDeleteTargets(t *testing.T) {
 		}
 	}
 }
+
+func TestMultilineProhibitionListsRejectedWithZeroOps(t *testing.T) {
+	tctx := testDeleteBindingTenantContext()
+
+	multilineProhibitions := []string{
+		"Do not delete vm db-01,\nremove vm db-02,\nor destroy vm app-01",
+		"Do not delete vm db-01\nremove vm db-02\nor destroy vm app-01",
+		"Do not\ndelete vm db-01,\nremove vm db-02,\nor destroy vm app-01",
+		"Never delete:\n- vm db-01\n- vm db-02\n- vm app-01",
+		"Avoid performing these:\n1. delete vm db-01\n2. remove vm db-02\n3. destroy vm app-01",
+		"Deleting vm db-01,\nremoving vm db-02,\nor destroying vm app-01\nis prohibited",
+		"Delete vm db-01,\ndelete vm db-02,\nor delete vm app-01",
+		"VM db-01 삭제,\nVM db-02 제거,\nVM app-01 폐기 금지",
+		"VM db-01 삭제,\nVM db-02 제거\n하지 마",
+		"다음 작업 금지:\n- vm db-01 삭제\n- vm db-02 제거\n- vm app-01 폐기",
+	}
+
+	for _, prompt := range multilineProhibitions {
+		if tx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test"); err == nil || len(tx.Operations) != 0 {
+			t.Fatalf("%q: expected rejection with zero ops from CompileDeterministicWithContext, got ops=%+v err=%v", prompt, tx.Operations, err)
+		}
+		if tx, err := Compile(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}); err == nil || len(tx.Operations) != 0 {
+			t.Fatalf("%q: expected rejection with zero ops from Compile, got ops=%+v err=%v", prompt, tx.Operations, err)
+		}
+	}
+
+	for _, prompt := range []string{
+		"Do not delete vm db-01,\nremove vm db-02,\nor destroy vm db-03;\ndelete vm app-01",
+		"Do not delete vm db-01,\nremove vm db-02,\nor destroy vm db-03.\nDelete vm app-01",
+		"Do not delete vm db-01\nremove vm db-02\nor destroy vm db-03\nbut delete vm app-01",
+		"VM db-01 삭제하지 말고\nVM app-01 삭제해줘",
+	} {
+		tx, err := Compile(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		})
+		if err != nil {
+			t.Fatalf("%q: unexpected error on mixed prompt: %v", prompt, err)
+		}
+		if len(tx.Operations) != 1 || tx.Operations[0].Action != ActionDelete || tx.Operations[0].Kind != KindVirtualMachine || tx.Operations[0].TargetName != "app-01" {
+			t.Fatalf("%q: expected ONLY DELETE VM app-01, got %+v", prompt, tx.Operations)
+		}
+	}
+}
