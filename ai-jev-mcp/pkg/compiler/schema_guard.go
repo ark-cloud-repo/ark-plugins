@@ -285,10 +285,14 @@ func forEachProhibitedPromptSegment(prompt string, tctx *TenantContext, fn func(
 	}
 	for _, block := range joinListAndScopedLines(normalized, tctx) {
 		for _, hard := range splitHardClauses(block, tctx) {
-			if isSegmentProhibited(hard, tctx) && fn(hard) {
-				return true
+			subs := splitCommaIfActionClausesWithContext(hard, tctx)
+			if len(subs) <= 1 {
+				if isSegmentProhibited(hard, tctx) && fn(hard) {
+					return true
+				}
+				continue
 			}
-			for _, sub := range splitCommaIfActionClausesWithContext(hard, tctx) {
+			for _, sub := range subs {
 				if isSegmentProhibited(sub, tctx) && fn(sub) {
 					return true
 				}
