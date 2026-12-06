@@ -324,3 +324,55 @@ func TestPatchOnlyUpdatePreservesMultiNICVolumeGPUAndRejectsCreateDefaults(t *te
 		t.Fatalf("volume size update must not inject CREATE default pool_name: %+v", volPatch.Operations[0].Spec)
 	}
 }
+
+func TestDeterministicRejectsIndentedBlockquoteAndQuotedProhibitionLists(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs:     []VPCContext{{ID: "vpc-prod", Name: "vpc-prod", CIDRBlock: "10.20.0.0/16"}},
+		Subnets:  []SubnetContext{{ID: "sub-app", VPCID: "vpc-prod", Name: "sub-app", CIDRBlock: "10.20.1.0/24", GatewayIP: "10.20.1.1"}},
+		Workloads: []WorkloadContext{
+			{ID: "db-01", Name: "db-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, NICs: []NICContext{{NICName: "eth0", SubnetID: "sub-app", IPAddress: "10.20.1.10"}}},
+			{ID: "db-02", Name: "db-02", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, NICs: []NICContext{{NICName: "eth0", SubnetID: "sub-app", IPAddress: "10.20.1.11"}}},
+			{ID: "app-01", Name: "app-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, NICs: []NICContext{{NICName: "eth0", SubnetID: "sub-app", IPAddress: "10.20.1.12"}}},
+			{ID: "web-01", Name: "web-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, NICs: []NICContext{{NICName: "eth0", SubnetID: "sub-app", IPAddress: "10.20.1.13"}}},
+		},
+	}
+
+	blocked := []string{
+		"Do not delete:\n- delete vm db-01.\n  This VM handles primary traffic.\n- remove vm db-02.\n  Keep this replica online.\n- destroy vm app-01.",
+		"다음 작업 금지:\n- vm db-01 삭제.\n  이 VM은 결제 트래픽을 처리합니다.\n- vm db-02 제거.\n- vm app-01 폐기.",
+		"> Do not delete:\n> - delete vm db-01.\n>   This VM handles primary traffic.\n> - remove vm db-02.",
+		"> 다음 작업 금지:\n> - vm db-01 삭제.\n>   이 VM은 결제 트래픽을 처리합니다.\n> - vm db-02 제거.",
+		`Do not execute "delete vm db-01; remove vm db-02; destroy vm app-01"`,
+		"Never run `delete vm db-01; remove vm db-02; destroy vm app-01`",
+		`금지: "vm db-01 삭제; vm db-02 제거; vm app-01 폐기"`,
+	}
+
+	for _, prompt := range blocked {
+		if tx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test"); err == nil || len(tx.Operations) != 0 {
+			t.Fatalf("%q: expected deterministic rejection with 0 ops, got ops=%+v err=%v", prompt, tx.Operations, err)
+		}
+	}
+
+	mixPrompts := []string{
+		"> Do not delete:\n> - delete vm db-01.\n>   This VM handles primary traffic.\n> - remove vm db-02.\n\nDelete vm web-01.",
+		`Do not execute "delete vm db-01; remove vm db-02"; delete vm web-01`,
+	}
+	for _, prompt := range mixPrompts {
+		tx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if err != nil {
+			t.Fatalf("%q: unexpected error: %v", prompt, err)
+		}
+		if len(tx.Operations) != 1 || tx.Operations[0].Action != ActionDelete || tx.Operations[0].TargetName != "web-01" {
+			t.Fatalf("%q: expected ONLY DELETE web-01, got %+v", prompt, tx.Operations)
+		}
+	}
+}
