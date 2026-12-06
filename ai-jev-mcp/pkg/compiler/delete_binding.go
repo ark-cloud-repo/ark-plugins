@@ -563,21 +563,38 @@ func extractBoundUpdateTargets(clause string, tctx *TenantContext, extraSubnets 
 		}
 		add(cleaned, m[0], m[1], cleaned[m[2]:m[3]], cleaned[m[4]:m[5]], "", false, false)
 	}
-	for _, m := range reUpdKOKindObj.FindAllStringSubmatchIndex(cleaned, -1) {
-		if overlaps(m[0], m[1]) {
-			continue
+	if len(out) == 0 {
+		for _, m := range reUpdKOKindObj.FindAllStringSubmatchIndex(cleaned, -1) {
+			if overlaps(m[0], m[1]) {
+				continue
+			}
+			tail := strings.TrimSpace(cleaned[m[5]:])
+			if reRelVerbSuffix.MatchString(tail) {
+				continue
+			}
+			prefix := strings.ToLower(strings.TrimSpace(cleaned[:m[0]]))
+			incidental := false
+			for _, prep := range []string{"with", "with attached", "with existing", "attached to", "connected to", "mounted on", "having", "including", "along with"} {
+				if strings.HasSuffix(prefix, prep) {
+					incidental = true
+					break
+				}
+			}
+			if incidental {
+				continue
+			}
+			add(cleaned, m[0], m[1], cleaned[m[4]:m[5]], cleaned[m[2]:m[3]], "", false, false)
 		}
-		add(cleaned, m[0], m[1], cleaned[m[4]:m[5]], cleaned[m[2]:m[3]], "", false, false)
-	}
-	for _, m := range reUpdKOObjKind.FindAllStringSubmatchIndex(cleaned, -1) {
-		if overlaps(m[0], m[1]) {
-			continue
+		for _, m := range reUpdKOObjKind.FindAllStringSubmatchIndex(cleaned, -1) {
+			if overlaps(m[0], m[1]) {
+				continue
+			}
+			tail := strings.TrimSpace(cleaned[m[1]:])
+			if reRelVerbSuffix.MatchString(tail) {
+				continue
+			}
+			add(cleaned, m[0], m[1], cleaned[m[2]:m[3]], cleaned[m[4]:m[5]], "", false, false)
 		}
-		tail := strings.TrimSpace(cleaned[m[1]:])
-		if reRelVerbSuffix.MatchString(tail) {
-			continue
-		}
-		add(cleaned, m[0], m[1], cleaned[m[2]:m[3]], cleaned[m[4]:m[5]], "", false, false)
 	}
 	if len(out) == 0 {
 		for _, re := range []*regexp.Regexp{reMutENVerb, reMutENOf, reMutKONICObj, reMutKOSpec, reMutKOObj} {

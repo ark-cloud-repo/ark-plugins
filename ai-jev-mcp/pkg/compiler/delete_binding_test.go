@@ -156,6 +156,7 @@ func TestNegatedAndProhibitiveClausesWithAdverbsNeverGenerateDeleteOps(t *testin
 		"Keep vm db-01 untouched, delete vm app-01",
 		"Delete vm app-01 without ever deleting vm db-01",
 		"VM db-01은 절대 삭제하지 말고 VM app-01을 삭제해줘",
+		"VM db-01은 건드리지 말고 VM app-01을 삭제해줘",
 		"VM db-01은 절대 삭제 금지, VM app-01 삭제",
 		"VM app-01을 삭제하고 VM db-01은 절대 삭제하지 마",
 	}
@@ -211,6 +212,8 @@ func TestNegatedAndProhibitiveClausesWithAdverbsNeverGenerateDeleteOps(t *testin
 	for _, updPrompt := range []string{
 		"Update VM app-01 to 8 vcpu",
 		"VM app-01의 vcpu를 8로 변경해줘",
+		"Update VM app-01 with attached volume app-01 to 8 vcpu",
+		"볼륨 app-01이 붙은 VM app-01을 8 vcpu로 변경해줘",
 	} {
 		if !isUpdateTargetConfirmedInPrompt(updPrompt, KindVirtualMachine, "app-01", nil, tctx) {
 			t.Fatalf("%q: expected VIRTUAL_MACHINE app-01 confirmed for update", updPrompt)
