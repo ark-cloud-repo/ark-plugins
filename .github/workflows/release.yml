@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  pull_request:
+    branches: [main, "feat/**"]
   workflow_dispatch:
     inputs:
       version:
@@ -35,11 +37,21 @@ jobs:
         with:
           go-version-file: ark-plugins/go.mod
 
+      - name: Setup Helm for PR lint
+        uses: azure/setup-helm@v4
+
       - name: Validate plugin manifests & run tests
         working-directory: ark-plugins
         run: |
           go test -count=1 -v ./...
           go build ./...
+
+      - name: Lint Helm charts
+        working-directory: ark-plugins
+        run: |
+          helm lint ext-dns-dhcp/charts/ext-dns-dhcp
+          helm lint faas-kata/charts/faas-kata
+          helm lint ai-jev-mcp/charts/ai-jev-mcp
 
       - name: Resolve release tag
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
@@ -93,7 +105,7 @@ jobs:
           file: ark-plugins/ai-jev-mcp/Dockerfile
           push: true
           tags: |
-            ghcr.io/ark-cloud-repo/ai-jev-mcp:0.5.0
+            ghcr.io/ark-cloud-repo/ai-jev-mcp:0.6.0
             ghcr.io/ark-cloud-repo/ai-jev-mcp:${{ steps.meta.outputs.tag }}
             ghcr.io/ark-cloud-repo/ai-jev-mcp:latest
 

@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -215,6 +216,23 @@ func buildSpec(clause, lower, kind, action string) map[string]any {
 		spec["nic_name"] = "eth0"
 	}
 	return spec
+}
+
+func CompileWithContext(_ context.Context, input CompileInput, _ Config) (TransactionRequest, error) {
+	tx, err := Compile(input)
+	if err != nil {
+		return TransactionRequest{}, err
+	}
+	tx.EngineSource = EngineSourceDeterministicFallback
+	return tx, nil
+}
+
+func normalizeTenant(tenant string) string {
+	trimmed := strings.ToLower(strings.TrimSpace(tenant))
+	if trimmed == "" {
+		return "default"
+	}
+	return trimmed
 }
 
 func containsAny(s string, needles ...string) bool {
