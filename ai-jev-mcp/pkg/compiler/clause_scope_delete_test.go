@@ -157,3 +157,55 @@ func TestClauseScopePunctuatedListsAndParenthesizedProhibitions(t *testing.T) {
 		}
 	}
 }
+
+func TestClauseScopeIndentedListsBlockquotesAndQuotedSemicolons(t *testing.T) {
+	tctx := testDeleteBindingTenantContext()
+
+	blockedPrompts := []string{
+		"Do not delete:\n- delete vm db-01.\n  This VM handles primary traffic.\n- remove vm db-02.\n  Keep this replica online.\n- destroy vm app-01.",
+		"Do not delete:\n- delete vm db-01.\n\n  This VM handles primary traffic.\n\n- remove vm db-02.\n- destroy vm app-01.",
+		"Do not delete:\n  - delete vm db-01.\n    This VM handles primary traffic.\n    - nested note on db-02.\n  - destroy vm app-01.",
+		"- Deleting vm db-01.\n  Handles primary traffic.\n- Removing vm db-02.\n  Keep standby warm.\n- Destroying vm app-01.\nis prohibited.",
+		"다음 작업 금지:\n- vm db-01 삭제.\n  이 VM은 결제 트래픽을 처리합니다.\n- vm db-02 제거.\n  대기 복제본으로 유지합니다.\n- vm app-01 폐기.",
+		"> Do not delete:\n> - delete vm db-01.\n>   This VM handles primary traffic.\n> - remove vm db-02.\n> - destroy vm app-01.",
+		"> 다음 작업 금지:\n> - vm db-01 삭제.\n>   이 VM은 결제 트래픽을 처리합니다.\n> - vm db-02 제거.\n> - vm app-01 폐기.",
+		`Do not execute "delete vm db-01; remove vm db-02; destroy vm app-01"`,
+		"Never run `delete vm db-01; remove vm db-02; destroy vm app-01`",
+		`Do not run “delete vm db-01; remove vm db-02; destroy vm app-01”`,
+		`Do not run 'delete vm db-01; remove vm db-02; destroy vm app-01'`,
+		`금지: "vm db-01 삭제; vm db-02 제거; vm app-01 폐기"`,
+		`"vm db-01 삭제; vm db-02 제거; vm app-01 폐기" 하지 마`,
+		"Do not execute \"\n  delete vm db-01;\n  remove vm db-02;\n  destroy vm app-01;\n\"",
+		"새 VM을 만들지 마세요",
+		"Do not make vm db-01",
+	}
+
+	for _, prompt := range blockedPrompts {
+		if clauses := splitClausesWithContext(prompt, tctx); len(clauses) != 0 {
+			t.Fatalf("%q: expected 0 affirmative clauses, got %#v", prompt, clauses)
+		}
+		for _, vmName := range []string{"db-01", "db-02", "app-01"} {
+			if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, vmName, nil, tctx) {
+				t.Fatalf("%q: prohibited target %s leaked delete confirmation", prompt, vmName)
+			}
+		}
+	}
+
+	mixedPrompts := []string{
+		"Do not delete:\n- delete vm db-01.\n  This VM handles primary traffic.\n- remove vm db-02.\nDelete vm web-01.",
+		"> Do not delete:\n> - delete vm db-01.\n>   Handles primary traffic.\n> - remove vm db-02.\n\nDelete vm web-01.",
+		`Do not execute "delete vm db-01; remove vm db-02"; delete vm web-01`,
+		"Don't delete vm db-01; delete vm web-01",
+	}
+
+	for _, prompt := range mixedPrompts {
+		if !isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "web-01", nil, tctx) {
+			t.Fatalf("%q: expected web-01 confirmed for delete", prompt)
+		}
+		for _, protected := range []string{"db-01", "db-02", "app-01"} {
+			if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, protected, nil, tctx) {
+				t.Fatalf("%q: protected target %s must not be confirmed", prompt, protected)
+			}
+		}
+	}
+}
