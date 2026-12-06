@@ -103,7 +103,7 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 		rawOps = append(rawOps, op)
 	}
 
-	ops, err := finalizeDeterministicOps(input, rawOps)
+	ops, err := ValidateDecisionOutput(input, rawOps)
 	if err != nil {
 		return TransactionRequest{}, err
 	}
