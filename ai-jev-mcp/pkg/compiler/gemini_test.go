@@ -716,4 +716,89 @@ func TestPublicCompileWithContextRejectsIndentedBlockquoteQuotedAndCreateProhibi
 			t.Fatalf("%q: expected deterministic CREATE fallback 0 ops, got ops=%+v err=%v", prompt, txDet.Operations, errDet)
 		}
 	}
+
+	refTctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "vm-ref", Name: "vm-ref", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 2048, SubnetID: "sub-app"},
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 4096, SubnetID: "sub-app"},
+		},
+	}
+	for _, tc := range []struct {
+		prompt     string
+		badPayload []map[string]any
+		wantKind   string
+		wantTarget string
+	}{
+		{
+			prompt: "Create vm vm-new like vm-ref in subnet sub-app. Do not create vm-ref.",
+			badPayload: []map[string]any{
+				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-ref", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+			},
+			wantKind:   KindVirtualMachine,
+			wantTarget: "vm-new",
+		},
+		{
+			prompt: "vm-ref 참고해서 vm-new 생성해줘. vm-ref는 만들지 마세요.",
+			badPayload: []map[string]any{
+				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-ref", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+			},
+			wantKind:   KindVirtualMachine,
+			wantTarget: "vm-new",
+		},
+		{
+			prompt: "Create vpc vpc-edge for vm vm-prod. Do not create any VM.",
+			badPayload: []map[string]any{
+				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod", "spec": map[string]any{"vcpu": 4, "memory_mib": 4096}},
+			},
+			wantKind:   KindVPC,
+			wantTarget: "vpc-edge",
+		},
+		{
+			prompt: "Create vpc vpc-edge for vm-prod; do not create vm-prod",
+			badPayload: []map[string]any{
+				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod", "spec": map[string]any{"vcpu": 4, "memory_mib": 4096}},
+			},
+			wantKind:   KindVPC,
+			wantTarget: "vpc-edge",
+		},
+		{
+			prompt: "vm-prod 용 vpc vpc-edge 만들어줘, VM은 만들지 마",
+			badPayload: []map[string]any{
+				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod", "spec": map[string]any{"vcpu": 4, "memory_mib": 4096}},
+			},
+			wantKind:   KindVPC,
+			wantTarget: "vpc-edge",
+		},
+	} {
+		srv := newMockGeminiEnvelopeServer(tc.badPayload, "gemini-3.5-flash-lite-001")
+		tx, err := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        tc.prompt,
+			TenantID:      "prod-core",
+			TenantContext: refTctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srv.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srv.Close()
+		if err != nil {
+			t.Fatalf("%q: unexpected public CompileWithContext error after rejecting prohibited candidate: %v", tc.prompt, err)
+		}
+		if tx.EngineSource != EngineSourceDeterministicFallback {
+			t.Fatalf("%q: expected deterministic fallback after guard rejection, got %s", tc.prompt, tx.EngineSource)
+		}
+		if len(tx.Operations) != 1 || tx.Operations[0].Action != ActionCreate ||
+			tx.Operations[0].Kind != tc.wantKind || tx.Operations[0].TargetName != tc.wantTarget {
+			t.Fatalf("%q: expected ONLY CREATE %s %s, got %+v", tc.prompt, tc.wantKind, tc.wantTarget, tx.Operations)
+		}
+	}
 }

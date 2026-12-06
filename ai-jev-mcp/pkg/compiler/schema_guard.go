@@ -3,7 +3,22 @@ package compiler
 import (
 	"fmt"
 	"net/netip"
+	"regexp"
 	"strings"
+)
+
+var (
+	reCreateExplicitRefEN = regexp.MustCompile(`(?i)\b(?:cloned\s+from|copied\s+from|derived\s+from|modeled\s+(?:on|after)|based\s+on|referencing|referring\s+to|with\s+reference\s+to|using\s+(?:the\s+)?(?:reference|template|baseline|sample))\s+(?:the\s+)?(?:(?:existing|reference|template|source|sample)\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance|vpc|subnet|volume|disk)\s+)?[a-z0-9][a-z0-9_-]*(?:'s)?(?:\s+(?:vm|virtual\s*machine|pod|workload|instance|config|spec|template|baseline))?\b`)
+	reCreateFromRefEN     = regexp.MustCompile(`(?i)\b(?:from|after)\s+(?:the\s+)?(?:(?:existing|reference|template|source|sample)\s+)?(?:(vm|virtual\s*machine|pod|workload|instance|vpc|subnet|volume|disk)\s+)?([a-z0-9][a-z0-9_-]*)(?::[^\s,;]+)?(?:\s+(?:template|baseline|spec|config))?`)
+	reCreatePurposeEN     = regexp.MustCompile(`(?i)\b(?:for|to\s+host|to\s+serve|hosting|serving|supporting|used\s+(?:by|for)|intended\s+for|dedicated\s+to|attached\s+to|assigned\s+to)\s+(?:the\s+)?(?:(?:existing|reference|template|source|sample|target|new)\s+)?(?:(vm|virtual\s*machine|pod|workload|instance|vpc|subnet|volume|disk)\s+)?([a-z0-9][a-z0-9_-]*)(?:'s)?(?:\s+(?:vm|virtual\s*machine|pod|workload|instance))?\b`)
+	reCreateRefKO         = regexp.MustCompile(`(?i)(?:참고(?:할|용)?|기존)\s+(?:(?:vm|가상머신|파드|워크로드|인스턴스|vpc|서브넷|볼륨|디스크)\s+)?([a-z0-9][a-z0-9_-]*)`)
+	reCreateModKO         = regexp.MustCompile(`(?i)(?:(?:기존|참고|템플릿|샘플)\s+)?(?:(vm|가상머신|파드|워크로드|인스턴스|vpc|서브넷|볼륨|디스크)\s+)?([a-z0-9][a-z0-9_-]*)(?:\s*(?:vm|가상머신|파드|워크로드|인스턴스))?(?:\s*(?:을|를))?\s*(위한|전용|용|참고(?:해|해서|하여|한|용)?|기반(?:으로)?|따라|복제(?:해|해서|하여)?|모방(?:해|해서|하여)?|대신|말고|제외(?:하고)?)(?:\s|$|[.,;])`)
+	reCreateStandModKO    = regexp.MustCompile(`(?i)(?:^|\s)(?:vm|가상머신|파드|워크로드|인스턴스|서브넷|볼륨|디스크)(?:\s*(?:을|를))?\s*(?:위한|전용|용)(?:\s|$|[.,;])`)
+	reCreateVerbClauseEN  = regexp.MustCompile(`(?i)\b(?:create|provision|launch|deploy|add|make|spin\s+up|boot|allocate|request|issue|new)\b([^.;]*)`)
+	reCreateKindNoun      = regexp.MustCompile(`(?i)\b(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|workload|pod|container|function|subnet|vpc|volume|disk|pvc|storage)\b|(공인\s*ip|플로팅(?:\s*ip)?|가상머신|인스턴스|워크로드|파드|컨테이너|서브넷|볼륨|디스크)`)
+	rePrepBoundaryEN      = regexp.MustCompile(`(?i)\b(?:in|on|at|to|from|for|with|using|under|before|after|like|referencing|referring|based|modeled|cloned|copied|hosting|serving|supporting|intended|dedicated|attached|assigned|except|without)\b`)
+	rePrepBoundaryKO      = regexp.MustCompile(`(?:참고|기반|복제|모방|제외|대신|말고|위한|전용|(?:\s|[a-z0-9_-])용(?:\s|$|[.,;]))`)
+	reProhibObjKind       = regexp.MustCompile(`(?i)\b(?:vpc|subnet|volume|disk|pvc|storage|floating[\s-]+ip|fip|pod|container|function|vm|virtual[\s-]+machine|instance|workload)\s+([a-z0-9][a-z0-9_-]*)\b|(?:vpc|서브넷|볼륨|디스크|공인\s*ip|플로팅|파드|컨테이너|vm|가상머신|인스턴스|워크로드)\s+([a-z0-9][a-z0-9_-]*)|([a-z0-9][a-z0-9_-]*)\s*(?:은|는|을|를|도)\s*(?:생성|만들|추가|배포|삭제|제거|건드리|변경|수정)`)
 )
 
 func ValidateDecisionOutput(input CompileInput, ops []TransactionOperation) ([]TransactionOperation, error) {
@@ -211,27 +226,41 @@ func validateCreateCandidate(
 		return fmt.Errorf("create %s %q is not confirmed by any affirmative create intent in prompt", kind, target)
 	}
 	matchers := collectCreateTargetMatchers(kind, target, raw)
+	if isCreateTargetExplicitlyProhibited(prompt, matchers, tctx) {
+		return fmt.Errorf("create %s %q is prohibited in prompt", kind, target)
+	}
+	if isKindGloballyProhibitedForCreate(prompt, kind, tctx) {
+		return fmt.Errorf("create %s %q is prohibited in prompt", kind, target)
+	}
 	prohibited := isTargetProhibitedInPrompt(prompt, matchers, tctx)
+	extraProhibited := collectPromptProhibitedMatchers(prompt, matchers, tctx)
 
 	hasMatchingClause := false
 	targetExplicitlyAffirmed := false
+	mentionedOnlyInStrippedRef := false
 	for _, c := range clauses {
-		if detectActionWithContext(c, tctx) != ActionCreate {
+		aff, ok := sanitizeAffirmativeClause(c, tctx)
+		if !ok {
 			continue
 		}
-		core := stripDestinationSubnetPhrases(stripReferenceWorkloadPhrases(c), tctx, extraSubnets)
-		if core == "" {
-			core = c
-		}
-		if !hasPositiveCreateIntent(core, c, tctx) {
+		if detectActionWithContext(aff, tctx) != ActionCreate {
 			continue
 		}
-		if !clauseSupportsCreateKind(core, kind, tctx) {
+		core := stripCreateReferenceAndModifierPhrases(aff, kind, tctx, extraSubnets, extraProhibited)
+		if strings.TrimSpace(core) == "" {
+			continue
+		}
+		if !hasPositiveCreateIntent(core, aff, tctx) {
+			continue
+		}
+		if !clauseSupportsCreateKindBound(core, kind, tctx) {
 			continue
 		}
 		hasMatchingClause = true
-		if clauseMentionsAnyMatcher(c, matchers) {
+		if clauseMentionsAnyMatcher(core, matchers) {
 			targetExplicitlyAffirmed = true
+		} else if kind != KindFloatingIP && clauseMentionsAnyMatcher(aff, matchers) {
+			mentionedOnlyInStrippedRef = true
 		}
 	}
 	if !hasMatchingClause {
@@ -240,7 +269,257 @@ func validateCreateCandidate(
 	if prohibited && !targetExplicitlyAffirmed {
 		return fmt.Errorf("create %s %q is prohibited in prompt", kind, target)
 	}
+	if mentionedOnlyInStrippedRef && !targetExplicitlyAffirmed {
+		return fmt.Errorf("create %s %q is only mentioned as a reference in prompt", kind, target)
+	}
 	return nil
+}
+
+func forEachProhibitedPromptSegment(prompt string, tctx *TenantContext, fn func(seg string) bool) bool {
+	normalized := normalizePromptText(prompt)
+	for _, span := range reParenSpan.FindAllString(normalized, -1) {
+		inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(span, "("), ")"))
+		if inner != "" && isSegmentProhibited(inner, tctx) && fn(inner) {
+			return true
+		}
+	}
+	for _, block := range joinListAndScopedLines(normalized, tctx) {
+		for _, hard := range splitHardClauses(block, tctx) {
+			subs := splitCommaIfActionClausesWithContext(hard, tctx)
+			if len(subs) <= 1 {
+				if isSegmentProhibited(hard, tctx) && fn(hard) {
+					return true
+				}
+				continue
+			}
+			for _, sub := range subs {
+				if isSegmentProhibited(sub, tctx) && fn(sub) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func segmentProhibitsCreate(seg string, tctx *TenantContext) bool {
+	if hasCreateAction(seg, tctx) {
+		return true
+	}
+	return !hasDeleteAction(seg, tctx) && !hasUpdateAction(seg, tctx)
+}
+
+func isCreateTargetExplicitlyProhibited(prompt string, matchers []string, tctx *TenantContext) bool {
+	if len(matchers) == 0 {
+		return false
+	}
+	return forEachProhibitedPromptSegment(prompt, tctx, func(seg string) bool {
+		return segmentProhibitsCreate(seg, tctx) && clauseMentionsAnyMatcher(seg, matchers)
+	})
+}
+
+func segmentMentionsExplicitResourceID(seg string, tctx *TenantContext) bool {
+	if reResourceNounID.MatchString(seg) || reNamed.MatchString(seg) {
+		return true
+	}
+	if tctx != nil {
+		for _, w := range tctx.Workloads {
+			if containsWholeIdentifier(seg, strings.ToLower(w.Name)) || containsWholeIdentifier(seg, strings.ToLower(w.ID)) {
+				return true
+			}
+		}
+		for _, v := range tctx.VPCs {
+			if containsWholeIdentifier(seg, strings.ToLower(v.Name)) || containsWholeIdentifier(seg, strings.ToLower(v.ID)) {
+				return true
+			}
+		}
+		for _, s := range tctx.Subnets {
+			if containsWholeIdentifier(seg, strings.ToLower(s.Name)) || containsWholeIdentifier(seg, strings.ToLower(s.ID)) {
+				return true
+			}
+		}
+		for _, vol := range tctx.Volumes {
+			if containsWholeIdentifier(seg, strings.ToLower(vol.Name)) || containsWholeIdentifier(seg, strings.ToLower(vol.ID)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isKindGloballyProhibitedForCreate(prompt, kind string, tctx *TenantContext) bool {
+	if kind == "" {
+		return false
+	}
+	return forEachProhibitedPromptSegment(prompt, tctx, func(seg string) bool {
+		if !segmentProhibitsCreate(seg, tctx) || segmentMentionsExplicitResourceID(seg, tctx) {
+			return false
+		}
+		explicitKind, hasExp, _ := detectExplicitKind(seg, tctx)
+		return hasExp && explicitKind == kind
+	})
+}
+
+func collectPromptProhibitedMatchers(prompt string, candidateMatchers []string, tctx *TenantContext) []string {
+	seen := make(map[string]bool)
+	var out []string
+	add := func(raw string) {
+		low := strings.ToLower(strings.TrimSpace(raw))
+		if low == "" || isStopToken(low) || isSpecToken(low) || seen[low] {
+			return
+		}
+		seen[low] = true
+		out = append(out, low)
+	}
+	for _, m := range candidateMatchers {
+		add(m)
+	}
+	forEachProhibitedPromptSegment(prompt, tctx, func(seg string) bool {
+		if !segmentProhibitsCreate(seg, tctx) {
+			return false
+		}
+		for _, m := range reProhibObjKind.FindAllStringSubmatch(seg, -1) {
+			for i := 1; i < len(m); i++ {
+				if m[i] != "" {
+					add(m[i])
+				}
+			}
+		}
+		return false
+	})
+	return out
+}
+
+func isKnownContextOrProhibitedID(tok string, tctx *TenantContext, prohibitedMatchers []string) bool {
+	low := strings.ToLower(strings.TrimSpace(tok))
+	if low == "" {
+		return false
+	}
+	for _, m := range prohibitedMatchers {
+		if low == strings.ToLower(strings.TrimSpace(m)) {
+			return true
+		}
+	}
+	return len(matchingResourceKinds(tctx, low)) > 0
+}
+
+func stripCreateReferenceAndModifierPhrases(aff, candidateKind string, tctx *TenantContext, extraSubnets, prohibitedMatchers []string) string {
+	cur := stripNegatedAndKeepPhrases(stripDestinationSubnetPhrases(stripReferenceWorkloadPhrases(aff), tctx, extraSubnets))
+	cur = reCreateExplicitRefEN.ReplaceAllString(cur, " ")
+	cur = replaceAllStringSubmatchFunc(reCreateFromRefEN, cur, func(full string, subs []string) string {
+		if strings.Contains(full, ":") {
+			return full
+		}
+		kindRaw := subs[1]
+		tok := strings.ToLower(strings.TrimSpace(subs[2]))
+		if kindRaw != "" || isKnownContextOrProhibitedID(tok, tctx, prohibitedMatchers) {
+			return " "
+		}
+		return full
+	})
+	if candidateKind != KindFloatingIP {
+		cur = replaceAllRegexIndexFunc(reCreatePurposeEN, cur, func(start int, full string, subs []string) string {
+			kindRaw := subs[1]
+			tok := strings.ToLower(strings.TrimSpace(subs[2]))
+			prefixHasExplicitRes := reResourceNounID.MatchString(cur[:start]) || reNamed.MatchString(cur[:start])
+			if kindRaw != "" || isKnownContextOrProhibitedID(tok, tctx, prohibitedMatchers) || (prefixHasExplicitRes && !isStopToken(tok) && !isSpecToken(tok)) {
+				return " "
+			}
+			return full
+		})
+	}
+	cur = reCreateRefKO.ReplaceAllString(cur, " ")
+	cur = replaceAllStringSubmatchFunc(reCreateModKO, cur, func(full string, subs []string) string {
+		kindRaw := subs[1]
+		tok := strings.ToLower(strings.TrimSpace(subs[2]))
+		mod := subs[3]
+		isPurePurpose := mod == "위한" || mod == "전용" || mod == "용"
+		if isPurePurpose && candidateKind == KindFloatingIP {
+			return full
+		}
+		if !isPurePurpose || kindRaw != "" || isKnownContextOrProhibitedID(tok, tctx, prohibitedMatchers) || reResourceNounID.MatchString(cur) {
+			return " "
+		}
+		return full
+	})
+	if candidateKind != KindFloatingIP && reResourceNounID.MatchString(cur) {
+		cur = reCreateStandModKO.ReplaceAllString(cur, " ")
+	}
+	return strings.Join(strings.Fields(cur), " ")
+}
+
+func replaceAllStringSubmatchFunc(re *regexp.Regexp, s string, fn func(full string, subs []string) string) string {
+	return replaceAllRegexIndexFunc(re, s, func(_ int, full string, subs []string) string {
+		return fn(full, subs)
+	})
+}
+
+func replaceAllRegexIndexFunc(re *regexp.Regexp, s string, fn func(start int, full string, subs []string) string) string {
+	locs := re.FindAllStringSubmatchIndex(s, -1)
+	if len(locs) == 0 {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for _, loc := range locs {
+		b.WriteString(s[last:loc[0]])
+		subs := make([]string, len(loc)/2)
+		for i := 0; i < len(loc); i += 2 {
+			if loc[i] >= 0 && loc[i+1] >= 0 {
+				subs[i/2] = s[loc[i]:loc[i+1]]
+			}
+		}
+		b.WriteString(fn(loc[0], s[loc[0]:loc[1]], subs))
+		last = loc[1]
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+func clauseBoundCreateKinds(core string, tctx *TenantContext) map[string]bool {
+	bound := make(map[string]bool)
+	scan := strings.ToLower(maskNamedAndContextResourceNouns(core, tctx))
+	for _, m := range reCreateVerbClauseEN.FindAllStringSubmatch(scan, -1) {
+		if len(m) < 2 {
+			continue
+		}
+		obj := m[1]
+		if loc := rePrepBoundaryEN.FindStringIndex(obj); loc != nil {
+			obj = obj[:loc[0]]
+		}
+		if loc := rePrepBoundaryKO.FindStringIndex(obj); loc != nil {
+			obj = obj[:loc[0]]
+		}
+		for _, km := range reCreateKindNoun.FindAllString(obj, -1) {
+			if parsed, exp, wl := parseKindNoun(km); exp || wl {
+				bound[parsed] = true
+			}
+		}
+	}
+	if len(bound) > 0 {
+		return bound
+	}
+	headObj := scan
+	if loc := rePrepBoundaryEN.FindStringIndex(headObj); loc != nil {
+		headObj = headObj[:loc[0]]
+	}
+	if loc := rePrepBoundaryKO.FindStringIndex(headObj); loc != nil {
+		headObj = headObj[:loc[0]]
+	}
+	for _, km := range reCreateKindNoun.FindAllString(headObj, -1) {
+		if parsed, exp, wl := parseKindNoun(km); exp || wl {
+			bound[parsed] = true
+		}
+	}
+	return bound
+}
+
+func clauseSupportsCreateKindBound(core, kind string, tctx *TenantContext) bool {
+	bound := clauseBoundCreateKinds(core, tctx)
+	if len(bound) > 0 {
+		return bound[kind]
+	}
+	return clauseSupportsCreateKind(core, kind, tctx)
 }
 
 func collectCreateTargetMatchers(kind, target string, raw map[string]any) []string {
@@ -313,26 +592,9 @@ func isTargetProhibitedInPrompt(prompt string, matchers []string, tctx *TenantCo
 	if len(matchers) == 0 {
 		return false
 	}
-	normalized := normalizePromptText(prompt)
-	for _, span := range reParenSpan.FindAllString(normalized, -1) {
-		inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(span, "("), ")"))
-		if inner != "" && isSegmentProhibited(inner, tctx) && clauseMentionsAnyMatcher(inner, matchers) {
-			return true
-		}
-	}
-	for _, block := range joinListAndScopedLines(normalized, tctx) {
-		for _, hard := range splitHardClauses(block, tctx) {
-			if isSegmentProhibited(hard, tctx) && clauseMentionsAnyMatcher(hard, matchers) {
-				return true
-			}
-			for _, sub := range splitCommaIfActionClausesWithContext(hard, tctx) {
-				if isSegmentProhibited(sub, tctx) && clauseMentionsAnyMatcher(sub, matchers) {
-					return true
-				}
-			}
-		}
-	}
-	return false
+	return forEachProhibitedPromptSegment(prompt, tctx, func(seg string) bool {
+		return clauseMentionsAnyMatcher(seg, matchers)
+	})
 }
 
 func validateDeleteCandidate(
