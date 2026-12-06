@@ -15,10 +15,9 @@ var (
 	reNamed     = regexp.MustCompile(`(?i)\b(?:named|called|name)\s+([a-z0-9][a-z0-9-]{0,62})`)
 	reTarget    = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|vpc|subnet|volume|disk|floating\s*ip|fip)\s+([a-z0-9][a-z0-9-]{0,62})`)
 	reCIDR      = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3}/\d{1,2})\b`)
-	reVCPU      = regexp.MustCompile(`(?i)\b(\d+)\s*(?:vcpu|cpu|cores?)\b`)
-	reMemGiB    = regexp.MustCompile(`(?i)\b(\d+)\s*(?:gb|gib|g)\s*(?:ram|mem|memory)?\b`)
-	reSizeGiB   = regexp.MustCompile(`(?i)\b(\d+)\s*(?:gb|gib)\b`)
-	reSplitConj = regexp.MustCompile(`(?i)\s*(?:;|&&|\bthen\b|\band\b)\s*`)
+	reVCPU    = regexp.MustCompile(`(?i)\b(\d+)\s*(?:vcpu|cpu|cores?)\b`)
+	reMemGiB  = regexp.MustCompile(`(?i)\b(\d+)\s*(?:gb|gib|g)\s*(?:ram|mem|memory)?\b`)
+	reSizeGiB = regexp.MustCompile(`(?i)\b(\d+)\s*(?:gb|gib)\b`)
 )
 
 func Compile(input CompileInput) (TransactionRequest, error) {
@@ -62,21 +61,6 @@ func Compile(input CompileInput) (TransactionRequest, error) {
 	}, nil
 }
 
-func splitClauses(prompt string) []string {
-	parts := reSplitConj.Split(prompt, -1)
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		trimmed := strings.TrimSpace(p)
-		if trimmed != "" {
-			out = append(out, trimmed)
-		}
-	}
-	if len(out) == 0 {
-		return []string{prompt}
-	}
-	return out
-}
-
 func compileClause(index int, clause, tenant string) TransactionOperation {
 	lower := strings.ToLower(clause)
 	action := detectAction(lower)
@@ -91,34 +75,6 @@ func compileClause(index int, clause, tenant string) TransactionOperation {
 		TenantID:    tenant,
 		TargetName:  target,
 		Spec:        spec,
-	}
-}
-
-func detectAction(lower string) string {
-	switch {
-	case containsAny(lower, "delete", "remove", "destroy", "drop", "release"):
-		return ActionDelete
-	case containsAny(lower, "update", "resize", "scale", "patch", "modify", "attach"):
-		return ActionUpdate
-	default:
-		return ActionCreate
-	}
-}
-
-func detectKind(lower string) string {
-	switch {
-	case containsAny(lower, "floating ip", "floating-ip", "fip"):
-		return KindFloatingIP
-	case containsAny(lower, "subnet"):
-		return KindSubnet
-	case containsAny(lower, "vpc"):
-		return KindVPC
-	case containsAny(lower, "volume", "disk", "pvc", "storage"):
-		return KindVolume
-	case containsAny(lower, "pod", "container", "function"):
-		return KindPod
-	default:
-		return KindVirtualMachine
 	}
 }
 
@@ -233,13 +189,4 @@ func normalizeTenant(tenant string) string {
 		return "default"
 	}
 	return trimmed
-}
-
-func containsAny(s string, needles ...string) bool {
-	for _, n := range needles {
-		if strings.Contains(s, n) {
-			return true
-		}
-	}
-	return false
 }
