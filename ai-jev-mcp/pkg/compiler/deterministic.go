@@ -21,8 +21,9 @@ var (
 	reMTU              = regexp.MustCompile(`(?i)\bmtu\s*(\d{3,5})\b`)
 	reNICName          = regexp.MustCompile(`(?i)\b(eth\d+|net\d+|ens\d+)\b`)
 	reNICKeyword       = regexp.MustCompile(`(?i)\b(?:nic|interface)\s+([a-z0-9][a-z0-9._-]*)\b`)
-	reSplitConjNoComma = regexp.MustCompile(`(?i)\s*(?:\r?\n+|;|&&|\bthen\b|\band\b|\.\s+|\s+그리고\s+|\s+하고\s+|\s+및\s+)\s*`)
-	reKoreanClauseConj = regexp.MustCompile(`(\p{Hangul}+하고)\s+`)
+	reSplitConjNoComma = regexp.MustCompile(`(?i)\s*(?:\r?\n+|;|&&|\bthen\b|\bbut\b|\bhowever\b|\bwhereas\b|\bwhile\b|\binstead\b|\.\s+|\s+그리고\s+|\s+하고\s+|\s+및\s+|\s+하지만\s+|\s+그러나\s+|\s+대신(?:에)?\s+)\s*`)
+	reKoreanClauseConj = regexp.MustCompile(`(\p{Hangul}+하고|하지\s*(?:말고|마시고|않고|말며|않으며|않으면서)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|그대로\s+두고)\s+`)
+	reSoftAnd          = regexp.MustCompile(`(?i)\s+\band\b\s+`)
 	reSubnetRefEN      = regexp.MustCompile(`(?i)\b(?:in|on|under|into|to|within|using)\s+(?:the\s+)?subnet\s+([a-z0-9][a-z0-9-]{0,62})\b`)
 	reSubnetRefKO      = regexp.MustCompile(`(?i)서브넷\s+([a-z0-9][a-z0-9-]{0,62})\s*(?:에|에서|으로|로)|([a-z0-9][a-z0-9-]{0,62})\s*서브넷\s*(?:에|에서|으로|로)`)
 	reVPCRefEN         = regexp.MustCompile(`(?i)\b(?:in|on|under|into|to|within)\s+(?:the\s+)?vpc\s+([a-z0-9][a-z0-9-]{0,62})\b`)
@@ -40,7 +41,7 @@ var (
 	reRefWorkKO5       = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:을|를)\s*(?:참고|기준|비교|따라|복제|미러링)\S*`)
 	reSameSubWLEN      = regexp.MustCompile(`(?i)(?:same\s+(?:subnet|network)\s+(?:as|like)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)|(?:using|to|into)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)'s\s+(?:subnet|network))\b`)
 	reSameSubWLKO      = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:과|와|랑|이랑)\s*(?:같은|동일한)\s*(?:서브넷|네트워크)|([a-z0-9][a-z0-9_-]*)(?:이|가)\s*(?:있는|속한|사용하는|쓰는|연결된)\s*(?:서브넷|네트워크)|([a-z0-9][a-z0-9_-]*)(?:의)?\s*(?:서브넷|네트워크)`)
-	reMutENVerb        = regexp.MustCompile(`(?i)\b(?:move|rewire|update|patch|modify|change|attach|migrate|switch|reconnect|rebind|assign|set|resize|scale(?:\s+(?:up|down))?)\s+(?:(?:the\s+)?(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)(?:'s)?\b`)
+	reMutENVerb        = regexp.MustCompile(`(?i)\b(?:move|rewire|update|patch|modify|change|attach|migrate|switch|reconnect|rebind|assign|set|resize|scale(?:\s+(?:up|down))?|expand|extend|grow|shrink|edit|configure)\s+(?:(?:the|this|that|my|existing|current)\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)(?:'s)?\b`)
 	reMutENOf          = regexp.MustCompile(`(?i)\b(?:nic|interface|eth\d+|net\d+|ens\d+)\s+(?:[a-z0-9][a-z0-9._-]*\s+)?(?:of|on|for)\s+(?:(?:the\s+)?(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)\b`)
 	reMutKONICObj      = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:의\s*(?:(?:nic|interface|인터페이스|vcpu|cpu|ram|memory|메모리)\s+)?[a-z0-9][a-z0-9._-]*|[ \t]+(?:(?:nic|interface|인터페이스|vcpu|cpu|ram|memory|메모리)\s+)?[a-z0-9][a-z0-9._-]*)\s*(?:을|를)(?:\s|$|[.,;])`)
 	reMutKOSpec        = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:의|[ \t]+)\s*(?:vcpu|cpu|ram|memory|메모리|스펙|nic|인터페이스|eth\d+|net\d+|ens\d+)\b`)
@@ -63,6 +64,9 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 	}
 	tenant := normalizeTenant(input.TenantID)
 	clauses := splitClausesWithContext(prompt, input.TenantContext)
+	if len(clauses) == 0 {
+		return TransactionRequest{}, fmt.Errorf("prompt contains no affirmative infrastructure operation")
+	}
 
 	usedIPs := make(map[string]bool)
 	if input.TenantContext != nil {
@@ -177,9 +181,10 @@ func isCompoundIdentifier(raw string) bool {
 func isActionWordToken(tok string) bool {
 	switch strings.ToLower(strings.TrimSpace(tok)) {
 	case "create", "add", "launch", "deploy", "provision", "make",
-		"delete", "remove", "destroy", "drop", "release", "terminate", "purge",
+		"delete", "remove", "destroy", "drop", "release", "terminate", "purge", "erase", "wipe",
 		"update", "resize", "scale", "patch", "modify", "attach", "move", "rewire",
-		"change", "migrate", "switch", "reconnect", "rebind", "assign", "set":
+		"change", "migrate", "switch", "reconnect", "rebind", "assign", "set",
+		"expand", "extend", "grow", "shrink", "edit", "configure":
 		return true
 	default:
 		return false
@@ -286,7 +291,7 @@ func hasDeleteAction(segment string, tctx *TenantContext) bool {
 
 func hasUpdateAction(segment string, tctx *TenantContext) bool {
 	scan := actionScanText(segment, tctx)
-	return containsAnyWholeWord(scan, "update", "resize", "scale", "patch", "modify", "attach", "move", "rewire", "change", "migrate", "switch", "reconnect", "rebind", "assign", "set") ||
+	return containsAnyWholeWord(scan, "update", "resize", "scale", "patch", "modify", "attach", "move", "rewire", "change", "migrate", "switch", "reconnect", "rebind", "assign", "set", "expand", "extend", "grow", "shrink", "edit", "configure") ||
 		containsAny(scan, "수정", "변경", "확장", "이동", "연결", "재배치")
 }
 
@@ -311,7 +316,8 @@ func splitCommaIfActionClausesWithContext(segment string, tctx *TenantContext) [
 	}
 	var out []string
 	for {
-		splitAt := -1
+		splitStart := -1
+		splitEnd := -1
 		for i := 0; i < len(cur); i++ {
 			if cur[i] != ',' {
 				continue
@@ -319,18 +325,33 @@ func splitCommaIfActionClausesWithContext(segment string, tctx *TenantContext) [
 			left := strings.TrimSpace(cur[:i])
 			right := strings.TrimSpace(cur[i+1:])
 			if left != "" && right != "" &&
-				hasExplicitActionKeywordWithContext(left, tctx) &&
-				hasExplicitActionKeywordWithContext(right, tctx) {
-				splitAt = i
+				hasActionOrProtectiveCue(left, tctx) &&
+				hasActionOrProtectiveCue(right, tctx) {
+				splitStart = i
+				splitEnd = i + 1
 				break
 			}
 		}
-		if splitAt < 0 {
+		for _, m := range reSoftAnd.FindAllStringIndex(cur, -1) {
+			if splitStart >= 0 && m[0] >= splitStart {
+				break
+			}
+			left := strings.TrimSpace(cur[:m[0]])
+			right := strings.TrimSpace(cur[m[1]:])
+			if left != "" && right != "" &&
+				hasActionOrProtectiveCue(left, tctx) &&
+				hasActionOrProtectiveCue(right, tctx) {
+				splitStart = m[0]
+				splitEnd = m[1]
+				break
+			}
+		}
+		if splitStart < 0 {
 			out = append(out, cur)
 			break
 		}
-		out = append(out, strings.TrimSpace(cur[:splitAt]))
-		cur = strings.TrimSpace(cur[splitAt+1:])
+		out = append(out, strings.TrimSpace(cur[:splitStart]))
+		cur = strings.TrimSpace(cur[splitEnd:])
 	}
 	return out
 }
@@ -340,22 +361,26 @@ func splitCommaIfActionClauses(segment string) []string {
 }
 
 func splitClausesWithContext(prompt string, tctx *TenantContext) []string {
-	src := prompt
-	if stripped := stripNegatedAndKeepPhrases(prompt); stripped != "" && hasExplicitActionKeywordWithContext(stripped, tctx) {
-		src = stripped
-	}
+	src := stripNegatedParentheticals(prompt, tctx)
 	prepared := reKoreanClauseConj.ReplaceAllString(src, "$1\n")
 	parts := reSplitConjNoComma.Split(prepared, -1)
-	out := make([]string, 0, len(parts))
+	var out []string
+	sawProtective := false
 	for _, p := range parts {
 		for _, sub := range splitCommaIfActionClausesWithContext(p, tctx) {
 			trimmed := strings.TrimSpace(sub)
-			if trimmed != "" {
-				out = append(out, trimmed)
+			if trimmed == "" {
+				continue
 			}
+			aff, ok := sanitizeAffirmativeClause(trimmed, tctx)
+			if !ok {
+				sawProtective = true
+				continue
+			}
+			out = append(out, aff)
 		}
 	}
-	if len(out) == 0 {
+	if len(out) == 0 && !sawProtective && strings.TrimSpace(prompt) != "" {
 		return []string{prompt}
 	}
 	return out
@@ -432,6 +457,17 @@ func compileClauseWithContext(
 	if action == ActionUpdate {
 		if bKind, bExp, bWorkload := extractBoundUpdateKind(cleanedClause, tctx); bExp || bWorkload {
 			kind = bKind
+		} else if bound := extractBoundUpdateTargets(clause, tctx, extraClauseSubnets); len(bound) == 1 && !bound[0].ExplicitKind && !bound[0].ExplicitWorkload && tctx != nil {
+			kinds := matchingResourceKinds(tctx, bound[0].Target)
+			if len(kinds) == 1 {
+				kind = kinds[0]
+			} else if len(kinds) > 1 {
+				inferred, ok := inferExclusiveUpdateKindFromClause(cleanedClause, kinds, bound[0].Target, tctx)
+				if !ok {
+					return TransactionOperation{}, fmt.Errorf("ambiguous update target %q matches multiple resource kinds (%s); specify resource kind", bound[0].Target, strings.Join(kinds, ", "))
+				}
+				kind = inferred
+			}
 		}
 	}
 	target := detectTargetName(cleanedClause, kind, index)
@@ -1105,7 +1141,11 @@ func extractExplicitMutatedTargets(cleaned string, tctx *TenantContext) []string
 }
 
 func confirmedUpdateTargetsInClause(clause string, tctx *TenantContext, extraSubnets []string) []string {
-	cleaned := stripNegatedAndKeepPhrases(stripDestinationSubnetPhrases(stripReferenceWorkloadPhrases(clause), tctx, extraSubnets))
+	aff, ok := sanitizeAffirmativeClause(clause, tctx)
+	if !ok {
+		return nil
+	}
+	cleaned := stripNegatedAndKeepPhrases(stripDestinationSubnetPhrases(stripReferenceWorkloadPhrases(aff), tctx, extraSubnets))
 	if detectActionWithContext(cleaned, tctx) != ActionUpdate {
 		return nil
 	}
