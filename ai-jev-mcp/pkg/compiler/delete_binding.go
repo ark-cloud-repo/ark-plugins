@@ -21,6 +21,8 @@ var (
 	reStripKOKeep   = regexp.MustCompile(`(?i)(?:(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume)\s+)?[a-z0-9._-]*(?:\s*(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume))?(?:은|는|도|만|을|를)?\s*(?:유지|보존|남기|남겨|놔두|그대로|제외)(?:하(?:고|며|면서|세요|지|라)?|해(?:줘|주세요|라)?|줘|주세요|고|며|두고|둔\s*채)?`)
 
 	reParenSpan           = regexp.MustCompile(`\([^()]*\)`)
+	reLeadingOrNor        = regexp.MustCompile(`(?i)^(?:or|nor)\b`)
+	reSoftDisjAction      = regexp.MustCompile(`(?i)(?:,\s*|\s+)(?:or|nor)\s+`)
 	reENActionOrTouchVerb = regexp.MustCompile(`(?i)\b(?:delete|deleting|deleted|remove|removing|removed|destroy|destroying|destroyed|drop|dropping|dropped|release|releasing|released|terminate|terminating|terminated|purge|purging|purged|erase|erasing|erased|wipe|wiping|wiped|update|updating|updated|resize|resizing|resized|scale|scaling|scaled|patch|patching|patched|modify|modifying|modified|change|changing|changed|move|moving|moved|rewire|rewiring|rewired|migrate|migrating|migrated|create|creating|created|deploy|deploying|deployed|add|adding|added|launch|launching|launched|provision|provisioning|provisioned|touch|touching|touched)\b`)
 	reKONegatedOrProhib   = regexp.MustCompile(`(?:(?:삭제|제거|해제|폐기|수정|변경|확장|이동|생성|건드리)\s*(?:하지\s*(?:말|마|않)|하(?:지|면)\s*안|는\s*(?:절대\s*|절대로\s*|결코\s*)?(?:금지|불가|제외|안)|안\s*(?:해|함|하|됨|돼)|금지|불가)|(?:지우지|건드리지)\s*(?:말|마|않))`)
 	reSubordinateENMarker = regexp.MustCompile(`(?i)\s+(?:without|except|excluding|instead\s+of|rather\s+than|leaving|keeping|preserving|retaining)\b`)
@@ -98,6 +100,66 @@ func stripNegatedAndKeepPhrases(clause string) string {
 	return strings.TrimSpace(cur)
 }
 
+func hasEnglishNegationPrefix(prefix string) bool {
+	return containsAny(prefix, "do not", "does not", "did not", "must not", "should not", "will not", "would not", "could not", "may not", "might not", "refrain from", "hands off", "stop from", "prevent from", "instead of", "rather than", "under no circumstances", "on no account", "in no case") ||
+		containsAnyWholeWord(prefix, "not", "never", "neither", "nor", "don't", "doesn't", "didn't", "dont", "cannot", "can't", "cant", "mustn't", "shouldn't", "won't", "wont", "wouldn't", "couldn't", "without", "avoid", "avoiding", "refrain", "forbid", "forbidding", "forbidden", "prohibit", "prohibiting", "prohibited", "disallow", "disallowed", "prevent", "preventing", "skip", "skipping", "exclude", "excluding", "except", "no", "stop", "cease")
+}
+
+func hasEnglishProhibitionTail(tail string) bool {
+	return containsAny(tail, "not allowed", "not permitted", "hands off") ||
+		containsAnyWholeWord(tail, "prohibited", "forbidden", "disallowed")
+}
+
+func hasOpenEnglishNegationScope(segment string, tctx *TenantContext) bool {
+	normalized := strings.ReplaceAll(strings.TrimSpace(segment), "’", "'")
+	if normalized == "" {
+		return false
+	}
+	scan := strings.ToLower(maskNamedAndContextResourceNouns(normalized, tctx))
+	if loc := reENActionOrTouchVerb.FindStringIndex(scan); len(loc) == 2 {
+		if hasEnglishNegationPrefix(scan[:loc[0]]) {
+			return true
+		}
+	}
+	if containsAny(scan, "hands off") {
+		return true
+	}
+	if locs := reSubordinateENMarker.FindAllStringIndex(normalized, -1); len(locs) > 0 {
+		tail := strings.TrimSpace(normalized[locs[0][0]:])
+		if hasActionOrProtectiveCue(tail, tctx) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasTrailingClauseFinalProhibition(segment string, tctx *TenantContext) bool {
+	normalized := strings.ReplaceAll(strings.TrimSpace(segment), "’", "'")
+	if normalized == "" || hasOpenEnglishNegationScope(normalized, tctx) {
+		return false
+	}
+	scan := strings.ToLower(maskNamedAndContextResourceNouns(normalized, tctx))
+	if reKONegatedOrProhib.MatchString(scan) {
+		return true
+	}
+	allLocs := reENActionOrTouchVerb.FindAllStringIndex(scan, -1)
+	if len(allLocs) > 0 && hasEnglishProhibitionTail(scan[allLocs[len(allLocs)-1][1]:]) {
+		return true
+	}
+	return false
+}
+
+func hasDisjunctiveActionList(segment string, tctx *TenantContext) bool {
+	for _, m := range reSoftDisjAction.FindAllStringIndex(segment, -1) {
+		left := strings.TrimSpace(segment[:m[0]])
+		right := strings.TrimSpace(segment[m[1]:])
+		if left != "" && right != "" && hasActionOrProtectiveCue(left, tctx) && hasActionOrProtectiveCue(right, tctx) {
+			return true
+		}
+	}
+	return false
+}
+
 func isClauseNegatedOrProtective(clause string, tctx *TenantContext) bool {
 	normalized := strings.ReplaceAll(strings.TrimSpace(clause), "’", "'")
 	if normalized == "" {
@@ -107,22 +169,17 @@ func isClauseNegatedOrProtective(clause string, tctx *TenantContext) bool {
 	if reKONegatedOrProhib.MatchString(scan) {
 		return true
 	}
-	if loc := reENActionOrTouchVerb.FindStringIndex(scan); len(loc) == 2 {
-		prefix := scan[:loc[0]]
-		if containsAny(prefix, "do not", "does not", "did not", "must not", "should not", "will not", "would not", "could not", "may not", "might not", "refrain from", "hands off", "stop from", "prevent from") ||
-			containsAnyWholeWord(prefix, "not", "never", "don't", "doesn't", "didn't", "dont", "cannot", "can't", "cant", "mustn't", "shouldn't", "won't", "wont", "wouldn't", "couldn't", "without", "avoid", "avoiding", "refrain", "forbid", "forbidding", "forbidden", "prohibit", "prohibiting", "prohibited", "disallow", "disallowed", "prevent", "preventing", "skip", "skipping", "exclude", "excluding", "except", "no") {
+	if allLocs := reENActionOrTouchVerb.FindAllStringIndex(scan, -1); len(allLocs) > 0 {
+		if hasEnglishNegationPrefix(scan[:allLocs[0][0]]) {
 			return true
 		}
-		tail := scan[loc[1]:]
-		if !reENActionOrTouchVerb.MatchString(tail) && !reKODelVerb.MatchString(tail) {
-			if containsAny(tail, "not allowed", "hands off") ||
-				containsAnyWholeWord(tail, "prohibited", "forbidden", "disallowed") {
-				return true
-			}
+		if hasEnglishProhibitionTail(scan[allLocs[len(allLocs)-1][1]:]) {
+			return true
 		}
 	}
 	if !hasExplicitActionKeywordWithContext(normalized, tctx) {
-		if containsAnyWholeWord(scan, "keep", "keeping", "preserve", "preserving", "retain", "retaining", "protect", "protecting", "leave", "leaving", "untouched", "touch", "hands") ||
+		if containsAny(scan, "hands off") ||
+			containsAnyWholeWord(scan, "keep", "keeping", "preserve", "preserving", "retain", "retaining", "protect", "protecting", "leave", "leaving", "untouched", "touch", "hands") ||
 			containsAny(scan, "유지", "보존", "남기", "남겨", "놔두", "그대로", "보호", "제외", "건드리지", "금지", "불가") {
 			return true
 		}
