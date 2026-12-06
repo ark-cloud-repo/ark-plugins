@@ -230,3 +230,169 @@ func TestGeminiBlocksRedirectsAndUnallowlistedBaseURL(t *testing.T) {
 		t.Fatalf("expected https rejection fallback reason, got %+v", txHTTP)
 	}
 }
+
+func TestGeminiRejectsSameNameVolumeUpdateAndNegatedDeleteAndFallsBackSafely(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Volumes: []VolumeContext{
+			{ID: "app-01", Name: "app-01", PoolName: "ceph-nvme", SizeGiB: 20},
+		},
+		Workloads: []WorkloadContext{
+			{
+				ID:        "app-01",
+				Name:      "app-01",
+				Kind:      KindVirtualMachine,
+				VCPU:      4,
+				MemoryMiB: 8192,
+				SubnetID:  "sub-app",
+			},
+			{
+				ID:        "db-01",
+				Name:      "db-01",
+				Kind:      KindVirtualMachine,
+				VCPU:      4,
+				MemoryMiB: 8192,
+				SubnetID:  "sub-app",
+			},
+		},
+	}
+
+	cases := []struct {
+		name       string
+		prompt     string
+		opsPayload []map[string]any
+		wantAction string
+		wantKind   string
+		wantTarget string
+		wantVCPU   int
+	}{
+		{
+			name:   "english_vm_vcpu_update_rejects_same_name_volume",
+			prompt: "Update VM app-01 to 8 vcpu",
+			opsPayload: []map[string]any{
+				{
+					"action":      "OPERATION_ACTION_UPDATE",
+					"kind":        "RESOURCE_KIND_VOLUME",
+					"target_name": "app-01",
+					"spec":        map[string]any{"size_gib": 100},
+				},
+			},
+			wantAction: ActionUpdate,
+			wantKind:   KindVirtualMachine,
+			wantTarget: "app-01",
+			wantVCPU:   8,
+		},
+		{
+			name:   "korean_vm_vcpu_update_rejects_same_name_volume",
+			prompt: "VM app-01을 8 vcpu로 변경해줘",
+			opsPayload: []map[string]any{
+				{
+					"action":      "OPERATION_ACTION_UPDATE",
+					"kind":        "RESOURCE_KIND_VOLUME",
+					"target_name": "app-01",
+					"spec":        map[string]any{"size_gib": 100},
+				},
+			},
+			wantAction: ActionUpdate,
+			wantKind:   KindVirtualMachine,
+			wantTarget: "app-01",
+			wantVCPU:   8,
+		},
+		{
+			name:   "vm_vcpu_update_rejects_unrequested_subnet_update",
+			prompt: "Update VM app-01 to 8 vcpu",
+			opsPayload: []map[string]any{
+				{
+					"action":      "OPERATION_ACTION_UPDATE",
+					"kind":        "RESOURCE_KIND_SUBNET",
+					"target_name": "sub-app",
+					"spec":        map[string]any{"vlan_id": 200},
+				},
+			},
+			wantAction: ActionUpdate,
+			wantKind:   KindVirtualMachine,
+			wantTarget: "app-01",
+			wantVCPU:   8,
+		},
+		{
+			name:   "negated_delete_with_adverb_rejected_and_falls_back_to_app_01_only",
+			prompt: "Do not ever delete vm db-01 and delete vm app-01",
+			opsPayload: []map[string]any{
+				{
+					"action":      "OPERATION_ACTION_DELETE",
+					"kind":        "RESOURCE_KIND_VIRTUAL_MACHINE",
+					"target_name": "db-01",
+					"spec":        map[string]any{},
+				},
+				{
+					"action":      "OPERATION_ACTION_DELETE",
+					"kind":        "RESOURCE_KIND_VIRTUAL_MACHINE",
+					"target_name": "app-01",
+					"spec":        map[string]any{},
+				},
+			},
+			wantAction: ActionDelete,
+			wantKind:   KindVirtualMachine,
+			wantTarget: "app-01",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			decisionBytes, _ := json.Marshal(map[string]any{
+				"decision_summary": "invalid wrong candidate",
+				"reasoning_tags":   []string{"test"},
+				"operations":       tc.opsPayload,
+			})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"modelVersion": "gemini-3.5-flash-lite-001",
+					"candidates": []any{
+						map[string]any{
+							"content": map[string]any{
+								"parts": []any{
+									map[string]any{"text": string(decisionBytes)},
+								},
+							},
+						},
+					},
+				})
+			}))
+			defer srv.Close()
+
+			tx, err := CompileWithContext(context.Background(), CompileInput{
+				Prompt:        tc.prompt,
+				TenantID:      "prod-core",
+				TenantContext: tctx,
+			}, Config{
+				APIKey:                 "test-key",
+				Model:                  DefaultGeminiModel,
+				BaseURL:                srv.URL,
+				AllowLocalTestEndpoint: true,
+				Timeout:                2 * time.Second,
+			})
+			if err != nil {
+				t.Fatalf("CompileWithContext unexpected error: %v", err)
+			}
+			if tx.EngineSource != EngineSourceDeterministicFallback {
+				t.Fatalf("expected deterministic fallback after schema guard rejection, got source=%s ops=%+v", tx.EngineSource, tx.Operations)
+			}
+			if len(tx.Operations) != 1 ||
+				tx.Operations[0].Action != tc.wantAction ||
+				tx.Operations[0].Kind != tc.wantKind ||
+				tx.Operations[0].TargetName != tc.wantTarget {
+				t.Fatalf("expected single %s %s %s, got %+v", tc.wantAction, tc.wantKind, tc.wantTarget, tx.Operations)
+			}
+			if tc.wantVCPU > 0 && tx.Operations[0].Spec["vcpu"] != tc.wantVCPU {
+				t.Fatalf("expected vcpu=%d, got %+v", tc.wantVCPU, tx.Operations[0].Spec)
+			}
+		})
+	}
+}
