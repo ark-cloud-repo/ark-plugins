@@ -20,39 +20,11 @@ spec:
     spec:
       containers:
         - name: jev-mcp
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}{{- if .Values.image.digest }}@{{ .Values.image.digest }}{{- end }}"
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
             - "-addr=:{{ .Values.service.port }}"
             - "-default-tenant={{ .Values.config.defaultTenant }}"
-          env:
-            - name: GEMINI_MODEL
-              value: {{ .Values.gemini.model | quote }}
-            - name: GEMINI_BASE_URL
-              value: {{ .Values.gemini.baseUrl | quote }}
-            - name: GEMINI_ALLOWED_HOSTS
-              value: {{ .Values.gemini.allowedHosts | quote }}
-            - name: GEMINI_TIMEOUT_MS
-              value: {{ .Values.gemini.timeoutMs | quote }}
-            - name: MCP_MAX_BODY_BYTES
-              value: {{ .Values.config.maxBodyBytes | quote }}
-            - name: MCP_MAX_CONCURRENT
-              value: {{ .Values.config.maxConcurrent | quote }}
-            {{- if .Values.auth.existingSecret }}
-            - name: JEV_MCP_AUTH_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.auth.existingSecret | quote }}
-                  key: {{ .Values.auth.secretKey | quote }}
-            {{- end }}
-            {{- if .Values.gemini.existingSecret }}
-            - name: GEMINI_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.gemini.existingSecret | quote }}
-                  key: {{ .Values.gemini.secretKey | quote }}
-                  optional: true
-            {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.service.port }}

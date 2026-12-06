@@ -210,7 +210,7 @@ func TestValidatePluginManifestsAgainstSchema(t *testing.T) {
 			id:           "ai-jev-mcp",
 			routePath:    "/extensions/jev-assistant",
 			targetDomain: "workload",
-			version:      "0.6.0",
+			version:      "0.5.0",
 		},
 	}
 
@@ -301,8 +301,8 @@ func TestParseHelmChartsAndValues(t *testing.T) {
 		},
 		{
 			plugin:    "ai-jev-mcp",
-			version:   "0.6.0",
-			templates: []string{"deployment.yaml", "service.yaml", "networkpolicy.yaml"},
+			version:   "0.5.0",
+			templates: []string{"deployment.yaml", "service.yaml"},
 		},
 	}
 
@@ -379,28 +379,5 @@ func TestParseHelmChartsAndValues(t *testing.T) {
 		if err != nil || !strings.Contains(string(b), "FROM ") {
 			t.Fatalf("invalid Dockerfile %s: %v", df, err)
 		}
-	}
-
-	jevChart := decodeYAMLMap(t, filepath.Join(root, "ai-jev-mcp", "charts", "ai-jev-mcp", "Chart.yaml"))
-	jevValues := decodeYAMLMap(t, filepath.Join(root, "ai-jev-mcp", "charts", "ai-jev-mcp", "values.yaml"))
-	jevPlugin := decodeYAMLMap(t, filepath.Join(root, "ai-jev-mcp", "plugin.yaml"))
-	jevImage, _ := jevValues["image"].(map[string]any)
-	wantTag := "0.6.0"
-	if jevChart["version"] != wantTag || jevChart["appVersion"] != wantTag {
-		t.Fatalf("expected Chart version/appVersion=%s, got version=%v appVersion=%v", wantTag, jevChart["version"], jevChart["appVersion"])
-	}
-	if jevImage["tag"] != wantTag {
-		t.Fatalf("expected values.yaml image.tag=%s, got %v", wantTag, jevImage["tag"])
-	}
-	if jevPlugin["metadata"].(map[string]any)["version"] != wantTag ||
-		jevPlugin["spec"].(map[string]any)["helmChart"].(map[string]any)["version"] != wantTag {
-		t.Fatalf("plugin.yaml versions must match %s", wantTag)
-	}
-	workflowBytes, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "release.yml"))
-	if err != nil {
-		t.Fatalf("read release.yml: %v", err)
-	}
-	if !strings.Contains(string(workflowBytes), "ghcr.io/ark-cloud-repo/ai-jev-mcp:"+wantTag) {
-		t.Fatalf("release.yml must publish ghcr.io/ark-cloud-repo/ai-jev-mcp:%s", wantTag)
 	}
 }

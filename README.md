@@ -8,7 +8,7 @@ Official plugin suite for Ark Cloud OS (`ark.cloudos.io/v1`). Each plugin ships 
 | --- | --- | --- | --- | --- |
 | `ext-dns-dhcp` | `1.4.0` | `/extensions/dns-dhcp` | `subnet` | Synchronizes tenant subnet leases to Kea DHCP4, CoreDNS RFC1035 zones, PowerDNS RRsets, and Technitium HTTP APIs. |
 | `faas-kata` | `0.9.2` | `/extensions/faas-kata` | `workload` | Scale-to-zero activator with idle TTL tracking, 0->1 cold-start coalescing, concurrency caps, and Kata `RuntimeClass` (`kata-qemu`, `kata-clh`). |
-| `ai-jev-mcp` | `0.6.0` | `/extensions/jev-assistant` | `workload` | Post-MVP Phase 5 TODO-UX 4 MCP server compiling natural language prompts into staged `TransactionRequest` Ghost State previews. |
+| `ai-jev-mcp` | `0.5.0` | `/extensions/jev-assistant` | `workload` | Post-MVP Phase 5 TODO-UX 4 MCP server compiling natural language prompts into staged `TransactionRequest` Ghost State previews. |
 
 ## Verification
 

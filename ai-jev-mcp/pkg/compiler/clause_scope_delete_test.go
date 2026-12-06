@@ -1,0 +1,112 @@
+package compiler
+
+import "testing"
+
+func testDeleteBindingTenantContext() *TenantContext {
+	return &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Volumes: []VolumeContext{
+			{ID: "app-01", Name: "app-01", PoolName: "ceph-nvme", SizeGiB: 20},
+			{ID: "data-01", Name: "data-01", PoolName: "ceph-nvme", SizeGiB: 50},
+			{ID: "vol-1", Name: "vol-1", PoolName: "ceph-nvme", SizeGiB: 10},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "db-01", Name: "db-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "db-02", Name: "db-02", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "db-03", Name: "db-03", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "web-01", Name: "web-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{
+				ID:        "app-01",
+				Name:      "app-01",
+				Kind:      KindVirtualMachine,
+				VCPU:      4,
+				MemoryMiB: 8192,
+				SubnetID:  "sub-app",
+				Volumes:   []VolumeContext{{ID: "data-01", Name: "data-01", PoolName: "ceph-nvme", SizeGiB: 50}},
+			},
+		},
+	}
+}
+
+func TestClauseScopeMultilineProhibitionListsNeverConfirmDeleteTargets(t *testing.T) {
+	tctx := testDeleteBindingTenantContext()
+
+	prohibitionPrompts := []string{
+		"Do not delete vm db-01,\nremove vm db-02,\nor destroy vm app-01",
+		"Do not delete vm db-01\nremove vm db-02\nor destroy vm app-01",
+		"Do not delete vm db-01,\n\nremove vm db-02,\nor destroy vm app-01",
+		"Never delete:\n- vm db-01\n- vm db-02\n- vm app-01",
+		"Do not delete:\n- vm db-01\n- vm db-02\n- vm app-01",
+		"Avoid performing these:\n1. delete vm db-01\n2. remove vm db-02\n3. destroy vm app-01",
+		"Deleting vm db-01,\nremoving vm db-02,\nor destroying vm app-01\nis prohibited",
+		"Deleting vm db-01\nremoving vm db-02\ndestroying vm app-01 is prohibited",
+		"Delete vm db-01,\ndelete vm db-02,\nor delete vm app-01",
+		"Delete vm db-01\ndelete vm db-02\nor delete vm app-01",
+		"VM db-01 삭제,\nVM db-02 제거,\nVM app-01 폐기 금지",
+		"VM db-01 삭제\nVM db-02 제거\nVM app-01 폐기 금지",
+		"VM db-01 삭제,\nVM db-02 제거\n하지 마",
+		"VM db-01 삭제 및\nVM db-02 제거 금지",
+		"다음 작업 금지:\n- vm db-01 삭제\n- vm db-02 제거\n- vm app-01 폐기",
+		"VM db-01 삭제,\nVM db-02 제거하지 마세요",
+		"Create vm web-01,\nand do not delete vm db-01,\nremove vm db-02,\nor destroy vm app-01",
+		"Create vm web-01\nand do not delete vm db-01\nremove vm db-02\nor destroy vm app-01",
+		"Do not\ndelete vm db-01,\nremove vm db-02,\nor destroy vm app-01",
+	}
+
+	for _, prompt := range prohibitionPrompts {
+		for _, vmName := range []string{"db-01", "db-02", "app-01"} {
+			if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, vmName, nil, tctx) {
+				t.Fatalf("%q: prohibited target %s leaked delete confirmation", prompt, vmName)
+			}
+		}
+	}
+
+	mixedAffirmative := []string{
+		"Do not delete vm db-01,\nremove vm db-02,\nor destroy vm app-01;\ndelete vm web-01",
+		"Do not delete vm db-01,\nremove vm db-02,\nor destroy vm app-01.\nDelete vm web-01",
+		"Do not delete vm db-01\nremove vm db-02\nor destroy vm app-01\nbut delete vm web-01",
+		"VM db-01 삭제하지 말고\nVM web-01 삭제해줘",
+		"VM web-01을 삭제하고\nVM db-01은 절대 삭제하지 마",
+		"VM db-01은 삭제 금지\nVM web-01 삭제해줘",
+		"VM db-01 삭제 대신\nVM web-01 삭제해줘",
+		"Delete vm web-01\ninstead of deleting vm db-01\nremoving vm db-02\nor destroying vm app-01",
+		"Delete vm web-01 instead of\ndeleting vm db-01,\nremoving vm db-02,\nor destroying vm app-01",
+	}
+
+	for _, prompt := range mixedAffirmative {
+		if !isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "web-01", nil, tctx) {
+			t.Fatalf("%q: expected web-01 confirmed for delete", prompt)
+		}
+		for _, protected := range []string{"db-01", "db-02", "app-01"} {
+			if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, protected, nil, tctx) {
+				t.Fatalf("%q: protected target %s must not be confirmed", prompt, protected)
+			}
+		}
+	}
+
+	multiAffirmative := "Delete vm db-01\nDelete vm db-02"
+	for _, target := range []string{"db-01", "db-02"} {
+		if !isDeleteTargetConfirmedInPrompt(multiAffirmative, KindVirtualMachine, target, nil, tctx) {
+			t.Fatalf("%q: expected affirmative target %s confirmed", multiAffirmative, target)
+		}
+	}
+
+	korSentenceThenProhib := "VM web-01 삭제해줘\nVM db-01 삭제 금지"
+	if !isDeleteTargetConfirmedInPrompt(korSentenceThenProhib, KindVirtualMachine, "web-01", nil, tctx) {
+		t.Fatalf("%q: expected web-01 confirmed after Korean imperative ending", korSentenceThenProhib)
+	}
+	if isDeleteTargetConfirmedInPrompt(korSentenceThenProhib, KindVirtualMachine, "db-01", nil, tctx) {
+		t.Fatalf("%q: expected db-01 blocked by trailing prohibition", korSentenceThenProhib)
+	}
+
+	clausesCreate := splitClausesWithContext("Create vm web-01,\nand do not delete vm db-01,\nremove vm db-02,\nor destroy vm app-01", tctx)
+	if len(clausesCreate) != 1 || clausesCreate[0] != "Create vm web-01" {
+		t.Fatalf("unexpected clauses for create + multiline prohibition: %#v", clausesCreate)
+	}
+}

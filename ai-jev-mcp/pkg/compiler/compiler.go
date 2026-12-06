@@ -144,14 +144,6 @@ func defaultPoolName(tctx *TenantContext) string {
 	return "local-path"
 }
 
-func readString(v any) string {
-	s, ok := v.(string)
-	if !ok {
-		return ""
-	}
-	return strings.TrimSpace(s)
-}
-
 func readPositiveInt(v any) (int, bool) {
 	switch n := v.(type) {
 	case int:
