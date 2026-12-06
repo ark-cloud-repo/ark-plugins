@@ -30,7 +30,7 @@ var (
 	reSubnetKV         = regexp.MustCompile(`(?i)\b(?:subnet|vpc)\s*=\s*([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)\b`)
 	reDestEN           = regexp.MustCompile(`(?i)\b(?:from|to|into|onto|in|on|under|within|using|toward|towards)\s+(?:the\s+)?(?:(?:subnet|vpc)\s+)?([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)\b`)
 	reDestKO           = regexp.MustCompile(`(?i)([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)(?:으로|로|에|에서)(?:\s|$|[.,;])`)
-	reRefWorkEN1       = regexp.MustCompile(`(?i)\b(?:(?:the\s+)?same\s+(?:subnet|vpc|network)\s+)?(?:as(?:\s+(?:in|with|for))?|like|matching|match|similar\s+to|referencing|referring\s+to|referenced(?:\s+to)?|based\s+on|following|beside|alongside|next\s+to|compared\s+(?:to|with)|comparing|copying|mirroring|unlike|other\s+than|instead\s+of|not)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?[a-z0-9][a-z0-9_-]*(?:'s)?(?:\s+(?:subnet|vpc|network))?\b`)
+	reRefWorkEN1       = regexp.MustCompile(`(?i)\b(?:(?:the\s+)?same\s+(?:subnet|vpc|network)\s+)?(?:as(?:\s+(?:in|with|for))?|like|matching|match|similar\s+to|referencing|referring\s+to|referenced(?:\s+to)?|based\s+on|following|beside|alongside|next\s+to|compared?\s+(?:to|with)|comparing|copying|mirroring|unlike|other\s+than|instead\s+of|not)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?[a-z0-9][a-z0-9_-]*(?:'s)?(?:\s+(?:subnet|vpc|network))?\b`)
 	reRefWorkEN2       = regexp.MustCompile(`(?i)\b(?:to|into|onto|in|on|from|using|with|matching|like|per|for)\s+(?:the\s+)?(?:same\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?[a-z0-9][a-z0-9_-]*'s\s+(?:subnet|vpc|network|nic|interface)\b`)
 	reRefWorkEN3       = regexp.MustCompile(`(?i)\b(?:using|with)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?[a-z0-9][a-z0-9_-]*\s+as\s+(?:a\s+)?(?:reference|baseline|template|example)\b`)
 	reRefWorkKO1       = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:과|와|랑|이랑)\s*(?:같은|동일한|같이|함께)`)
@@ -45,6 +45,9 @@ var (
 	reMutKONICObj      = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:의\s*(?:(?:nic|interface|인터페이스|vcpu|cpu|ram|memory|메모리)\s+)?[a-z0-9][a-z0-9._-]*|[ \t]+(?:(?:nic|interface|인터페이스|vcpu|cpu|ram|memory|메모리)\s+)?[a-z0-9][a-z0-9._-]*)\s*(?:을|를)(?:\s|$|[.,;])`)
 	reMutKOSpec        = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:의|[ \t]+)\s*(?:vcpu|cpu|ram|memory|메모리|스펙|nic|인터페이스|eth\d+|net\d+|ens\d+)\b`)
 	reMutKOObj         = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:을|를)(?:\s|$|[.,;])`)
+	reDelENVerb        = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance|vpc|subnet|volume|disk|pvc|floating\s*ip|fip)\s+)?([a-z0-9][a-z0-9._-]*)\b`)
+	reDelKOObj         = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9._-]*)(?:을|를|이|가)?\s*(?:삭제|제거|해제|폐기)`)
+	reResourceNounID   = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|workload|instance|vpc|subnet|volume|disk|pvc|floating\s*ip|fip)\s+([a-z0-9][a-z0-9._-]*)\b`)
 )
 
 type batchRefs struct {
@@ -61,7 +64,7 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 		return TransactionRequest{}, ErrEmptyPrompt
 	}
 	tenant := normalizeTenant(input.TenantID)
-	clauses := splitClauses(prompt)
+	clauses := splitClausesWithContext(prompt, input.TenantContext)
 
 	usedIPs := make(map[string]bool)
 	if input.TenantContext != nil {
@@ -124,18 +127,143 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 	), nil
 }
 
-func hasExplicitActionKeyword(segment string) bool {
-	lower := strings.ToLower(segment)
-	return containsAny(
-		lower,
-		"create", "add", "launch", "deploy", "provision", "make",
-		"delete", "remove", "destroy", "drop", "release",
-		"update", "resize", "scale", "patch", "modify", "attach", "move", "rewire", "change", "migrate", "switch", "reconnect", "rebind", "assign", "set",
-		"생성", "만들", "추가", "배포", "삭제", "제거", "수정", "변경", "확장", "이동", "연결",
-	)
+func maskWholeIdentifier(text, ident string) string {
+	needle := strings.ToLower(strings.TrimSpace(ident))
+	if needle == "" {
+		return text
+	}
+	cur := text
+	offset := 0
+	for offset < len(cur) {
+		haystack := strings.ToLower(cur)
+		idx := strings.Index(haystack[offset:], needle)
+		if idx < 0 {
+			break
+		}
+		start := offset + idx
+		end := start + len(needle)
+		leftOK := start == 0 || (!isIdentifierChar(haystack[start-1]) && !(haystack[start-1] == '.' && start >= 2 && isIdentifierChar(haystack[start-2])))
+		rightOK := end == len(haystack) || (!isIdentifierChar(haystack[end]) && !(haystack[end] == '.' && end+1 < len(haystack) && isIdentifierChar(haystack[end+1])))
+		if leftOK && rightOK {
+			cur = cur[:start] + " " + cur[end:]
+			offset = start + 1
+			continue
+		}
+		offset = start + 1
+	}
+	return cur
 }
 
-func splitCommaIfActionClauses(segment string) []string {
+func maskCaptureGroup(text string, re *regexp.Regexp) string {
+	cur := text
+	for {
+		locs := re.FindStringSubmatchIndex(cur)
+		if len(locs) < 4 || locs[2] < 0 || locs[3] <= locs[2] {
+			break
+		}
+		cur = cur[:locs[2]] + " " + cur[locs[3]:]
+	}
+	return cur
+}
+
+func isCompoundIdentifier(raw string) bool {
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if c == '-' || c == '_' || c == '.' || (c >= '0' && c <= '9') {
+			return true
+		}
+	}
+	return false
+}
+
+func maskNamedAndContextResourceNouns(text string, tctx *TenantContext) string {
+	cur := maskCaptureGroup(text, reNamed)
+	cur = maskCaptureGroup(cur, reResourceNounID)
+	if tctx == nil {
+		return cur
+	}
+	seen := make(map[string]bool)
+	maskIfEligible := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		low := strings.ToLower(trimmed)
+		if low == "" || seen[low] {
+			return
+		}
+		seen[low] = true
+		if isCompoundIdentifier(trimmed) {
+			cur = maskWholeIdentifier(cur, trimmed)
+			return
+		}
+		reSuffix := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(low) + `(?:'s|의|을|를|이|가|은|는|에|에서|으로|로)(?:\s|$|[.,;])`)
+		for {
+			locs := reSuffix.FindStringIndex(cur)
+			if len(locs) != 2 {
+				break
+			}
+			cur = cur[:locs[0]] + " " + cur[locs[0]+len(low):]
+		}
+	}
+	for _, w := range tctx.Workloads {
+		maskIfEligible(w.Name)
+		maskIfEligible(w.ID)
+	}
+	for _, s := range tctx.Subnets {
+		maskIfEligible(s.Name)
+		maskIfEligible(s.ID)
+	}
+	for _, v := range tctx.VPCs {
+		maskIfEligible(v.Name)
+		maskIfEligible(v.ID)
+	}
+	for _, vol := range tctx.Volumes {
+		maskIfEligible(vol.Name)
+		maskIfEligible(vol.ID)
+	}
+	return cur
+}
+
+func actionScanText(segment string, tctx *TenantContext) string {
+	cleaned := stripReferenceWorkloadPhrases(segment)
+	masked := maskNamedAndContextResourceNouns(cleaned, tctx)
+	return strings.ToLower(masked)
+}
+
+func containsAnyWholeWord(lower string, words ...string) bool {
+	for _, w := range words {
+		if containsWholeIdentifier(lower, w) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasDeleteAction(segment string, tctx *TenantContext) bool {
+	scan := actionScanText(segment, tctx)
+	return containsAnyWholeWord(scan, "delete", "remove", "destroy", "drop", "release", "terminate", "purge") ||
+		containsAny(scan, "삭제", "제거", "해제", "폐기")
+}
+
+func hasUpdateAction(segment string, tctx *TenantContext) bool {
+	scan := actionScanText(segment, tctx)
+	return containsAnyWholeWord(scan, "update", "resize", "scale", "patch", "modify", "attach", "move", "rewire", "change", "migrate", "switch", "reconnect", "rebind", "assign", "set") ||
+		containsAny(scan, "수정", "변경", "확장", "이동", "연결", "재배치")
+}
+
+func hasCreateAction(segment string, tctx *TenantContext) bool {
+	scan := actionScanText(segment, tctx)
+	return containsAnyWholeWord(scan, "create", "add", "launch", "deploy", "provision", "make") ||
+		containsAny(scan, "생성", "만들", "추가", "배포")
+}
+
+func hasExplicitActionKeywordWithContext(segment string, tctx *TenantContext) bool {
+	return hasDeleteAction(segment, tctx) || hasUpdateAction(segment, tctx) || hasCreateAction(segment, tctx)
+}
+
+func hasExplicitActionKeyword(segment string) bool {
+	return hasExplicitActionKeywordWithContext(segment, nil)
+}
+
+func splitCommaIfActionClausesWithContext(segment string, tctx *TenantContext) []string {
 	cur := strings.TrimSpace(segment)
 	if cur == "" {
 		return nil
@@ -149,7 +277,9 @@ func splitCommaIfActionClauses(segment string) []string {
 			}
 			left := strings.TrimSpace(cur[:i])
 			right := strings.TrimSpace(cur[i+1:])
-			if left != "" && right != "" && hasExplicitActionKeyword(left) && hasExplicitActionKeyword(right) {
+			if left != "" && right != "" &&
+				hasExplicitActionKeywordWithContext(left, tctx) &&
+				hasExplicitActionKeywordWithContext(right, tctx) {
 				splitAt = i
 				break
 			}
@@ -164,12 +294,16 @@ func splitCommaIfActionClauses(segment string) []string {
 	return out
 }
 
-func splitClauses(prompt string) []string {
+func splitCommaIfActionClauses(segment string) []string {
+	return splitCommaIfActionClausesWithContext(segment, nil)
+}
+
+func splitClausesWithContext(prompt string, tctx *TenantContext) []string {
 	prepared := reKoreanClauseConj.ReplaceAllString(prompt, "$1\n")
 	parts := reSplitConjNoComma.Split(prepared, -1)
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
-		for _, sub := range splitCommaIfActionClauses(p) {
+		for _, sub := range splitCommaIfActionClausesWithContext(p, tctx) {
 			trimmed := strings.TrimSpace(sub)
 			if trimmed != "" {
 				out = append(out, trimmed)
@@ -180,6 +314,10 @@ func splitClauses(prompt string) []string {
 		return []string{prompt}
 	}
 	return out
+}
+
+func splitClauses(prompt string) []string {
+	return splitClausesWithContext(prompt, nil)
 }
 
 func extractExplicitRefs(clause string) (string, string, string) {
@@ -227,8 +365,7 @@ func compileClauseWithContext(
 		stripped, subnetRef = extractImplicitSubnetRef(stripped, tctx, refs)
 	}
 	cleanedClause := stripped
-	lower := strings.ToLower(stripped)
-	action := detectAction(lower)
+	action := detectActionWithContext(stripped, tctx)
 	var extraClauseSubnets []string
 	if subnetRef != "" {
 		extraClauseSubnets = append(extraClauseSubnets, subnetRef)
@@ -241,7 +378,7 @@ func compileClauseWithContext(
 			extraClauseSubnets = append(extraClauseSubnets, s.ID, s.Name)
 		}
 	}
-	if action == ActionUpdate {
+	if action == ActionUpdate || action == ActionDelete {
 		cleanedClause = stripReferenceWorkloadPhrases(stripped)
 	}
 	kindLower := strings.ToLower(reNICKeyword.ReplaceAllString(cleanedClause, " nic "))
@@ -277,9 +414,29 @@ func compileClauseWithContext(
 			return TransactionOperation{}, fmt.Errorf("cannot determine confirmed update target workload from prompt")
 		}
 	}
+	if action == ActionDelete {
+		confirmed := confirmedDeleteTargetsInClause(clause, kind, tctx, extraClauseSubnets)
+		if len(confirmed) > 1 {
+			return TransactionOperation{}, fmt.Errorf("ambiguous delete targets in clause: %s", strings.Join(confirmed, ", "))
+		}
+		if len(confirmed) == 1 {
+			target = confirmed[0]
+			if tctx != nil {
+				if wl := findWorkloadContext(tctx, target); wl != nil {
+					if strings.Contains(strings.ToUpper(wl.Kind), "POD") {
+						kind = KindPod
+					} else {
+						kind = KindVirtualMachine
+					}
+				}
+			}
+		} else if tctx != nil && (len(tctx.Workloads) > 0 || len(tctx.Subnets) > 0 || len(tctx.VPCs) > 0 || len(tctx.Volumes) > 0) {
+			return TransactionOperation{}, fmt.Errorf("cannot determine confirmed delete target from prompt")
+		}
+	}
 
 	specClause := stripped
-	if action == ActionUpdate {
+	if action == ActionUpdate || action == ActionDelete {
 		specClause = cleanedClause
 	}
 	spec, err := buildContextSpec(
@@ -324,15 +481,19 @@ func compileClauseWithContext(
 	}, nil
 }
 
-func detectAction(lower string) string {
+func detectActionWithContext(segment string, tctx *TenantContext) string {
 	switch {
-	case containsAny(lower, "delete", "remove", "destroy", "drop", "release", "삭제", "제거"):
+	case hasDeleteAction(segment, tctx):
 		return ActionDelete
-	case containsAny(lower, "update", "resize", "scale", "patch", "modify", "attach", "move", "rewire", "수정", "변경", "확장", "이동"):
+	case hasUpdateAction(segment, tctx):
 		return ActionUpdate
 	default:
 		return ActionCreate
 	}
+}
+
+func detectAction(lower string) string {
+	return detectActionWithContext(lower, nil)
 }
 
 func detectKind(lower string) string {
@@ -847,7 +1008,7 @@ func extractExplicitMutatedTargets(cleaned string, tctx *TenantContext) []string
 
 func confirmedUpdateTargetsInClause(clause string, tctx *TenantContext, extraSubnets []string) []string {
 	cleaned := stripDestinationSubnetPhrases(stripReferenceWorkloadPhrases(clause), tctx, extraSubnets)
-	if detectAction(strings.ToLower(cleaned)) != ActionUpdate {
+	if detectActionWithContext(cleaned, tctx) != ActionUpdate {
 		return nil
 	}
 	mutTargets := extractExplicitMutatedTargets(cleaned, tctx)
@@ -876,6 +1037,196 @@ func confirmedUpdateTargetsInClause(clause string, tctx *TenantContext, extraSub
 	return nil
 }
 
+func matchContextDeleteCandidatesForKind(cleaned, kind string, tctx *TenantContext) []string {
+	if tctx == nil {
+		return nil
+	}
+	var matched []string
+	seen := make(map[string]bool)
+	checkMatch := func(nameRaw, idRaw string) {
+		name := strings.ToLower(strings.TrimSpace(nameRaw))
+		id := strings.ToLower(strings.TrimSpace(idRaw))
+		if (name != "" && containsWholeIdentifier(cleaned, name)) || (id != "" && containsWholeIdentifier(cleaned, id)) {
+			canonical := name
+			if canonical == "" {
+				canonical = id
+			}
+			if canonical != "" && !seen[canonical] {
+				seen[canonical] = true
+				matched = append(matched, canonical)
+			}
+		}
+	}
+	switch kind {
+	case KindVirtualMachine, KindPod:
+		for i := range tctx.Workloads {
+			checkMatch(tctx.Workloads[i].Name, tctx.Workloads[i].ID)
+		}
+	case KindSubnet:
+		for i := range tctx.Subnets {
+			checkMatch(tctx.Subnets[i].Name, tctx.Subnets[i].ID)
+		}
+	case KindVPC:
+		for i := range tctx.VPCs {
+			checkMatch(tctx.VPCs[i].Name, tctx.VPCs[i].ID)
+		}
+	case KindVolume:
+		for i := range tctx.Volumes {
+			checkMatch(tctx.Volumes[i].Name, tctx.Volumes[i].ID)
+		}
+		for i := range tctx.Workloads {
+			for j := range tctx.Workloads[i].Volumes {
+				checkMatch(tctx.Workloads[i].Volumes[j].Name, tctx.Workloads[i].Volumes[j].ID)
+			}
+		}
+	case KindFloatingIP:
+		for i := range tctx.Workloads {
+			checkMatch(tctx.Workloads[i].Name, tctx.Workloads[i].ID)
+			for _, nic := range tctx.Workloads[i].NICs {
+				checkMatch(nic.FloatingIP, nic.FloatingIP)
+			}
+		}
+	default:
+		for i := range tctx.Workloads {
+			checkMatch(tctx.Workloads[i].Name, tctx.Workloads[i].ID)
+		}
+		for i := range tctx.Subnets {
+			checkMatch(tctx.Subnets[i].Name, tctx.Subnets[i].ID)
+		}
+		for i := range tctx.VPCs {
+			checkMatch(tctx.VPCs[i].Name, tctx.VPCs[i].ID)
+		}
+		for i := range tctx.Volumes {
+			checkMatch(tctx.Volumes[i].Name, tctx.Volumes[i].ID)
+		}
+	}
+	return matched
+}
+
+func confirmedDeleteTargetsInClause(clause, kind string, tctx *TenantContext, extraSubnets []string) []string {
+	cleaned := stripDestinationSubnetPhrases(stripReferenceWorkloadPhrases(clause), tctx, extraSubnets)
+	if detectActionWithContext(cleaned, tctx) != ActionDelete {
+		return nil
+	}
+	var out []string
+	seen := make(map[string]bool)
+	add := func(raw string) {
+		low := strings.ToLower(strings.TrimSpace(raw))
+		if low == "" || seen[low] || isNICLikeToken(low, tctx) || isSpecToken(low) {
+			return
+		}
+		seen[low] = true
+		out = append(out, low)
+	}
+	for _, m := range reDelENVerb.FindAllStringSubmatch(cleaned, -1) {
+		if len(m) >= 2 {
+			add(m[1])
+		}
+	}
+	for _, m := range reDelKOObj.FindAllStringSubmatch(cleaned, -1) {
+		if len(m) >= 2 {
+			add(m[1])
+		}
+	}
+	if len(out) == 0 && containsAny(strings.ToLower(cleaned), "삭제", "제거", "해제", "폐기") {
+		for _, m := range reMutKOObj.FindAllStringSubmatch(cleaned, -1) {
+			if len(m) >= 2 {
+				add(m[1])
+			}
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+	if tctx != nil {
+		matched := matchContextDeleteCandidatesForKind(cleaned, kind, tctx)
+		if len(matched) == 0 && (kind == KindSubnet || kind == KindVPC) {
+			matched = matchContextDeleteCandidatesForKind(cleaned, KindVirtualMachine, tctx)
+		}
+		if len(matched) == 1 {
+			return matched
+		}
+		return nil
+	}
+	if m := reNamed.FindStringSubmatch(cleaned); len(m) == 2 {
+		tok := strings.ToLower(m[1])
+		if !isStopToken(tok) && reDNS1123Name.MatchString(tok) {
+			return []string{tok}
+		}
+	}
+	if m := reTarget.FindStringSubmatch(cleaned); len(m) == 2 {
+		tok := strings.ToLower(m[1])
+		if !isStopToken(tok) && reDNS1123Name.MatchString(tok) {
+			return []string{tok}
+		}
+	}
+	for _, match := range reKorTarget.FindAllString(strings.ToLower(cleaned), -1) {
+		if isStopToken(match) || isSpecToken(match) || isNICLikeToken(match, nil) {
+			continue
+		}
+		if reDNS1123Name.MatchString(match) {
+			return []string{match}
+		}
+	}
+	return nil
+}
+
+func isDeleteTargetConfirmedInPrompt(prompt, kind, target string, raw map[string]any, tctx *TenantContext, extraSubnets ...string) bool {
+	matcherSet := make(map[string]bool)
+	addMatcher := func(v string) {
+		low := strings.ToLower(strings.TrimSpace(v))
+		if low != "" {
+			matcherSet[low] = true
+		}
+	}
+	addMatcher(target)
+	if tctx != nil {
+		switch kind {
+		case KindVirtualMachine, KindPod:
+			if wl := findWorkloadContext(tctx, target); wl != nil {
+				addMatcher(wl.Name)
+				addMatcher(wl.ID)
+			}
+		case KindSubnet:
+			if sub := findSubnetContext(tctx, target); sub != nil {
+				addMatcher(sub.Name)
+				addMatcher(sub.ID)
+			}
+		case KindVPC:
+			if vpc := findVPCContext(tctx, target); vpc != nil {
+				addMatcher(vpc.Name)
+				addMatcher(vpc.ID)
+			}
+		case KindVolume:
+			if vol := findVolumeContext(tctx, target); vol != nil {
+				addMatcher(vol.Name)
+				addMatcher(vol.ID)
+			}
+		case KindFloatingIP:
+			if wl := findWorkloadContext(tctx, readString(raw["workload_id"])); wl != nil {
+				addMatcher(wl.Name)
+				addMatcher(wl.ID)
+			}
+			addMatcher(readString(raw["floating_ip"]))
+			addMatcher(readString(raw["workload_id"]))
+		}
+	} else if kind == KindFloatingIP {
+		addMatcher(readString(raw["floating_ip"]))
+		addMatcher(readString(raw["workload_id"]))
+	}
+	if len(matcherSet) == 0 {
+		return false
+	}
+	for _, c := range splitClausesWithContext(prompt, tctx) {
+		for _, dt := range confirmedDeleteTargetsInClause(c, kind, tctx, extraSubnets) {
+			if matcherSet[dt] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func maskOtherWorkloadNICSpans(cleaned string, others []string) string {
 	cur := cleaned
 	for _, other := range others {
@@ -893,7 +1244,7 @@ func matchesWorkloadIdent(ident string, matchers map[string]bool) bool {
 }
 
 func scopeConfirmedUpdateClausesForWorkload(prompt, target string, wl *WorkloadContext, tctx *TenantContext, extraSubnets ...string) (string, bool) {
-	clauses := splitClauses(prompt)
+	clauses := splitClausesWithContext(prompt, tctx)
 	matcherSet := make(map[string]bool)
 	addMatcher := func(raw string) {
 		low := strings.ToLower(strings.TrimSpace(raw))

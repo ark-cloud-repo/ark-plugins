@@ -172,11 +172,14 @@ func sanitizeSpec(
 	extraSubnets []string,
 ) (map[string]any, bool, error) {
 	out := map[string]any{}
-	if action == ActionDelete {
-		return out, false, nil
-	}
 	if raw == nil {
 		raw = map[string]any{}
+	}
+	if action == ActionDelete {
+		if err := validateDeleteCandidate(kind, target, raw, tctx, prompt, extraSubnets); err != nil {
+			return nil, false, err
+		}
+		return out, false, nil
 	}
 	if action == ActionUpdate {
 		return sanitizeUpdatePatch(kind, target, raw, tctx, prompt, extraSubnets)
@@ -246,6 +249,43 @@ func sanitizeSpec(
 	}
 
 	return out, false, nil
+}
+
+func validateDeleteCandidate(
+	kind string,
+	target string,
+	raw map[string]any,
+	tctx *TenantContext,
+	prompt string,
+	extraSubnets []string,
+) error {
+	if strings.TrimSpace(prompt) != "" {
+		if !isDeleteTargetConfirmedInPrompt(prompt, kind, target, raw, tctx, extraSubnets...) {
+			return fmt.Errorf("delete %s %q is not confirmed as a delete target in prompt", kind, target)
+		}
+	}
+	if tctx == nil {
+		return nil
+	}
+	switch kind {
+	case KindVirtualMachine, KindPod:
+		if len(tctx.Workloads) > 0 && findWorkloadContext(tctx, target) == nil {
+			return fmt.Errorf("delete workload %q not found in tenant_context", target)
+		}
+	case KindSubnet:
+		if len(tctx.Subnets) > 0 && findSubnetContext(tctx, target) == nil {
+			return fmt.Errorf("delete subnet %q not found in tenant_context", target)
+		}
+	case KindVPC:
+		if len(tctx.VPCs) > 0 && findVPCContext(tctx, target) == nil {
+			return fmt.Errorf("delete vpc %q not found in tenant_context", target)
+		}
+	case KindVolume:
+		if len(tctx.Volumes) > 0 && findVolumeContext(tctx, target) == nil {
+			return fmt.Errorf("delete volume %q not found in tenant_context", target)
+		}
+	}
+	return nil
 }
 
 func sanitizeUpdatePatch(
