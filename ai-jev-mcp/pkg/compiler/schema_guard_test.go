@@ -1375,3 +1375,94 @@ func TestSchemaGuardRejectsPunctuatedAndDelimitedProhibitionLists(t *testing.T) 
 		}
 	}
 }
+
+func TestSchemaGuardRejectsIndentedBlockquoteQuotedProhibitionsAndProhibitedCreates(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "db-01", Name: "db-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "db-02", Name: "db-02", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "app-01", Name: "app-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+		},
+	}
+
+	deleteBlockedPrompts := []string{
+		"Do not delete:\n- delete vm db-01.\n  This VM handles primary traffic.\n- remove vm db-02.\n  Keep this replica online.\n- destroy vm app-01.",
+		"다음 작업 금지:\n- vm db-01 삭제.\n  이 VM은 결제 트래픽을 처리합니다.\n- vm db-02 제거.\n- vm app-01 폐기.",
+		"> Do not delete:\n> - delete vm db-01.\n>   Handles primary traffic.\n> - remove vm db-02.\n> - destroy vm app-01.",
+		`Do not execute "delete vm db-01; remove vm db-02; destroy vm app-01"`,
+		"Never run `delete vm db-01; remove vm db-02; destroy vm app-01`",
+	}
+	for _, prompt := range deleteBlockedPrompts {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		for _, target := range []string{"db-01", "db-02", "app-01"} {
+			if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+				{Action: ActionDelete, Kind: KindVirtualMachine, TargetName: target},
+			}); err == nil {
+				t.Fatalf("%q: expected guard rejection for DELETE %s", prompt, target)
+			}
+		}
+	}
+
+	createBlockedPrompts := []string{
+		"Do not create vm vm-new",
+		"Never create a VM",
+		"VM vm-new 생성 금지",
+		"새 VM을 만들지 마세요",
+		"Do not create:\n- vm vm-new.\n  Reserved for audit.\n- vm vm-extra.",
+		"> Do not create:\n> - vm vm-new.\n> - vm vm-extra.",
+		`Do not run "create vm vm-new; create vm vm-extra"`,
+		"Update vm app-01 to 8 vcpu; do not create any VM",
+		"Create vpc vpc-new 10.50.0.0/16; do not create vm vm-new",
+		"Create vm web-01; do not create vm vm-new",
+	}
+	for _, prompt := range createBlockedPrompts {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVirtualMachine,
+				TargetName: "vm-new",
+				Spec:       map[string]any{"vcpu": 2, "memory_mib": 4096},
+			},
+		}); err == nil {
+			t.Fatalf("%q: expected guard rejection for prohibited CREATE VM vm-new", prompt)
+		}
+	}
+
+	if ops, err := ValidateDecisionOutput(CompileInput{
+		Prompt:        "Create vpc vpc-new 10.50.0.0/16; do not create vm vm-new",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, []TransactionOperation{
+		{
+			Action:     ActionCreate,
+			Kind:       KindVPC,
+			TargetName: "vpc-new",
+			Spec:       map[string]any{"cidr_block": "10.50.0.0/16"},
+		},
+	}); err != nil || len(ops) != 1 {
+		t.Fatalf("expected affirmative CREATE VPC vpc-new to pass, got ops=%+v err=%v", ops, err)
+	}
+
+	if ops, err := ValidateDecisionOutput(CompileInput{
+		Prompt:        "Update vm app-01 to 8 vcpu; do not create any VM",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, []TransactionOperation{
+		{
+			Action:     ActionUpdate,
+			Kind:       KindVirtualMachine,
+			TargetName: "app-01",
+			Spec:       map[string]any{"vcpu": 8},
+		},
+	}); err != nil || len(ops) != 1 {
+		t.Fatalf("expected affirmative UPDATE VM app-01 to pass, got ops=%+v err=%v", ops, err)
+	}
+}

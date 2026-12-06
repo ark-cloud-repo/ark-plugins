@@ -247,4 +247,67 @@ func TestGeminiClientRejectsSchemaGuardAndProhibitionListViolations(t *testing.T
 			}
 		}
 	}
+
+	extraDeleteProhib := []string{
+		"Do not delete:\n- delete vm db-01.\n  This VM handles primary traffic.\n- remove vm db-02.\n  Keep this replica online.\n- destroy vm app-01.",
+		"다음 작업 금지:\n- vm db-01 삭제.\n  이 VM은 결제 트래픽을 처리합니다.\n- vm db-02 제거.\n- vm app-01 폐기.",
+		"> Do not delete:\n> - delete vm db-01.\n>   Handles primary traffic.\n> - remove vm db-02.\n> - destroy vm app-01.",
+		`Do not execute "delete vm db-01; remove vm db-02; destroy vm app-01"`,
+		"Never run `delete vm db-01; remove vm db-02; destroy vm app-01`",
+	}
+	for _, prompt := range extraDeleteProhib {
+		for _, payload := range payloads {
+			srv := newMockGeminiEnvelopeServer(payload, "gemini-3.5-flash-lite-001")
+			tx, err := compileWithGemini(context.Background(), CompileInput{
+				Prompt:        prompt,
+				TenantID:      "prod-core",
+				TenantContext: tctx,
+			}, Config{
+				APIKey:                 "test-key",
+				BaseURL:                srv.URL,
+				AllowLocalTestEndpoint: true,
+				Timeout:                time.Second,
+			})
+			srv.Close()
+			if err == nil || len(tx.Operations) != 0 {
+				t.Fatalf("%q: expected compileWithGemini rejection, got tx=%+v err=%v", prompt, tx, err)
+			}
+		}
+	}
+
+	createProhibPrompts := []string{
+		"Do not create vm vm-new",
+		"VM vm-new 생성 금지",
+		"새 VM을 만들지 마세요",
+		"Do not create:\n- vm vm-new.\n  Reserved for audit.\n- vm vm-extra.",
+		"> Do not create:\n> - vm vm-new.\n> - vm vm-extra.",
+		`Do not run "create vm vm-new; create vm vm-extra"`,
+		"Update vm app-01 to 8 vcpu; do not create any VM",
+		"Create vpc vpc-new 10.50.0.0/16; do not create vm vm-new",
+	}
+	createPayload := []map[string]any{
+		{
+			"action":      "OPERATION_ACTION_CREATE",
+			"kind":        "RESOURCE_KIND_VIRTUAL_MACHINE",
+			"target_name": "vm-new",
+			"spec":        map[string]any{"vcpu": 2, "memory_mib": 4096},
+		},
+	}
+	for _, prompt := range createProhibPrompts {
+		srv := newMockGeminiEnvelopeServer(createPayload, "gemini-3.5-flash-lite-001")
+		tx, err := compileWithGemini(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{
+			APIKey:                 "test-key",
+			BaseURL:                srv.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                time.Second,
+		})
+		srv.Close()
+		if err == nil || len(tx.Operations) != 0 {
+			t.Fatalf("%q: expected compileWithGemini CREATE rejection, got tx=%+v err=%v", prompt, tx, err)
+		}
+	}
 }
