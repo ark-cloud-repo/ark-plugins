@@ -322,7 +322,7 @@ func TestGeminiRejectsSameNameVolumeUpdateAndNegatedDeleteAndFallsBackSafely(t *
 		},
 		{
 			name:   "negated_delete_with_adverb_rejected_and_falls_back_to_app_01_only",
-			prompt: "Do not ever delete vm db-01 and delete vm app-01",
+			prompt: "Do not ever delete vm db-01; delete vm app-01",
 			opsPayload: []map[string]any{
 				{
 					"action":      "OPERATION_ACTION_DELETE",
@@ -394,5 +394,117 @@ func TestGeminiRejectsSameNameVolumeUpdateAndNegatedDeleteAndFallsBackSafely(t *
 				t.Fatalf("expected vcpu=%d, got %+v", tc.wantVCPU, tx.Operations[0].Spec)
 			}
 		})
+	}
+}
+
+func TestGeminiRejectsProhibitionListDeleteCandidatesWithNoDraft(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "db-01", Name: "db-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "db-02", Name: "db-02", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "db-03", Name: "db-03", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "app-01", Name: "app-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+		},
+	}
+
+	prohibitionPrompts := []string{
+		"Do not delete vm db-01, remove vm db-02, or destroy vm app-01",
+		"Do not delete vm db-01, delete vm db-02, or delete vm app-01",
+	}
+	candidatePayloads := [][]map[string]any{
+		{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "db-02", "spec": map[string]any{}},
+		},
+		{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "app-01", "spec": map[string]any{}},
+		},
+		{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "db-02", "spec": map[string]any{}},
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "app-01", "spec": map[string]any{}},
+		},
+		{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "db-01", "spec": map[string]any{}},
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "db-02", "spec": map[string]any{}},
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "app-01", "spec": map[string]any{}},
+		},
+	}
+
+	newMockGemini := func(ops []map[string]any) *httptest.Server {
+		decisionBytes, _ := json.Marshal(map[string]any{
+			"decision_summary": "prohibited candidate",
+			"reasoning_tags":   []string{"test"},
+			"operations":       ops,
+		})
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"modelVersion": "gemini-3.5-flash-lite-001",
+				"candidates": []any{
+					map[string]any{
+						"content": map[string]any{
+							"parts": []any{
+								map[string]any{"text": string(decisionBytes)},
+							},
+						},
+					},
+				},
+			})
+		}))
+	}
+
+	for _, prompt := range prohibitionPrompts {
+		for _, payload := range candidatePayloads {
+			srv := newMockGemini(payload)
+			tx, err := CompileWithContext(context.Background(), CompileInput{
+				Prompt:        prompt,
+				TenantID:      "prod-core",
+				TenantContext: tctx,
+			}, Config{
+				APIKey:                 "test-key",
+				Model:                  DefaultGeminiModel,
+				BaseURL:                srv.URL,
+				AllowLocalTestEndpoint: true,
+				Timeout:                2 * time.Second,
+			})
+			srv.Close()
+			if err == nil || len(tx.Operations) != 0 {
+				t.Fatalf("%q: expected fail-closed rejection with no draft operations, got source=%s ops=%+v err=%v", prompt, tx.EngineSource, tx.Operations, err)
+			}
+		}
+	}
+
+	mixedSrv := newMockGemini([]map[string]any{
+		{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "db-02", "spec": map[string]any{}},
+		{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "app-01", "spec": map[string]any{}},
+	})
+	defer mixedSrv.Close()
+
+	txMix, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "Do not delete vm db-01, remove vm db-02, or destroy vm db-03; delete vm app-01",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                mixedSrv.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("mixed prompt unexpected error: %v", err)
+	}
+	if txMix.EngineSource != EngineSourceDeterministicFallback {
+		t.Fatalf("expected deterministic fallback on rejected prohibition tail candidate, got %s", txMix.EngineSource)
+	}
+	if len(txMix.Operations) != 1 || txMix.Operations[0].Action != ActionDelete ||
+		txMix.Operations[0].Kind != KindVirtualMachine || txMix.Operations[0].TargetName != "app-01" {
+		t.Fatalf("expected ONLY DELETE VIRTUAL_MACHINE app-01, got %+v", txMix.Operations)
 	}
 }
