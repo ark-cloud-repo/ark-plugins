@@ -21,9 +21,11 @@ var (
 	reMTU              = regexp.MustCompile(`(?i)\bmtu\s*(\d{3,5})\b`)
 	reNICName          = regexp.MustCompile(`(?i)\b(eth\d+|net\d+|ens\d+)\b`)
 	reNICKeyword       = regexp.MustCompile(`(?i)\b(?:nic|interface)\s+([a-z0-9][a-z0-9._-]*)\b`)
-	reSplitConjNoComma = regexp.MustCompile(`(?i)\s*(?:\r?\n+|;|&&|\bthen\b|\bbut\b|\bhowever\b|\bwhereas\b|\bwhile\b|\binstead\b|\.\s+|\s+그리고\s+|\s+하고\s+|\s+및\s+|\s+하지만\s+|\s+그러나\s+|\s+대신(?:에)?\s+)\s*`)
-	reKoreanClauseConj = regexp.MustCompile(`(\p{Hangul}+하고|\p{Hangul}+지\s*(?:말고|마시고|않고|말며|않으며|않으면서)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|그대로\s+두고)\s+`)
-	reSoftAnd          = regexp.MustCompile(`(?i)\s+\band\b\s+`)
+	reSplitConjNoComma    = regexp.MustCompile(`(?i)\s*(?:\r?\n+|;|&&|\bthen\b|\bbut\b|\bhowever\b|\bwhereas\b|\bwhile\b|\.\s+|\s+그리고\s+|\s+하고\s+|\s+하지만\s+|\s+그러나\s+|\s+대신(?:에)?\s+)\s*`)
+	reStandaloneInstead   = regexp.MustCompile(`(?i)\binstead\b(?:\s*,)?`)
+	reOfPrefix            = regexp.MustCompile(`(?i)^\s+of\b`)
+	reKoreanClauseConj    = regexp.MustCompile(`(\p{Hangul}+하고|\p{Hangul}+지\s*(?:말고|마시고|않고|말며|않으며|않으면서)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|그대로\s+두고)\s+`)
+	reSoftAnd             = regexp.MustCompile(`(?i)(?:\s+\band\b\s+|\s+및\s+)`)
 	reSubnetRefEN      = regexp.MustCompile(`(?i)\b(?:in|on|under|into|to|within|using)\s+(?:the\s+)?subnet\s+([a-z0-9][a-z0-9-]{0,62})\b`)
 	reSubnetRefKO      = regexp.MustCompile(`(?i)서브넷\s+([a-z0-9][a-z0-9-]{0,62})\s*(?:에|에서|으로|로)|([a-z0-9][a-z0-9-]{0,62})\s*서브넷\s*(?:에|에서|으로|로)`)
 	reVPCRefEN         = regexp.MustCompile(`(?i)\b(?:in|on|under|into|to|within)\s+(?:the\s+)?vpc\s+([a-z0-9][a-z0-9-]{0,62})\b`)
@@ -309,6 +311,50 @@ func hasExplicitActionKeyword(segment string) bool {
 	return hasExplicitActionKeywordWithContext(segment, nil)
 }
 
+func splitStrongClauses(prepared string) []string {
+	parts := reSplitConjNoComma.Split(prepared, -1)
+	var out []string
+	for _, piece := range parts {
+		start := 0
+		for _, m := range reStandaloneInstead.FindAllStringIndex(piece, -1) {
+			if reOfPrefix.MatchString(piece[m[1]:]) {
+				continue
+			}
+			sub := strings.TrimSpace(piece[start:m[0]])
+			if sub != "" {
+				out = append(out, sub)
+			}
+			start = m[1]
+		}
+		if tail := strings.TrimSpace(piece[start:]); tail != "" {
+			out = append(out, tail)
+		}
+	}
+	return out
+}
+
+func canSplitActionCoordination(left, right string, tctx *TenantContext) bool {
+	if left == "" || right == "" {
+		return false
+	}
+	if !hasActionOrProtectiveCue(left, tctx) || !hasActionOrProtectiveCue(right, tctx) {
+		return false
+	}
+	if hasOpenEnglishNegationScope(left, tctx) {
+		return false
+	}
+	if hasTrailingClauseFinalProhibition(right, tctx) {
+		return false
+	}
+	if reLeadingOrNor.MatchString(right) {
+		return false
+	}
+	if !hasOpenEnglishNegationScope(right, tctx) && hasDisjunctiveActionList(right, tctx) {
+		return false
+	}
+	return true
+}
+
 func splitCommaIfActionClausesWithContext(segment string, tctx *TenantContext) []string {
 	cur := strings.TrimSpace(segment)
 	if cur == "" {
@@ -324,9 +370,7 @@ func splitCommaIfActionClausesWithContext(segment string, tctx *TenantContext) [
 			}
 			left := strings.TrimSpace(cur[:i])
 			right := strings.TrimSpace(cur[i+1:])
-			if left != "" && right != "" &&
-				hasActionOrProtectiveCue(left, tctx) &&
-				hasActionOrProtectiveCue(right, tctx) {
+			if canSplitActionCoordination(left, right, tctx) {
 				splitStart = i
 				splitEnd = i + 1
 				break
@@ -338,9 +382,7 @@ func splitCommaIfActionClausesWithContext(segment string, tctx *TenantContext) [
 			}
 			left := strings.TrimSpace(cur[:m[0]])
 			right := strings.TrimSpace(cur[m[1]:])
-			if left != "" && right != "" &&
-				hasActionOrProtectiveCue(left, tctx) &&
-				hasActionOrProtectiveCue(right, tctx) {
+			if canSplitActionCoordination(left, right, tctx) {
 				splitStart = m[0]
 				splitEnd = m[1]
 				break
@@ -363,7 +405,7 @@ func splitCommaIfActionClauses(segment string) []string {
 func splitClausesWithContext(prompt string, tctx *TenantContext) []string {
 	src := stripNegatedParentheticals(prompt, tctx)
 	prepared := reKoreanClauseConj.ReplaceAllString(src, "$1\n")
-	parts := reSplitConjNoComma.Split(prepared, -1)
+	parts := splitStrongClauses(prepared)
 	var out []string
 	sawProtective := false
 	for _, p := range parts {
