@@ -269,19 +269,23 @@ func validateDeleteCandidate(
 	}
 	switch kind {
 	case KindVirtualMachine, KindPod:
-		if len(tctx.Workloads) > 0 && findWorkloadContext(tctx, target) == nil {
+		wl := findWorkloadContext(tctx, target)
+		if (len(tctx.Workloads) > 0 || len(matchingResourceKinds(tctx, target)) > 0) && wl == nil {
 			return fmt.Errorf("delete workload %q not found in tenant_context", target)
 		}
+		if wl != nil && workloadContextKind(wl) != kind {
+			return fmt.Errorf("delete %s %q conflicts with workload kind %s in tenant_context", kind, target, workloadContextKind(wl))
+		}
 	case KindSubnet:
-		if len(tctx.Subnets) > 0 && findSubnetContext(tctx, target) == nil {
+		if (len(tctx.Subnets) > 0 || len(matchingResourceKinds(tctx, target)) > 0) && findSubnetContext(tctx, target) == nil {
 			return fmt.Errorf("delete subnet %q not found in tenant_context", target)
 		}
 	case KindVPC:
-		if len(tctx.VPCs) > 0 && findVPCContext(tctx, target) == nil {
+		if (len(tctx.VPCs) > 0 || len(matchingResourceKinds(tctx, target)) > 0) && findVPCContext(tctx, target) == nil {
 			return fmt.Errorf("delete vpc %q not found in tenant_context", target)
 		}
 	case KindVolume:
-		if len(tctx.Volumes) > 0 && findVolumeContext(tctx, target) == nil {
+		if (len(tctx.Volumes) > 0 || len(matchingResourceKinds(tctx, target)) > 0) && findVolumeContext(tctx, target) == nil {
 			return fmt.Errorf("delete volume %q not found in tenant_context", target)
 		}
 	}
