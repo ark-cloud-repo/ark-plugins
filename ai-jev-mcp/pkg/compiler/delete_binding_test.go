@@ -40,6 +40,7 @@ func TestDeterministicDeleteBindsKindAndTargetWithIncidentalMentions(t *testing.
 		"볼륨이 연결된 app-01 VM을 삭제해줘",
 		"볼륨 app-01은 유지하고 VM app-01을 삭제해줘",
 		"볼륨 vol-1을 첨부한 VM app-01을 삭제해줘",
+		"VM app-01을 삭제하고 볼륨 app-01은 유지해줘",
 	}
 	for _, prompt := range vmDeletePrompts {
 		tx, err := CompileDeterministicWithContext(CompileInput{
