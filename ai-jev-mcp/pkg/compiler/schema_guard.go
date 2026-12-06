@@ -125,6 +125,9 @@ func sanitizeSpec(
 	if action == ActionUpdate {
 		return sanitizeUpdatePatch(kind, target, raw, tctx, prompt, extraSubnets)
 	}
+	if err := validateCreateCandidate(kind, target, raw, tctx, prompt, extraSubnets); err != nil {
+		return nil, false, err
+	}
 
 	switch kind {
 	case KindVirtualMachine, KindPod:
@@ -190,6 +193,146 @@ func sanitizeSpec(
 	}
 
 	return out, false, nil
+}
+
+func validateCreateCandidate(
+	kind string,
+	target string,
+	raw map[string]any,
+	tctx *TenantContext,
+	prompt string,
+	extraSubnets []string,
+) error {
+	if strings.TrimSpace(prompt) == "" {
+		return nil
+	}
+	clauses := splitClausesWithContext(prompt, tctx)
+	if len(clauses) == 0 {
+		return fmt.Errorf("create %s %q is not confirmed by any affirmative create intent in prompt", kind, target)
+	}
+	matchers := collectCreateTargetMatchers(kind, target, raw)
+	prohibited := isTargetProhibitedInPrompt(prompt, matchers, tctx)
+
+	hasMatchingClause := false
+	targetExplicitlyAffirmed := false
+	for _, c := range clauses {
+		if detectActionWithContext(c, tctx) != ActionCreate {
+			continue
+		}
+		core := stripDestinationSubnetPhrases(stripReferenceWorkloadPhrases(c), tctx, extraSubnets)
+		if core == "" {
+			core = c
+		}
+		if !hasPositiveCreateIntent(core, c, tctx) {
+			continue
+		}
+		if !clauseSupportsCreateKind(core, kind, tctx) {
+			continue
+		}
+		hasMatchingClause = true
+		if clauseMentionsAnyMatcher(c, matchers) {
+			targetExplicitlyAffirmed = true
+		}
+	}
+	if !hasMatchingClause {
+		return fmt.Errorf("create %s %q is not confirmed by any affirmative create intent in prompt", kind, target)
+	}
+	if prohibited && !targetExplicitlyAffirmed {
+		return fmt.Errorf("create %s %q is prohibited in prompt", kind, target)
+	}
+	return nil
+}
+
+func collectCreateTargetMatchers(kind, target string, raw map[string]any) []string {
+	var matchers []string
+	seen := make(map[string]bool)
+	add := func(v string) {
+		low := strings.ToLower(strings.TrimSpace(v))
+		if low != "" && !seen[low] {
+			seen[low] = true
+			matchers = append(matchers, low)
+		}
+	}
+	add(target)
+	if kind == KindFloatingIP {
+		add(readString(raw["floating_ip"]))
+		add(readString(raw["workload_id"]))
+	}
+	return matchers
+}
+
+func clauseMentionsAnyMatcher(segment string, matchers []string) bool {
+	for _, m := range matchers {
+		if containsWholeIdentifier(segment, m) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasPositiveCreateIntent(core, full string, tctx *TenantContext) bool {
+	if hasCreateAction(core, tctx) || hasCreateAction(full, tctx) {
+		return true
+	}
+	scan := actionScanText(core, tctx)
+	return containsAnyWholeWord(scan, "spin", "boot", "allocate", "request", "issue", "new") ||
+		containsAny(scan, "구축", "설치", "신규", "할당", "발급")
+}
+
+func clauseSupportsCreateKind(core, kind string, tctx *TenantContext) bool {
+	scan := actionScanText(core, tctx)
+	switch kind {
+	case KindFloatingIP:
+		return containsAnyWholeWord(scan, "fip", "floating-ip") || strings.Contains(scan, "floating ip") || containsAny(scan, "공인ip", "플로팅")
+	case KindSubnet:
+		return containsAnyWholeWord(scan, "subnet") || containsAny(scan, "서브넷")
+	case KindVPC:
+		return containsAnyWholeWord(scan, "vpc")
+	case KindVolume:
+		return containsAnyWholeWord(scan, "volume", "disk", "pvc", "storage") || containsAny(scan, "볼륨", "디스크")
+	case KindPod:
+		return containsAnyWholeWord(scan, "pod", "container", "function") || containsAny(scan, "파드", "컨테이너")
+	case KindVirtualMachine:
+		if containsAnyWholeWord(scan, "vm", "instance", "workload") || strings.Contains(scan, "virtual machine") || containsAny(scan, "가상머신", "인스턴스", "워크로드") {
+			return true
+		}
+		_, hasExplicit, _ := detectExplicitKind(core, tctx)
+		return !hasExplicit
+	default:
+		return false
+	}
+}
+
+func isSegmentProhibited(seg string, tctx *TenantContext) bool {
+	return isClauseNegatedOrProtective(seg, tctx) ||
+		hasOpenEnglishNegationScope(seg, tctx) ||
+		hasTrailingClauseFinalProhibition(seg, tctx)
+}
+
+func isTargetProhibitedInPrompt(prompt string, matchers []string, tctx *TenantContext) bool {
+	if len(matchers) == 0 {
+		return false
+	}
+	normalized := normalizePromptText(prompt)
+	for _, span := range reParenSpan.FindAllString(normalized, -1) {
+		inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(span, "("), ")"))
+		if inner != "" && isSegmentProhibited(inner, tctx) && clauseMentionsAnyMatcher(inner, matchers) {
+			return true
+		}
+	}
+	for _, block := range joinListAndScopedLines(normalized, tctx) {
+		for _, hard := range splitHardClauses(block, tctx) {
+			if isSegmentProhibited(hard, tctx) && clauseMentionsAnyMatcher(hard, matchers) {
+				return true
+			}
+			for _, sub := range splitCommaIfActionClausesWithContext(hard, tctx) {
+				if isSegmentProhibited(sub, tctx) && clauseMentionsAnyMatcher(sub, matchers) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func validateDeleteCandidate(
