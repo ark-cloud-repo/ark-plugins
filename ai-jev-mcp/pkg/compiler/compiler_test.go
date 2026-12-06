@@ -1281,3 +1281,138 @@ func TestSchemaGuardAndDeterministicRejectsActionWordsInReferenceNameAndUnconfir
 		}
 	}
 }
+
+func TestSameNameDifferentKindsDeleteConfirmationAndSchemaGuard(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "edge-01", Name: "edge-01", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+			{ID: "sub-only", Name: "sub-only", VPCID: "vpc-main", CIDRBlock: "10.20.2.0/24", VLANID: 102},
+		},
+		Workloads: []WorkloadContext{
+			{
+				ID:       "edge-01",
+				Name:     "edge-01",
+				Kind:     KindVirtualMachine,
+				SubnetID: "sub-only",
+			},
+			{
+				ID:       "vm-only",
+				Name:     "vm-only",
+				Kind:     KindVirtualMachine,
+				SubnetID: "edge-01",
+			},
+			{
+				ID:       "pod-01",
+				Name:     "pod-01",
+				Kind:     KindPod,
+				SubnetID: "edge-01",
+			},
+		},
+	}
+
+	for _, prompt := range []string{"Delete subnet edge-01", "edge-01 서브넷 삭제", "서브넷 edge-01 삭제"} {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		tx, err := CompileDeterministicWithContext(input, "test")
+		if err != nil {
+			t.Fatalf("%q: unexpected error: %v", prompt, err)
+		}
+		if len(tx.Operations) != 1 || tx.Operations[0].Action != ActionDelete ||
+			tx.Operations[0].Kind != KindSubnet || tx.Operations[0].TargetName != "edge-01" {
+			t.Fatalf("%q: expected DELETE KindSubnet edge-01, got %+v", prompt, tx.Operations)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "edge-01"},
+		}); err == nil {
+			t.Fatalf("%q: expected schema guard to reject DELETE KindVirtualMachine edge-01", prompt)
+		}
+	}
+
+	for _, prompt := range []string{"Delete vm edge-01", "edge-01 가상머신 삭제"} {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		tx, err := CompileDeterministicWithContext(input, "test")
+		if err != nil {
+			t.Fatalf("%q: unexpected error: %v", prompt, err)
+		}
+		if len(tx.Operations) != 1 || tx.Operations[0].Action != ActionDelete ||
+			tx.Operations[0].Kind != KindVirtualMachine || tx.Operations[0].TargetName != "edge-01" {
+			t.Fatalf("%q: expected DELETE KindVirtualMachine edge-01, got %+v", prompt, tx.Operations)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{Action: ActionDelete, Kind: KindSubnet, TargetName: "edge-01"},
+		}); err == nil {
+			t.Fatalf("%q: expected schema guard to reject DELETE KindSubnet edge-01", prompt)
+		}
+	}
+
+	for _, ambigPrompt := range []string{"Delete edge-01", "edge-01 삭제"} {
+		input := CompileInput{Prompt: ambigPrompt, TenantID: "prod-core", TenantContext: tctx}
+		if tx, err := CompileDeterministicWithContext(input, "test"); err == nil {
+			t.Fatalf("%q: expected ambiguous delete fail-closed error, got %+v", ambigPrompt, tx)
+		}
+		for _, k := range []string{KindVirtualMachine, KindSubnet} {
+			if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+				{Action: ActionDelete, Kind: k, TargetName: "edge-01"},
+			}); err == nil {
+				t.Fatalf("%q: expected schema guard to reject unqualified ambiguous DELETE %s edge-01", ambigPrompt, k)
+			}
+		}
+	}
+
+	mismatchInput := CompileInput{Prompt: "Delete subnet vm-only", TenantID: "prod-core", TenantContext: tctx}
+	if tx, err := CompileDeterministicWithContext(mismatchInput, "test"); err == nil {
+		t.Fatalf("expected error for nonexistent subnet vm-only, got %+v", tx)
+	}
+	for _, k := range []string{KindSubnet, KindVirtualMachine} {
+		if _, err := ValidateDecisionOutput(mismatchInput, []TransactionOperation{
+			{Action: ActionDelete, Kind: k, TargetName: "vm-only"},
+		}); err == nil {
+			t.Fatalf("expected schema guard to reject DELETE %s vm-only for 'Delete subnet vm-only'", k)
+		}
+	}
+
+	subOnlyInput := CompileInput{Prompt: "Delete sub-only", TenantID: "prod-core", TenantContext: tctx}
+	subOnlyTx, err := CompileDeterministicWithContext(subOnlyInput, "test")
+	if err != nil {
+		t.Fatalf("Delete sub-only: %v", err)
+	}
+	if len(subOnlyTx.Operations) != 1 || subOnlyTx.Operations[0].Kind != KindSubnet || subOnlyTx.Operations[0].TargetName != "sub-only" {
+		t.Fatalf("expected DELETE KindSubnet sub-only, got %+v", subOnlyTx.Operations)
+	}
+	if _, err := ValidateDecisionOutput(subOnlyInput, []TransactionOperation{
+		{Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "sub-only"},
+	}); err == nil {
+		t.Fatal("expected schema guard to reject DELETE KindVirtualMachine sub-only")
+	}
+
+	bothTx, err := CompileDeterministicWithContext(CompileInput{
+		Prompt:        "Delete subnet edge-01 and delete vm edge-01",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, "test")
+	if err != nil {
+		t.Fatalf("combined same-name delete failed: %v", err)
+	}
+	if len(bothTx.Operations) != 2 ||
+		bothTx.Operations[0].Kind != KindSubnet || bothTx.Operations[0].TargetName != "edge-01" ||
+		bothTx.Operations[1].Kind != KindVirtualMachine || bothTx.Operations[1].TargetName != "edge-01" {
+		t.Fatalf("expected [DELETE Subnet edge-01, DELETE VM edge-01], got %+v", bothTx.Operations)
+	}
+
+	podInput := CompileInput{Prompt: "Delete workload pod-01", TenantID: "prod-core", TenantContext: tctx}
+	podTx, err := CompileDeterministicWithContext(podInput, "test")
+	if err != nil {
+		t.Fatalf("Delete workload pod-01: %v", err)
+	}
+	if len(podTx.Operations) != 1 || podTx.Operations[0].Kind != KindPod || podTx.Operations[0].TargetName != "pod-01" {
+		t.Fatalf("expected DELETE KindPod pod-01, got %+v", podTx.Operations)
+	}
+	if _, err := ValidateDecisionOutput(podInput, []TransactionOperation{
+		{Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "pod-01"},
+	}); err == nil {
+		t.Fatal("expected schema guard to reject DELETE KindVirtualMachine pod-01")
+	}
+}

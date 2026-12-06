@@ -45,9 +45,10 @@ var (
 	reMutKONICObj      = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:의\s*(?:(?:nic|interface|인터페이스|vcpu|cpu|ram|memory|메모리)\s+)?[a-z0-9][a-z0-9._-]*|[ \t]+(?:(?:nic|interface|인터페이스|vcpu|cpu|ram|memory|메모리)\s+)?[a-z0-9][a-z0-9._-]*)\s*(?:을|를)(?:\s|$|[.,;])`)
 	reMutKOSpec        = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:의|[ \t]+)\s*(?:vcpu|cpu|ram|memory|메모리|스펙|nic|인터페이스|eth\d+|net\d+|ens\d+)\b`)
 	reMutKOObj         = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:을|를)(?:\s|$|[.,;])`)
-	reDelENVerb        = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance|vpc|subnet|volume|disk|pvc|floating\s*ip|fip)\s+)?([a-z0-9][a-z0-9._-]*)\b`)
+	reDelENVerb        = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|container|function|workload|instance|vpc|subnet|volume|disk|pvc|storage|floating[\s-]+ip|fip)\s+)?(?:(?:named|called|name)\s+)?([a-z0-9][a-z0-9._-]*)\b`)
 	reDelKOObj         = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9._-]*)(?:을|를|이|가)?\s*(?:삭제|제거|해제|폐기)`)
-	reResourceNounID   = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|workload|instance|vpc|subnet|volume|disk|pvc|floating\s*ip|fip)\s+([a-z0-9][a-z0-9._-]*)\b`)
+	reDelKONounObj     = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9._-]*)(?:의)?\s*(?:서브넷|vpc|볼륨|디스크|파드|컨테이너|가상머신|인스턴스|워크로드|vm|pod|subnet|volume|공인ip|플로팅\s*ip)(?:을|를|이|가)?\s*(?:삭제|제거|해제|폐기)`)
+	reResourceNounID   = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|container|function|workload|instance|vpc|subnet|volume|disk|pvc|storage|floating[\s-]+ip|fip)\s+([a-z0-9][a-z0-9._-]*)\b`)
 )
 
 type batchRefs struct {
@@ -421,21 +422,18 @@ func compileClauseWithContext(
 			extraClauseSubnets = append(extraClauseSubnets, s.ID, s.Name)
 		}
 	}
-	if action == ActionUpdate || action == ActionDelete {
+	if action == ActionUpdate {
 		cleanedClause = stripReferenceWorkloadPhrases(stripped)
+	} else if action == ActionDelete {
+		cleanedClause = stripDestinationSubnetPhrases(stripReferenceWorkloadPhrases(stripped), tctx, extraClauseSubnets)
 	}
-	kindLower := strings.ToLower(reNICKeyword.ReplaceAllString(cleanedClause, " nic "))
-	kind := detectKind(kindLower)
+	kind, explicitKind, explicitWorkload := detectExplicitKind(cleanedClause, tctx)
 	target := detectTargetName(cleanedClause, kind, index)
-	if (kind == KindSubnet || kind == KindVPC) && action != ActionCreate && tctx != nil {
+	if action == ActionUpdate && (kind == KindSubnet || kind == KindVPC) && tctx != nil {
 		if wl := findWorkloadContext(tctx, target); wl != nil {
 			if (kind == KindSubnet && findSubnetContext(tctx, target) == nil) ||
 				(kind == KindVPC && findVPCContext(tctx, target) == nil) {
-				if strings.Contains(strings.ToUpper(wl.Kind), "POD") {
-					kind = KindPod
-				} else {
-					kind = KindVirtualMachine
-				}
+				kind = workloadContextKind(wl)
 			}
 		}
 	}
@@ -447,30 +445,33 @@ func compileClauseWithContext(
 		if len(confirmed) == 1 {
 			target = confirmed[0]
 			if wl := findWorkloadContext(tctx, target); wl != nil {
-				if strings.Contains(strings.ToUpper(wl.Kind), "POD") {
-					kind = KindPod
-				} else {
-					kind = KindVirtualMachine
-				}
+				kind = workloadContextKind(wl)
 			}
 		} else if len(tctx.Workloads) > 0 {
 			return TransactionOperation{}, fmt.Errorf("cannot determine confirmed update target workload from prompt")
 		}
 	}
 	if action == ActionDelete {
-		confirmed := confirmedDeleteTargetsInClause(clause, kind, tctx, extraClauseSubnets)
+		queryKind := ""
+		if explicitKind {
+			queryKind = kind
+		}
+		confirmed := confirmedDeleteTargetsInClause(clause, queryKind, tctx, extraClauseSubnets)
 		if len(confirmed) > 1 {
 			return TransactionOperation{}, fmt.Errorf("ambiguous delete targets in clause: %s", strings.Join(confirmed, ", "))
 		}
 		if len(confirmed) == 1 {
 			target = confirmed[0]
-			if tctx != nil {
+			if explicitWorkload && !explicitKind && tctx != nil {
 				if wl := findWorkloadContext(tctx, target); wl != nil {
-					if strings.Contains(strings.ToUpper(wl.Kind), "POD") {
-						kind = KindPod
-					} else {
-						kind = KindVirtualMachine
-					}
+					kind = workloadContextKind(wl)
+				}
+			} else if !explicitKind && !explicitWorkload && tctx != nil {
+				kinds := matchingResourceKinds(tctx, target)
+				if len(kinds) == 1 {
+					kind = kinds[0]
+				} else if len(kinds) > 1 {
+					return TransactionOperation{}, fmt.Errorf("ambiguous delete target %q matches multiple resource kinds (%s); specify resource kind", target, strings.Join(kinds, ", "))
 				}
 			}
 		} else if tctx != nil && (len(tctx.Workloads) > 0 || len(tctx.Subnets) > 0 || len(tctx.VPCs) > 0 || len(tctx.Volumes) > 0) {
@@ -539,21 +540,77 @@ func detectAction(lower string) string {
 	return detectActionWithContext(lower, nil)
 }
 
-func detectKind(lower string) string {
+func detectExplicitKind(clause string, tctx *TenantContext) (string, bool, bool) {
+	scan := actionScanText(reNICKeyword.ReplaceAllString(clause, " nic "), tctx)
 	switch {
-	case containsAny(lower, "floating ip", "floating-ip", "fip", "공인ip", "플로팅"):
-		return KindFloatingIP
-	case containsAny(lower, "subnet", "서브넷"):
-		return KindSubnet
-	case containsAny(lower, "vpc"):
-		return KindVPC
-	case containsAny(lower, "volume", "disk", "pvc", "storage", "볼륨", "디스크"):
-		return KindVolume
-	case containsAny(lower, "pod", "container", "function", "파드", "컨테이너"):
-		return KindPod
+	case containsAnyWholeWord(scan, "fip", "floating-ip") || strings.Contains(scan, "floating ip") || containsAny(scan, "공인ip", "플로팅"):
+		return KindFloatingIP, true, false
+	case containsAnyWholeWord(scan, "subnet") || containsAny(scan, "서브넷"):
+		return KindSubnet, true, false
+	case containsAnyWholeWord(scan, "vpc"):
+		return KindVPC, true, false
+	case containsAnyWholeWord(scan, "volume", "disk", "pvc", "storage") || containsAny(scan, "볼륨", "디스크"):
+		return KindVolume, true, false
+	case containsAnyWholeWord(scan, "pod", "container", "function") || containsAny(scan, "파드", "컨테이너"):
+		return KindPod, true, false
+	case containsAnyWholeWord(scan, "vm", "instance") || strings.Contains(scan, "virtual machine") || containsAny(scan, "가상머신", "인스턴스"):
+		return KindVirtualMachine, true, false
+	case containsAnyWholeWord(scan, "workload") || containsAny(scan, "워크로드"):
+		return KindVirtualMachine, false, true
 	default:
-		return KindVirtualMachine
+		return KindVirtualMachine, false, false
 	}
+}
+
+func workloadContextKind(wl *WorkloadContext) string {
+	if wl != nil && strings.Contains(strings.ToUpper(wl.Kind), "POD") {
+		return KindPod
+	}
+	return KindVirtualMachine
+}
+
+func matchingResourceKinds(tctx *TenantContext, target string) []string {
+	if tctx == nil || strings.TrimSpace(target) == "" {
+		return nil
+	}
+	var kinds []string
+	if wl := findWorkloadContext(tctx, target); wl != nil {
+		kinds = append(kinds, workloadContextKind(wl))
+	}
+	if findSubnetContext(tctx, target) != nil {
+		kinds = append(kinds, KindSubnet)
+	}
+	if findVPCContext(tctx, target) != nil {
+		kinds = append(kinds, KindVPC)
+	}
+	if findVolumeContext(tctx, target) != nil {
+		kinds = append(kinds, KindVolume)
+	}
+	isFIP := false
+	if _, err := netip.ParseAddr(strings.TrimSpace(target)); err == nil {
+		isFIP = true
+	} else {
+		for _, w := range tctx.Workloads {
+			for _, nic := range w.NICs {
+				if nic.FloatingIP != "" && strings.EqualFold(nic.FloatingIP, strings.TrimSpace(target)) {
+					isFIP = true
+					break
+				}
+			}
+			if isFIP {
+				break
+			}
+		}
+	}
+	if isFIP {
+		kinds = append(kinds, KindFloatingIP)
+	}
+	return kinds
+}
+
+func detectKind(lower string) string {
+	kind, _, _ := detectExplicitKind(lower, nil)
+	return kind
 }
 
 func detectTargetName(clause, kind string, index int) string {
@@ -1151,6 +1208,47 @@ func confirmedDeleteTargetsInClause(clause, kind string, tctx *TenantContext, ex
 	if detectActionWithContext(cleaned, tctx) != ActionDelete {
 		return nil
 	}
+	clauseKind, explicitKind, explicitWorkload := detectExplicitKind(cleaned, tctx)
+	if kind != "" {
+		if explicitKind && clauseKind != kind {
+			return nil
+		}
+		if !explicitKind && explicitWorkload && kind != KindVirtualMachine && kind != KindPod {
+			return nil
+		}
+	}
+	filterByKind := func(cands []string) []string {
+		if tctx == nil || kind == "" {
+			return cands
+		}
+		filtered := make([]string, 0, len(cands))
+		for _, tok := range cands {
+			if explicitKind {
+				filtered = append(filtered, tok)
+				continue
+			}
+			if explicitWorkload {
+				wl := findWorkloadContext(tctx, tok)
+				if wl != nil && workloadContextKind(wl) != kind {
+					continue
+				}
+				if wl == nil && len(matchingResourceKinds(tctx, tok)) > 0 {
+					continue
+				}
+				filtered = append(filtered, tok)
+				continue
+			}
+			kinds := matchingResourceKinds(tctx, tok)
+			if len(kinds) > 1 {
+				continue
+			}
+			if len(kinds) == 1 && kinds[0] != kind {
+				continue
+			}
+			filtered = append(filtered, tok)
+		}
+		return filtered
+	}
 	var out []string
 	seen := make(map[string]bool)
 	add := func(raw string) {
@@ -1169,6 +1267,11 @@ func confirmedDeleteTargetsInClause(clause, kind string, tctx *TenantContext, ex
 			add(m[1])
 		}
 	}
+	for _, m := range reDelKONounObj.FindAllStringSubmatch(cleaned, -1) {
+		if len(m) >= 2 {
+			add(m[1])
+		}
+	}
 	for _, m := range reDelKOObj.FindAllStringSubmatch(cleaned, -1) {
 		if len(m) >= 2 {
 			add(m[1])
@@ -1182,13 +1285,10 @@ func confirmedDeleteTargetsInClause(clause, kind string, tctx *TenantContext, ex
 		}
 	}
 	if len(out) > 0 {
-		return out
+		return filterByKind(out)
 	}
 	if tctx != nil {
-		matched := matchContextDeleteCandidatesForKind(cleaned, kind, tctx)
-		if len(matched) == 0 && (kind == KindSubnet || kind == KindVPC) {
-			matched = matchContextDeleteCandidatesForKind(cleaned, KindVirtualMachine, tctx)
-		}
+		matched := filterByKind(matchContextDeleteCandidatesForKind(cleaned, kind, tctx))
 		if len(matched) == 1 {
 			return matched
 		}
