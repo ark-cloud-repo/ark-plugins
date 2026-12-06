@@ -110,3 +110,50 @@ func TestClauseScopeMultilineProhibitionListsNeverConfirmDeleteTargets(t *testin
 		t.Fatalf("unexpected clauses for create + multiline prohibition: %#v", clausesCreate)
 	}
 }
+
+func TestClauseScopePunctuatedListsAndParenthesizedProhibitions(t *testing.T) {
+	tctx := testDeleteBindingTenantContext()
+
+	blockedPrompts := []string{
+		"Do not delete:\n- delete vm db-01.\n- remove vm db-02.\n- destroy vm app-01.",
+		"Do not delete:\n- delete vm db-01;\n- remove vm db-02;\n- destroy vm app-01.",
+		"Do not delete:\n- delete vm db-01!\n- remove vm db-02!\n- destroy vm app-01!",
+		"Do not delete:\n\n- vm db-01.\n\n- vm db-02.\n- vm app-01.",
+		"Never delete the following VMs.\n- delete vm db-01.\n- remove vm db-02.\n- destroy vm app-01.",
+		"Avoid performing these:\n1. delete vm db-01.\n2. remove vm db-02.\n3. destroy vm app-01.",
+		"다음 작업 금지:\n- vm db-01 삭제.\n- vm db-02 제거.\n- vm app-01 폐기.",
+		"- Deleting vm db-01.\n- Removing vm db-02.\n- Destroying vm app-01.\nis prohibited.",
+		"Do not delete (delete vm db-01; remove vm db-02; destroy vm app-01)",
+		"Never delete [delete vm db-01. remove vm db-02. destroy vm app-01]",
+		"Do not delete (\n  delete vm db-01;\n  remove vm db-02.\n  destroy vm app-01.\n)",
+		"삭제 금지 (vm db-01 삭제; vm db-02 제거; vm app-01 폐기)",
+		"금지 (vm db-01 삭제; vm db-02 제거; vm app-01 폐기)",
+	}
+
+	for _, prompt := range blockedPrompts {
+		for _, vmName := range []string{"db-01", "db-02", "app-01"} {
+			if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, vmName, nil, tctx) {
+				t.Fatalf("%q: prohibited target %s leaked delete confirmation", prompt, vmName)
+			}
+		}
+	}
+
+	mixedPrompts := []string{
+		"Do not delete:\n- delete vm db-01.\n- remove vm db-02.\nDelete vm web-01.",
+		"Do not delete:\n- delete vm db-01.\n\n- remove vm db-02.\n\nDelete vm web-01.",
+		"Do not delete (delete vm db-01; remove vm db-02); delete vm web-01",
+		"Do not delete vm db-01.\n- delete vm web-01.",
+		"금지 (vm db-01 삭제; vm db-02 제거); vm web-01 삭제",
+	}
+
+	for _, prompt := range mixedPrompts {
+		if !isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "web-01", nil, tctx) {
+			t.Fatalf("%q: expected web-01 confirmed for delete", prompt)
+		}
+		for _, protected := range []string{"db-01", "db-02", "app-01"} {
+			if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, protected, nil, tctx) {
+				t.Fatalf("%q: protected target %s must not be confirmed", prompt, protected)
+			}
+		}
+	}
+}
