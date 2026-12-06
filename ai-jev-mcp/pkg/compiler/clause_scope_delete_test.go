@@ -176,6 +176,8 @@ func TestClauseScopeIndentedListsBlockquotesAndQuotedSemicolons(t *testing.T) {
 		`금지: "vm db-01 삭제; vm db-02 제거; vm app-01 폐기"`,
 		`"vm db-01 삭제; vm db-02 제거; vm app-01 폐기" 하지 마`,
 		"Do not execute \"\n  delete vm db-01;\n  remove vm db-02;\n  destroy vm app-01;\n\"",
+		"새 VM을 만들지 마세요",
+		"Do not make vm db-01",
 	}
 
 	for _, prompt := range blockedPrompts {
