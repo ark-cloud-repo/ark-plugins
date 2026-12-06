@@ -44,7 +44,7 @@ var (
 	reStandaloneInstead     = regexp.MustCompile(`(?i)\binstead\b(?:\s*,)?`)
 	reOfPrefix              = regexp.MustCompile(`(?i)^\s+of\b`)
 	reKoreanDaesin          = regexp.MustCompile(`\s+대신(?:에)?(?:\s+|$)`)
-	reListBulletPrefix      = regexp.MustCompile(`^(?:[-*•·])\s+`)
+	reListBulletPrefix      = regexp.MustCompile(`^(?:[-*+•·])\s+`)
 	reListNumberPrefix      = regexp.MustCompile(`^\d+[.)]\s+`)
 	reHardContrastStart     = regexp.MustCompile(`(?i)^(?:but|however|whereas)\b|^instead\b(?:\s*,|\s+[^o]|\s+o[^f]|\s*$)|^(?:하지만|그러나)(?:\s|$)`)
 	reTrailingCoordWord     = regexp.MustCompile(`(?i)(?:^|[\s,])(?:and|or|nor|instead\s+of|rather\s+than|without|except|excluding|및|그리고|또는|혹은|이거나|거나|대신(?:에)?)$`)
@@ -60,7 +60,117 @@ var (
 func normalizePromptText(prompt string) string {
 	s := strings.ReplaceAll(prompt, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
-	return strings.ReplaceAll(s, "’", "'")
+	var b strings.Builder
+	b.Grow(len(s))
+	openSingleSmart := 0
+	for i := 0; i < len(s); {
+		r, w := utf8.DecodeRuneInString(s[i:])
+		switch r {
+		case '‘':
+			openSingleSmart++
+			b.WriteRune(r)
+		case '’':
+			if openSingleSmart > 0 {
+				openSingleSmart--
+				b.WriteRune(r)
+			} else {
+				b.WriteByte('\'')
+			}
+		default:
+			b.WriteRune(r)
+		}
+		i += w
+	}
+	return b.String()
+}
+
+type markdownLine struct {
+	quoteDepth int
+	indent     int
+	text       string
+	bare       string
+	isListItem bool
+}
+
+func parseMarkdownLine(raw string) markdownLine {
+	i := 0
+	leadIndent := 0
+	for i < len(raw) {
+		if raw[i] == ' ' {
+			leadIndent++
+			i++
+			continue
+		}
+		if raw[i] == '\t' {
+			leadIndent += 4
+			i++
+			continue
+		}
+		break
+	}
+	quoteDepth := 0
+	indent := leadIndent
+	if i < len(raw) && raw[i] == '>' {
+		indent = 0
+		for i < len(raw) && raw[i] == '>' {
+			quoteDepth++
+			i++
+			j := i
+			for j < len(raw) && (raw[j] == ' ' || raw[j] == '\t') {
+				j++
+			}
+			if j < len(raw) && raw[j] == '>' {
+				i = j
+				continue
+			}
+			if i < len(raw) && raw[i] == ' ' {
+				i++
+			}
+			break
+		}
+		for i < len(raw) {
+			if raw[i] == ' ' {
+				indent++
+				i++
+				continue
+			}
+			if raw[i] == '\t' {
+				indent += 4
+				i++
+				continue
+			}
+			break
+		}
+	}
+	text := strings.TrimSpace(raw[i:])
+	if text == "" {
+		return markdownLine{quoteDepth: quoteDepth}
+	}
+	bare, isItem := stripLeadingListMarker(text)
+	return markdownLine{
+		quoteDepth: quoteDepth,
+		indent:     indent,
+		text:       text,
+		bare:       bare,
+		isListItem: isItem,
+	}
+}
+
+func nextNonBlankLineAtQuoteDepth(lines []string, startIdx, quoteDepth int) (markdownLine, bool) {
+	for j := startIdx; j < len(lines); j++ {
+		ml := parseMarkdownLine(lines[j])
+		if ml.text == "" {
+			if ml.quoteDepth < quoteDepth {
+				return markdownLine{}, false
+			}
+			continue
+		}
+		if ml.quoteDepth < quoteDepth {
+			return markdownLine{}, false
+		}
+		return ml, true
+	}
+	return markdownLine{}, false
 }
 
 func stripLeadingListMarker(line string) (string, bool) {
@@ -123,40 +233,112 @@ func startsWithContinuationOrSubordinate(line string) bool {
 	return reStartCoordOrSubord.MatchString(strings.TrimSpace(line))
 }
 
+func isASCIIWordByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+func hasClosingQuoteAhead(s string, start int, quote rune) bool {
+	if start >= len(s) {
+		return false
+	}
+	if quote == '\'' {
+		for i := start; i < len(s); {
+			r, w := utf8.DecodeRuneInString(s[i:])
+			if r == '\'' {
+				nextIdx := i + w
+				if nextIdx >= len(s) || !isASCIIWordByte(s[nextIdx]) {
+					return true
+				}
+			}
+			i += w
+		}
+		return false
+	}
+	return strings.IndexRune(s[start:], quote) >= 0
+}
+
 func computeDelimiterDepths(s string) []int {
 	depths := make([]int, len(s))
 	depth := 0
-	for i, r := range s {
-		if r == ')' || r == ']' || r == '}' || r == '）' || r == '」' || r == '』' {
+	var activeQuote rune
+	for i := 0; i < len(s); {
+		r, w := utf8.DecodeRuneInString(s[i:])
+		if w < 1 {
+			w = 1
+		}
+		if activeQuote != 0 {
+			isClose := false
+			if r == activeQuote {
+				if activeQuote == '\'' {
+					nextIdx := i + w
+					if nextIdx >= len(s) || !isASCIIWordByte(s[nextIdx]) || !hasClosingQuoteAhead(s, nextIdx, '\'') {
+						isClose = true
+					}
+				} else {
+					isClose = true
+				}
+			}
+			if isClose {
+				activeQuote = 0
+				for b := 0; b < w && i+b < len(s); b++ {
+					depths[i+b] = depth
+				}
+			} else {
+				for b := 0; b < w && i+b < len(s); b++ {
+					depths[i+b] = depth + 1
+				}
+			}
+			i += w
+			continue
+		}
+		if r == ')' || r == ']' || r == '}' || r == '）' || r == '」' || r == '』' || r == '”' || r == '’' {
 			if depth > 0 {
 				depth--
 			}
 		}
-		w := utf8.RuneLen(r)
-		if w < 1 {
-			w = 1
-		}
 		for b := 0; b < w && i+b < len(s); b++ {
 			depths[i+b] = depth
 		}
-		if r == '(' || r == '[' || r == '{' || r == '（' || r == '「' || r == '『' {
+		switch r {
+		case '(', '[', '{', '（', '「', '『', '“', '‘':
 			depth++
+		case '"', '`':
+			if hasClosingQuoteAhead(s, i+w, r) {
+				activeQuote = r
+			}
+		case '\'':
+			if (i == 0 || !isASCIIWordByte(s[i-1])) && hasClosingQuoteAhead(s, i+w, '\'') {
+				activeQuote = '\''
+			}
 		}
+		i += w
 	}
 	return depths
 }
 
 func unclosedDelimiterDepth(s string) int {
 	depth := 0
+	dblCount := 0
+	tickCount := 0
 	for _, r := range s {
 		switch r {
-		case '(', '[', '{', '（', '「', '『':
+		case '(', '[', '{', '（', '「', '『', '“', '‘':
 			depth++
-		case ')', ']', '}', '）', '」', '』':
+		case ')', ']', '}', '）', '」', '』', '”', '’':
 			if depth > 0 {
 				depth--
 			}
+		case '"':
+			dblCount++
+		case '`':
+			tickCount++
 		}
+	}
+	if dblCount%2 == 1 {
+		depth++
+	}
+	if tickCount%2 == 1 {
+		depth++
 	}
 	return depth
 }
@@ -221,7 +403,7 @@ func isListProhibitionIntro(cur string, tctx *TenantContext) bool {
 	return isProhibitionListHeader(cur, tctx) || strings.HasSuffix(strings.TrimSpace(cur), ":")
 }
 
-func paragraphRequiresJoinAhead(lines []string, startIdx int, cur string, inList bool, prevEndedHard bool, tctx *TenantContext) bool {
+func paragraphRequiresJoinAhead(lines []string, startIdx int, cur string, inList bool, prevEndedHard bool, curQuoteDepth int, listBaseIndent int, hasListBaseIndent bool, tctx *TenantContext) bool {
 	if !inList && (endsWithHardSentenceTerminator(cur) || hasClosedKoreanProtectiveEnding(cur)) {
 		return false
 	}
@@ -229,30 +411,31 @@ func paragraphRequiresJoinAhead(lines []string, startIdx int, cur string, inList
 		if startIdx >= len(lines) {
 			return false
 		}
-		if _, firstIsList := stripLeadingListMarker(strings.TrimSpace(lines[startIdx])); !firstIsList {
+		firstML := parseMarkdownLine(lines[startIdx])
+		firstIsIndented := !firstML.isListItem && firstML.quoteDepth >= curQuoteDepth && hasListBaseIndent && firstML.indent > listBaseIndent
+		if !firstML.isListItem && !firstIsIndented {
 			return false
 		}
 	}
 	for j := startIdx; j < len(lines); j++ {
-		trimmed := strings.TrimSpace(lines[j])
-		if trimmed == "" {
+		ml := parseMarkdownLine(lines[j])
+		if ml.text == "" || ml.quoteDepth < curQuoteDepth {
 			break
 		}
-		if startsWithHardContrastive(trimmed) {
+		if startsWithHardContrastive(ml.text) {
 			break
 		}
-		bare, isListItem := stripLeadingListMarker(trimmed)
-		if reLeadingOrNor.MatchString(bare) {
+		if reLeadingOrNor.MatchString(ml.bare) {
 			return true
 		}
-		if (hasTrailingClauseFinalProhibition(bare, tctx) || reStandaloneProhibTail.MatchString(strings.ToLower(bare))) &&
-			!reKOContrastiveTopic.MatchString(bare) {
+		if (hasTrailingClauseFinalProhibition(ml.bare, tctx) || reStandaloneProhibTail.MatchString(strings.ToLower(ml.bare))) &&
+			!reKOContrastiveTopic.MatchString(ml.bare) {
 			return true
 		}
-		if isListItem {
+		if ml.isListItem || (hasListBaseIndent && ml.indent > listBaseIndent) {
 			continue
 		}
-		if endsWithHardSentenceTerminator(trimmed) || hasClosedKoreanProtectiveEnding(trimmed) {
+		if endsWithHardSentenceTerminator(ml.text) || hasClosedKoreanProtectiveEnding(ml.text) {
 			break
 		}
 	}
@@ -296,12 +479,22 @@ func joinListAndScopedLines(src string, tctx *TenantContext) []string {
 	inListItems := false
 	prevItemEndedHard := false
 	negScopeActive := false
+	curQuoteDepth := 0
+	listBaseIndent := 0
+	hasListBaseIndent := false
 
-	startNewBlock := func(rawLine, bareLine string, isItem bool) {
-		cur = bareLine
+	startNewBlock := func(ml markdownLine) {
+		cur = ml.bare
 		sawBlank = false
-		inListItems = isItem
-		prevItemEndedHard = endsWithHardSentenceTerminator(rawLine)
+		inListItems = ml.isListItem
+		curQuoteDepth = ml.quoteDepth
+		hasListBaseIndent = ml.isListItem
+		if ml.isListItem {
+			listBaseIndent = ml.indent
+		} else {
+			listBaseIndent = 0
+		}
+		prevItemEndedHard = endsWithHardSentenceTerminator(ml.text)
 		curListProhibited = isProhibitionListHeader(cur, tctx)
 		curColonHeader = strings.HasSuffix(strings.TrimSpace(cur), ":")
 		negScopeActive = hasOpenEnglishNegationScope(cur, tctx) || isOpenNegationLead(cur, tctx) || (curColonHeader && isClauseNegatedOrProtective(cur, tctx))
@@ -318,27 +511,29 @@ func joinListAndScopedLines(src string, tctx *TenantContext) []string {
 		inListItems = false
 		prevItemEndedHard = false
 		negScopeActive = false
+		curQuoteDepth = 0
+		listBaseIndent = 0
+		hasListBaseIndent = false
 	}
 
 	for i, raw := range lines {
-		line := strings.TrimSpace(raw)
-		if line == "" {
+		ml := parseMarkdownLine(raw)
+		if ml.text == "" {
 			if cur != "" {
 				sawBlank = true
 			}
 			continue
 		}
-		bare, isListItem := stripLeadingListMarker(line)
 		if cur == "" {
-			startNewBlock(line, bare, isListItem)
+			startNewBlock(ml)
 			continue
 		}
 
 		if unclosedDelimiterDepth(cur) > 0 {
-			cur = cur + " " + line
+			cur = cur + " " + ml.text
 			sawBlank = false
-			prevItemEndedHard = endsWithHardSentenceTerminator(line)
-			if hasOpenEnglishNegationScope(bare, tctx) || isOpenNegationLead(bare, tctx) {
+			prevItemEndedHard = endsWithHardSentenceTerminator(ml.text)
+			if hasOpenEnglishNegationScope(ml.bare, tctx) || isOpenNegationLead(ml.bare, tctx) {
 				negScopeActive = true
 			}
 			if isProhibitionListHeader(cur, tctx) {
@@ -347,37 +542,68 @@ func joinListAndScopedLines(src string, tctx *TenantContext) []string {
 			continue
 		}
 
-		connectorEnd := endsWithContinuationConnector(cur) || isOpenNegationLead(cur, tctx)
-		subordStart := startsWithContinuationOrSubordinate(bare)
-		lowBare := strings.ToLower(bare)
-		isProhibTail := (hasTrailingClauseFinalProhibition(bare, tctx) || reStandaloneProhibTail.MatchString(lowBare)) &&
-			!hasClosedKoreanProtectiveEnding(cur) && !reKOContrastiveTopic.MatchString(bare)
-
-		if startsWithHardContrastive(bare) && !connectorEnd {
+		if ml.quoteDepth < curQuoteDepth {
 			flush()
-			startNewBlock(line, bare, isListItem)
+			startNewBlock(ml)
 			continue
 		}
 
-		continueProhibList := isListItem && curListProhibited && (inListItems || !prevItemEndedHard || isListIntroCue(cur))
-		continueColonList := isListItem && curColonHeader && !sawBlank && (inListItems || !prevItemEndedHard)
+		connectorEnd := endsWithContinuationConnector(cur) || isOpenNegationLead(cur, tctx)
+		subordStart := startsWithContinuationOrSubordinate(ml.bare)
+		lowBare := strings.ToLower(ml.bare)
+		isProhibTail := (hasTrailingClauseFinalProhibition(ml.bare, tctx) || reStandaloneProhibTail.MatchString(lowBare)) &&
+			!hasClosedKoreanProtectiveEnding(cur) && !reKOContrastiveTopic.MatchString(ml.bare)
+
+		if startsWithHardContrastive(ml.bare) && !connectorEnd {
+			flush()
+			startNewBlock(ml)
+			continue
+		}
+
+		lookahead := !sawBlank && paragraphRequiresJoinAhead(lines, i, cur, inListItems, prevItemEndedHard, curQuoteDepth, listBaseIndent, hasListBaseIndent, tctx)
+		isIndentedProhibCont := (curListProhibited || lookahead) && inListItems && !ml.isListItem &&
+			ml.quoteDepth >= curQuoteDepth && hasListBaseIndent && ml.indent > listBaseIndent
+		isBetweenProhibItems := false
+		if (curListProhibited || lookahead) && inListItems && !ml.isListItem && !sawBlank &&
+			ml.quoteDepth >= curQuoteDepth && !hasExplicitActionKeywordWithContext(ml.bare, tctx) {
+			if nextML, ok := nextNonBlankLineAtQuoteDepth(lines, i+1, curQuoteDepth); ok && nextML.isListItem {
+				isBetweenProhibItems = true
+			}
+		}
+		if isIndentedProhibCont || isBetweenProhibItems {
+			cur = neutralizeProhibitedItemSeparators(cur)
+			itemText := neutralizeProhibitedItemSeparators(ml.bare)
+			if itemText != "" {
+				cur = appendJoinedLine(cur, itemText, tctx)
+			}
+			sawBlank = false
+			prevItemEndedHard = endsWithHardSentenceTerminator(ml.text)
+			continue
+		}
+
+		continueProhibList := ml.isListItem && curListProhibited && ml.quoteDepth >= curQuoteDepth && (inListItems || !prevItemEndedHard || isListIntroCue(cur))
+		continueColonList := ml.isListItem && curColonHeader && !sawBlank && ml.quoteDepth >= curQuoteDepth && (inListItems || !prevItemEndedHard)
 		if continueProhibList || continueColonList {
 			if !inListItems && endsWithHardSentenceTerminator(cur) {
 				cur = strings.TrimSpace(strings.TrimRight(strings.TrimSpace(cur), ".;!?")) + ":"
 			}
 			var itemText string
 			if curListProhibited {
-				itemText = neutralizeProhibitedItemSeparators(bare)
+				itemText = neutralizeProhibitedItemSeparators(ml.bare)
 			} else {
-				itemText = stripTrailingListTerminators(bare)
+				itemText = stripTrailingListTerminators(ml.bare)
 			}
 			if itemText != "" {
 				cur = appendJoinedLine(cur, itemText, tctx)
 			}
 			sawBlank = false
 			inListItems = true
-			prevItemEndedHard = endsWithHardSentenceTerminator(line)
-			if hasOpenEnglishNegationScope(bare, tctx) || isOpenNegationLead(bare, tctx) {
+			if !hasListBaseIndent {
+				hasListBaseIndent = true
+				listBaseIndent = ml.indent
+			}
+			prevItemEndedHard = endsWithHardSentenceTerminator(ml.text)
+			if hasOpenEnglishNegationScope(ml.bare, tctx) || isOpenNegationLead(ml.bare, tctx) {
 				negScopeActive = true
 			}
 			if isProhibitionListHeader(cur, tctx) {
@@ -386,47 +612,50 @@ func joinListAndScopedLines(src string, tctx *TenantContext) []string {
 			continue
 		}
 
-		if inListItems && !isListItem && !connectorEnd && !subordStart && !reLeadingOrNor.MatchString(bare) && !isProhibTail {
-			if sawBlank || prevItemEndedHard || hasExplicitActionKeywordWithContext(bare, tctx) {
+		if inListItems && !ml.isListItem && !connectorEnd && !subordStart && !reLeadingOrNor.MatchString(ml.bare) && !isProhibTail && !lookahead {
+			if sawBlank || prevItemEndedHard || hasExplicitActionKeywordWithContext(ml.bare, tctx) {
 				flush()
-				startNewBlock(line, bare, isListItem)
+				startNewBlock(ml)
 				continue
 			}
 		}
 
-		lookahead := !sawBlank && paragraphRequiresJoinAhead(lines, i, cur, inListItems, prevItemEndedHard, tctx)
 		if (endsWithHardSentenceTerminator(cur) || (inListItems && prevItemEndedHard)) &&
-			!(negScopeActive && reLeadingOrNor.MatchString(bare)) &&
+			!(negScopeActive && reLeadingOrNor.MatchString(ml.bare)) &&
 			!lookahead &&
 			!(inListItems && !sawBlank && reStandaloneProhibTail.MatchString(lowBare)) {
 			flush()
-			startNewBlock(line, bare, isListItem)
+			startNewBlock(ml)
 			continue
 		}
 
 		ruleA := connectorEnd
 		ruleB := !sawBlank && subordStart && !hasClosedKoreanProtectiveEnding(cur)
-		ruleC := isListItem && curListProhibited
-		ruleD := !sawBlank && negScopeActive && (hasDeleteAction(bare, tctx) || !hasExplicitActionKeywordWithContext(bare, tctx) || isListItem || isClauseNegatedOrProtective(bare, tctx))
+		ruleC := ml.isListItem && curListProhibited && ml.quoteDepth >= curQuoteDepth
+		ruleD := !sawBlank && negScopeActive && (hasDeleteAction(ml.bare, tctx) || !hasExplicitActionKeywordWithContext(ml.bare, tctx) || ml.isListItem || isClauseNegatedOrProtective(ml.bare, tctx))
 		ruleE := !sawBlank && isProhibTail
 
 		if ruleA || ruleB || ruleC || ruleD || ruleE || lookahead {
 			if inListItems && (lookahead || ruleE) {
 				cur = neutralizeProhibitedItemSeparators(cur)
 			}
-			if ruleC || isListItem {
-				nextItem := bare
+			if ruleC || ml.isListItem {
+				nextItem := ml.bare
 				if curListProhibited || lookahead {
-					nextItem = neutralizeProhibitedItemSeparators(bare)
+					nextItem = neutralizeProhibitedItemSeparators(ml.bare)
 				}
 				cur = appendJoinedLine(cur, nextItem, tctx)
 				inListItems = true
+				if !hasListBaseIndent {
+					hasListBaseIndent = true
+					listBaseIndent = ml.indent
+				}
 			} else {
-				cur = appendJoinedLine(cur, line, tctx)
+				cur = appendJoinedLine(cur, ml.text, tctx)
 			}
 			sawBlank = false
-			prevItemEndedHard = endsWithHardSentenceTerminator(line)
-			if hasOpenEnglishNegationScope(bare, tctx) || isOpenNegationLead(bare, tctx) {
+			prevItemEndedHard = endsWithHardSentenceTerminator(ml.text)
+			if hasOpenEnglishNegationScope(ml.bare, tctx) || isOpenNegationLead(ml.bare, tctx) {
 				negScopeActive = true
 			}
 			if isProhibitionListHeader(cur, tctx) {
@@ -436,7 +665,7 @@ func joinListAndScopedLines(src string, tctx *TenantContext) []string {
 		}
 
 		flush()
-		startNewBlock(line, bare, isListItem)
+		startNewBlock(ml)
 	}
 	flush()
 	return blocks
