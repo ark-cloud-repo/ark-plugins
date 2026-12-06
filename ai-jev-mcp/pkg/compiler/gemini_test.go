@@ -853,3 +853,126 @@ func TestGeminiRejectsSingleNICReferenceWorkloadUpdate(t *testing.T) {
 		}
 	}
 }
+
+func TestGeminiRejectsUnconfirmedReferenceVMDeleteCandidate(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-src", Name: "sub-src", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+			{ID: "sub-dest", Name: "sub-dest", VPCID: "vpc-main", CIDRBlock: "10.20.2.0/24", VLANID: 102},
+		},
+		Workloads: []WorkloadContext{
+			{
+				ID:       "vm-release-ref",
+				Name:     "vm-release-ref",
+				Kind:     KindVirtualMachine,
+				SubnetID: "sub-dest",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "sub-dest", IPAddress: "10.20.2.10"},
+				},
+			},
+			{
+				ID:       "vm-ref",
+				Name:     "vm-ref",
+				Kind:     KindVirtualMachine,
+				SubnetID: "sub-dest",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "sub-dest", IPAddress: "10.20.2.11"},
+				},
+			},
+			{
+				ID:       "vm-app",
+				Name:     "vm-app",
+				Kind:     KindVirtualMachine,
+				SubnetID: "sub-src",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "sub-src", IPAddress: "10.20.1.20"},
+					{NICName: "eth1", SubnetID: "sub-src", IPAddress: "10.20.1.21"},
+				},
+			},
+		},
+	}
+
+	newMockDeleteServer := func(deleteTarget string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			env := map[string]any{
+				"modelVersion": "gemini-2.5-flash",
+				"candidates": []map[string]any{
+					{
+						"content": map[string]any{
+							"parts": []map[string]any{
+								{"text": `{"decision_summary":"wrong reference delete","reasoning_tags":["delete"],"operations":[{"action":"OPERATION_ACTION_DELETE","kind":"RESOURCE_KIND_VIRTUAL_MACHINE","target_name":"` + deleteTarget + `","spec":{}}]}`},
+							},
+						},
+					},
+				},
+			}
+			_ = json.NewEncoder(w).Encode(env)
+		}))
+	}
+
+	for _, tc := range []struct {
+		prompt       string
+		deleteTarget string
+	}{
+		{
+			prompt:       "Using vm-release-ref as reference, move vm-app eth1 to subnet sub-dest",
+			deleteTarget: "vm-release-ref",
+		},
+		{
+			prompt:       "Move vm-app eth1 to the same subnet as vm-ref",
+			deleteTarget: "vm-ref",
+		},
+	} {
+		srv := newMockDeleteServer(tc.deleteTarget)
+		cfg := Config{
+			APIKey:                 "test-key",
+			BaseURL:                srv.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                time.Second,
+		}
+		input := CompileInput{
+			Prompt:        tc.prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}
+		if tx, err := compileWithGemini(context.Background(), input, cfg); err == nil {
+			srv.Close()
+			t.Fatalf("expected compileWithGemini rejection of unconfirmed DELETE %s for %q, got %+v", tc.deleteTarget, tc.prompt, tx)
+		}
+		tx, err := CompileWithContext(context.Background(), input, cfg)
+		srv.Close()
+		if err != nil {
+			t.Fatalf("expected deterministic fallback success for %q, got %v", tc.prompt, err)
+		}
+		if tx.EngineSource != EngineSourceDeterministicFallback || strings.TrimSpace(tx.FallbackReason) == "" {
+			t.Fatalf("expected deterministic fallback with reason for %q, got source=%q reason=%q", tc.prompt, tx.EngineSource, tx.FallbackReason)
+		}
+		if len(tx.Operations) != 1 || tx.Operations[0].Action != ActionUpdate || tx.Operations[0].TargetName != "vm-app" {
+			t.Fatalf("expected single UPDATE on vm-app for %q, got %+v", tc.prompt, tx.Operations)
+		}
+		nics, _ := tx.Operations[0].Spec["nics"].([]map[string]any)
+		if len(nics) != 1 || nics[0]["nic_name"] != "eth1" || nics[0]["subnet_id"] != "sub-dest" {
+			t.Fatalf("expected fallback eth1->sub-dest for %q, got %+v", tc.prompt, nics)
+		}
+	}
+
+	refOnlySrv := newMockDeleteServer("vm-release-ref")
+	defer refOnlySrv.Close()
+	if tx, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "Update like vm-release-ref",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                refOnlySrv.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	}); err == nil {
+		t.Fatalf("expected fail-closed error for reference-only prompt even with mock Gemini DELETE candidate, got %+v", tx)
+	}
+}

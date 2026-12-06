@@ -1133,3 +1133,136 @@ func TestSchemaGuardAndDeterministicRejectsSingleNICReferenceWorkloadAndLeadingR
 		t.Fatalf("unexpected direct single-NIC patch: %+v", directNICs)
 	}
 }
+
+func TestSchemaGuardAndDeterministicRejectsActionWordsInReferenceNameAndUnconfirmedDelete(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-src", Name: "sub-src", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+			{ID: "sub-dest", Name: "sub-dest", VPCID: "vpc-main", CIDRBlock: "10.20.2.0/24", VLANID: 102},
+		},
+		Workloads: []WorkloadContext{
+			{
+				ID:       "vm-release-ref",
+				Name:     "vm-release-ref",
+				Kind:     KindVirtualMachine,
+				SubnetID: "sub-dest",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "sub-dest", IPAddress: "10.20.2.10"},
+				},
+			},
+			{
+				ID:       "vm-delete-ref",
+				Name:     "vm-delete-ref",
+				Kind:     KindVirtualMachine,
+				SubnetID: "sub-dest",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "sub-dest", IPAddress: "10.20.2.11"},
+				},
+			},
+			{
+				ID:       "vm-app",
+				Name:     "vm-app",
+				Kind:     KindVirtualMachine,
+				SubnetID: "sub-src",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "sub-src", IPAddress: "10.20.1.20"},
+					{NICName: "eth1", SubnetID: "sub-src", IPAddress: "10.20.1.21"},
+				},
+			},
+		},
+	}
+
+	movePrompts := []string{
+		"Using vm-release-ref as reference, move vm-app eth1 to subnet sub-dest",
+		"Move vm-app eth1 to the same subnet as vm-release-ref",
+		"vm-release-ref를 참고해서, vm-app eth1을 sub-dest로 이동",
+		"Based on vm-delete-ref, move vm-app eth1 to subnet sub-dest",
+		"Move vm-app eth1 to the same subnet as vm-delete-ref",
+		"vm-delete-ref 기준으로 vm-app eth1을 sub-dest로 이동",
+	}
+
+	for _, prompt := range movePrompts {
+		input := CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}
+		tx, err := CompileDeterministicWithContext(input, "test")
+		if err != nil {
+			t.Fatalf("expected deterministic move success for %q, got %v", prompt, err)
+		}
+		if len(tx.Operations) != 1 || tx.Operations[0].Action != ActionUpdate || tx.Operations[0].TargetName != "vm-app" {
+			t.Fatalf("expected single UPDATE vm-app for %q, got %+v", prompt, tx.Operations)
+		}
+		nics, _ := tx.Operations[0].Spec["nics"].([]map[string]any)
+		if len(nics) != 1 || nics[0]["nic_name"] != "eth1" || nics[0]["subnet_id"] != "sub-dest" {
+			t.Fatalf("expected eth1->sub-dest for %q, got %+v", prompt, nics)
+		}
+
+		for _, forbiddenTarget := range []string{"vm-release-ref", "vm-delete-ref", "vm-app"} {
+			if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+				{
+					Action:     ActionDelete,
+					Kind:       KindVirtualMachine,
+					TargetName: forbiddenTarget,
+				},
+			}); err == nil {
+				t.Fatalf("expected schema guard rejection of DELETE %s for move prompt %q", forbiddenTarget, prompt)
+			}
+		}
+	}
+
+	directMoveInput := CompileInput{
+		Prompt:        "Move vm-release-ref eth0 to subnet sub-src",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}
+	directTx, err := CompileDeterministicWithContext(directMoveInput, "test")
+	if err != nil {
+		t.Fatalf("expected direct move of vm-release-ref to pass, got %v", err)
+	}
+	if len(directTx.Operations) != 1 || directTx.Operations[0].Action != ActionUpdate || directTx.Operations[0].TargetName != "vm-release-ref" {
+		t.Fatalf("expected single UPDATE on vm-release-ref, got %+v", directTx.Operations)
+	}
+
+	for _, delPrompt := range []string{"Delete vm-release-ref", "vm-release-ref 삭제"} {
+		delInput := CompileInput{
+			Prompt:        delPrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}
+		delTx, err := CompileDeterministicWithContext(delInput, "test")
+		if err != nil {
+			t.Fatalf("expected explicit delete %q to pass, got %v", delPrompt, err)
+		}
+		if len(delTx.Operations) != 1 || delTx.Operations[0].Action != ActionDelete || delTx.Operations[0].TargetName != "vm-release-ref" {
+			t.Fatalf("expected single DELETE on vm-release-ref for %q, got %+v", delPrompt, delTx.Operations)
+		}
+	}
+
+	scopedDelInput := CompileInput{
+		Prompt:        "Delete vm-app, using vm-release-ref as reference",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}
+	scopedDelTx, err := CompileDeterministicWithContext(scopedDelInput, "test")
+	if err != nil {
+		t.Fatalf("expected explicit delete vm-app to pass, got %v", err)
+	}
+	if len(scopedDelTx.Operations) != 1 || scopedDelTx.Operations[0].Action != ActionDelete || scopedDelTx.Operations[0].TargetName != "vm-app" {
+		t.Fatalf("expected single DELETE on vm-app, got %+v", scopedDelTx.Operations)
+	}
+	if _, err := ValidateDecisionOutput(scopedDelInput, []TransactionOperation{
+		{
+			Action:     ActionDelete,
+			Kind:       KindVirtualMachine,
+			TargetName: "vm-release-ref",
+		},
+	}); err == nil {
+		t.Fatal("expected schema guard rejection when deleting reference vm-release-ref instead of confirmed vm-app")
+	}
+}
