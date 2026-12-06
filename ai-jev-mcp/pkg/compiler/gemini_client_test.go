@@ -310,4 +310,57 @@ func TestGeminiClientRejectsSchemaGuardAndProhibitionListViolations(t *testing.T
 			t.Fatalf("%q: expected compileWithGemini CREATE rejection, got tx=%+v err=%v", prompt, tx, err)
 		}
 	}
+
+	refCreateCases := []struct {
+		prompt  string
+		payload []map[string]any
+	}{
+		{
+			prompt: "Create vm vm-new like vm-ref in subnet sub-app. Do not create vm-ref.",
+			payload: []map[string]any{
+				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-ref", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+			},
+		},
+		{
+			prompt: "vm-ref 참고해서 vm-new 생성해줘. vm-ref는 만들지 마세요.",
+			payload: []map[string]any{
+				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-ref", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+			},
+		},
+		{
+			prompt: "Create vpc vpc-edge for vm vm-prod. Do not create any VM.",
+			payload: []map[string]any{
+				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod", "spec": map[string]any{"vcpu": 4, "memory_mib": 4096}},
+			},
+		},
+		{
+			prompt: "Create vpc vpc-edge for vm-prod; do not create vm-prod",
+			payload: []map[string]any{
+				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod", "spec": map[string]any{"vcpu": 4, "memory_mib": 4096}},
+			},
+		},
+	}
+	tctxRef := &TenantContext{
+		TenantID:  "prod-core",
+		VPCs:      []VPCContext{{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"}},
+		Subnets:   []SubnetContext{{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101}},
+		Workloads: []WorkloadContext{{ID: "vm-ref", Name: "vm-ref", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 2048, SubnetID: "sub-app"}, {ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 4096, SubnetID: "sub-app"}},
+	}
+	for _, tc := range refCreateCases {
+		srv := newMockGeminiEnvelopeServer(tc.payload, "gemini-3.5-flash-lite-001")
+		tx, err := compileWithGemini(context.Background(), CompileInput{
+			Prompt:        tc.prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctxRef,
+		}, Config{
+			APIKey:                 "test-key",
+			BaseURL:                srv.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                time.Second,
+		})
+		srv.Close()
+		if err == nil || len(tx.Operations) != 0 {
+			t.Fatalf("%q: expected compileWithGemini prohibited reference CREATE rejection, got tx=%+v err=%v", tc.prompt, tx, err)
+		}
+	}
 }

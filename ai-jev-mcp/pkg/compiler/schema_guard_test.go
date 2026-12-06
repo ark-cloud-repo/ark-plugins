@@ -1466,3 +1466,116 @@ func TestSchemaGuardRejectsIndentedBlockquoteQuotedProhibitionsAndProhibitedCrea
 		t.Fatalf("expected affirmative UPDATE VM app-01 to pass, got ops=%+v err=%v", ops, err)
 	}
 }
+
+func TestSchemaGuardRejectsReferenceAndCrossKindProhibitedCreates(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "vm-ref", Name: "vm-ref", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 2048, SubnetID: "sub-app"},
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "vm-web", Name: "vm-web", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 2048, SubnetID: "sub-app"},
+		},
+	}
+
+	refCreatePrompts := []string{
+		"Create vm vm-new like vm-ref in subnet sub-app. Do not create vm-ref.",
+		"Create vm-new based on vm-ref; never create vm-ref",
+		"vm-ref 참고해서 vm-new 생성해줘. vm-ref는 만들지 마세요.",
+		"Create vm vm-new from vm-ref; do not create vm-ref",
+	}
+	for _, prompt := range refCreatePrompts {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVirtualMachine,
+				TargetName: "vm-ref",
+				Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+			},
+		}); err == nil {
+			t.Fatalf("%q: expected guard rejection for prohibited reference CREATE VM vm-ref", prompt)
+		}
+		if ops, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVirtualMachine,
+				TargetName: "vm-new",
+				Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+			},
+		}); err != nil || len(ops) != 1 || ops[0].TargetName != "vm-new" {
+			t.Fatalf("%q: expected guard acceptance for allowed CREATE VM vm-new, got ops=%+v err=%v", prompt, ops, err)
+		}
+	}
+
+	vpcPrompts := []string{
+		"Create vpc vpc-edge for vm vm-prod. Do not create any VM.",
+		"Create vpc vpc-edge for vm-prod; do not create vm-prod",
+		"vm-prod 용 vpc vpc-edge 만들어줘, VM은 만들지 마",
+	}
+	for _, prompt := range vpcPrompts {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVirtualMachine,
+				TargetName: "vm-prod",
+				Spec:       map[string]any{"vcpu": 4, "memory_mib": 4096},
+			},
+		}); err == nil {
+			t.Fatalf("%q: expected guard rejection for prohibited CREATE VM vm-prod in VPC prompt", prompt)
+		}
+		if ops, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVPC,
+				TargetName: "vpc-edge",
+				Spec:       map[string]any{"cidr_block": "10.60.0.0/16"},
+			},
+		}); err != nil || len(ops) != 1 || ops[0].Kind != KindVPC || ops[0].TargetName != "vpc-edge" {
+			t.Fatalf("%q: expected guard acceptance for CREATE VPC vpc-edge, got ops=%+v err=%v", prompt, ops, err)
+		}
+	}
+
+	unprohibRef := CompileInput{Prompt: "Create vm-new like vm-ref", TenantID: "prod-core", TenantContext: tctx}
+	if _, err := ValidateDecisionOutput(unprohibRef, []TransactionOperation{
+		{
+			Action:     ActionCreate,
+			Kind:       KindVirtualMachine,
+			TargetName: "vm-ref",
+			Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+		},
+	}); err == nil {
+		t.Fatal("expected guard rejection when candidate targets only reference workload vm-ref")
+	}
+	if ops, err := ValidateDecisionOutput(unprohibRef, []TransactionOperation{
+		{
+			Action:     ActionCreate,
+			Kind:       KindVirtualMachine,
+			TargetName: "vm-new",
+			Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+		},
+	}); err != nil || len(ops) != 1 {
+		t.Fatalf("expected CREATE VM vm-new to pass on unprohibited reference prompt, got ops=%+v err=%v", ops, err)
+	}
+
+	if ops, err := ValidateDecisionOutput(CompileInput{
+		Prompt:        "Allocate floating ip for vm-web",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, []TransactionOperation{
+		{
+			Action:     ActionCreate,
+			Kind:       KindFloatingIP,
+			TargetName: "fip-web",
+			Spec:       map[string]any{"nic_name": "eth0", "workload_id": "vm-web", "floating_ip": "10.99.0.10"},
+		},
+	}); err != nil || len(ops) != 1 || ops[0].Kind != KindFloatingIP {
+		t.Fatalf("expected CREATE FLOATING_IP for vm-web to remain valid, got ops=%+v err=%v", ops, err)
+	}
+}
