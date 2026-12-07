@@ -2676,6 +2676,19 @@ func TestParentheticalAndBracketedDisjunctionRejectionWithSpecAndQuotedControls(
 		`Create VM "vm-a" (or create VM "vm-b", do not touch VM "vm-c")`,
 		`Create VM "vm-a" (do not touch VM "vm-c"; or create VM "vm-b")`,
 		`Create VM "vm-a" (or do not create anything)`,
+		`Create VM "vm-a" {or create VM "vm-b"}`,
+		`Create VM "vm-a" —or create VM "vm-b"`,
+		`Create VM "vm-a" –or create VM "vm-b"`,
+		`Create VM "vm-a" --or create VM "vm-b"`,
+		`Create VM "vm-a".or create VM "vm-b"`,
+		`Create VM "vm-a" | create VM "vm-b"`,
+		`Create VM "vm-a" || create VM "vm-b"`,
+		`Create VM "vm-a" /create VM "vm-b"`,
+		`Create VM "vm-a" <or create VM "vm-b">`,
+		`Create VM "vm-a" {alternatively, create VM "vm-b"}`,
+		`Create VM "vm-a" {또는 VM "vm-b" 생성}`,
+		`Create VM "vm-a" —또는 VM "vm-b" 생성`,
+		`Create VM "vm-a".또는 VM "vm-b" 생성`,
 	}
 	for _, prompt := range disjunctivePrompts {
 		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
@@ -2712,6 +2725,9 @@ func TestParentheticalAndBracketedDisjunctionRejectionWithSpecAndQuotedControls(
 		{`Create VM "vm-a" (image="ubuntu:or-24.04")`, "vm-a"},
 		{`Create VM "vm-a" (node="node-alternatively-01")`, "vm-a"},
 		{`Create VM (named "or-vm")`, "or-vm"},
+		{`Create VM vm-or-01`, "vm-or-01"},
+		{`Create VM or-vm`, "or-vm"},
+		{`Create VM "vm-a" with image ghcr.io/ark/ubuntu:24.04`, "vm-a"},
 	}
 	for _, tc := range validSingleControls {
 		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
@@ -2738,6 +2754,7 @@ func TestParentheticalAndBracketedDisjunctionRejectionWithSpecAndQuotedControls(
 		`Create VM "vm-a" [do not create VM "vm-c" or VM "vm-d"]`,
 		`Create VM "vm-a" (not VM "vm-c" or VM "vm-d")`,
 		`Create VM "vm-a" (VM "vm-c" 또는 VM "vm-d" 생성 금지)`,
+		`Create VM "vm-a" {do not create VM "vm-c" or VM "vm-d"}`,
 	}
 	for _, prompt := range prohibitedGroupControls {
 		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
