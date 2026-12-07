@@ -18,13 +18,21 @@ var (
 	reCreateKindNoun      = regexp.MustCompile(`(?i)\b(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|workload|pod|container|function|subnet|vpc|volume|disk|pvc|storage)\b|(공인\s*ip|플로팅(?:\s*ip)?|가상머신|인스턴스|워크로드|파드|컨테이너|서브넷|볼륨|디스크)`)
 	rePrepBoundaryEN      = regexp.MustCompile(`(?i)\b(?:in|on|at|to|from|for|with|using|under|before|after|like|referencing|referring|based|modeled|cloned|copied|hosting|serving|supporting|intended|dedicated|attached|assigned|except|without)\b`)
 	rePrepBoundaryKO      = regexp.MustCompile(`(?:참고|기반|복제|모방|제외|대신|말고|위한|전용|(?:\s|[a-z0-9_-])용(?:\s|$|[.,;]))`)
-	reProhibObjKind       = regexp.MustCompile(`(?i)\b(?:vpc|subnet|volume|disk|pvc|storage|floating[\s-]+ip|fip|pod|container|function|vm|virtual[\s-]+machine|instance|workload)\s+([a-z0-9][a-z0-9_-]*)\b|(?:vpc|서브넷|볼륨|디스크|공인\s*ip|플로팅|파드|컨테이너|vm|가상머신|인스턴스|워크로드)\s+([a-z0-9][a-z0-9_-]*)|([a-z0-9][a-z0-9_-]*)\s*(?:은|는|을|를|도)\s*(?:생성|만들|추가|배포|삭제|제거|건드리|변경|수정)`)
-	reNamedKO             = regexp.MustCompile(`이름(?:이|은|을|를)?\s+([a-z0-9][a-z0-9._-]*)`)
-	reIDBeforeKind        = regexp.MustCompile(`(?i)(?:^|[\s,(])([a-z0-9][a-z0-9._-]*)(?:의)?\s+(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage|공인\s*ip|플로팅(?:\s*ip)?|가상머신|인스턴스|워크로드|파드|컨테이너|서브넷|볼륨|디스크)(?:[\s.,;)'"]|은|는|을|를|이|가|와|과|랑|만|도|하나|$)`)
-	reCreateVerbDirectEN  = regexp.MustCompile(`(?i)\b(?:create|provision|launch|deploy|add|make|spin\s+up|boot|allocate|request|issue|new)\s+(?:(?:new|single|another)\s+)?([a-z0-9][a-z0-9._-]*)(?:\s|$|[.,;])`)
-	reCreateVerbDirectKO  = regexp.MustCompile(`(?i)(?:^|\s)([a-z0-9][a-z0-9._-]*)(?:을|를|은|는|이|가)?\s+(?:하나\s+)?(?:생성|만들|추가|배포|구축|설치|할당|발급)`)
-	reCreateQualifierKV   = regexp.MustCompile(`(?i)\b(?:image|image_ref|node|node_name|pool|storage_pool|gpu|gpu_profile|cidr|cidr_block|gateway|gateway_ip|vlan|vlan_id|mtu|access_mode|subnet_id|vpc_id|ip|ip_address)\s*(?:=|:|\s)\s*[a-z0-9][a-z0-9._:/-]*`)
+	reProhibObjKind       = regexp.MustCompile(`(?i)\b(?:vpc|subnet|volume|disk|pvc|storage|floating[\s-]+ip|fip|pod|container|function|vm|virtual[\s-]+machine|instance|workload)\s+((?:"[^"\n]*"|'[^'\n]*'|` + "`[^`\n]*`" + `|“[^”\n]*”|‘[^’\n]*’|[a-z0-9][a-z0-9._-]*))|(?:vpc|서브넷|볼륨|디스크|공인\s*ip|플로팅|파드|컨테이너|vm|가상머신|인스턴스|워크로드)\s+((?:"[^"\n]*"|'[^'\n]*'|` + "`[^`\n]*`" + `|“[^”\n]*”|‘[^’\n]*’|[a-z0-9][a-z0-9._-]*))|((?:"[^"\n]*"|'[^'\n]*'|` + "`[^`\n]*`" + `|“[^”\n]*”|‘[^’\n]*’|[a-z0-9][a-z0-9_-]*))\s*(?:은|는|을|를|도)\s*(?:생성|만들|추가|배포|삭제|제거|건드리|변경|수정)`)
+	reNamedKO             = regexp.MustCompile(`이름(?:이|은|을|를)?\s*(?:[:=]\s*)?((?:"[^"\n]*"|'[^'\n]*'|` + "`[^`\n]*`" + `|“[^”\n]*”|‘[^’\n]*’|[^\s,;]+))`)
+	reNamedKORa           = regexp.MustCompile(`(?i)((?:"[^"\n]*"|'[^'\n]*'|` + "`[^`\n]*`" + `|“[^”\n]*”|‘[^’\n]*’|[a-z0-9][a-z0-9._-]*))\s*(?:이)?(?:라는|이란)(?:\s+이름(?:의)?)?`)
+	reQuotedBeforeKind    = regexp.MustCompile(`(?i)(?:^|[\s,(])((?:"[^"\n]*"|'[^'\n]*'|` + "`[^`\n]*`" + `|“[^”\n]*”|‘[^’\n]*’))(?:의|인|(?:이)?(?:라는|이란))?\s+(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage|공인\s*ip|플로팅(?:\s*ip)?|가상머신|인스턴스|워크로드|파드|컨테이너|서브넷|볼륨|디스크)(?:[\s.,;)'"]|으로|에서|은|는|을|를|이|가|와|과|랑|만|도|로|에|하나|$)`)
+	reIDBeforeKind        = regexp.MustCompile(`(?i)(?:^|[\s,(])([a-z0-9][a-z0-9._-]*)(?:의|인|라는|이란)?\s+(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage|공인\s*ip|플로팅(?:\s*ip)?|가상머신|인스턴스|워크로드|파드|컨테이너|서브넷|볼륨|디스크)(?:[\s.,;)'"]|으로|에서|은|는|을|를|이|가|와|과|랑|만|도|로|에|하나|$)`)
+	reCreateVerbDirectEN  = regexp.MustCompile(`(?i)\b(?:create|provision|launch|deploy|add|make|spin\s+up|boot|allocate|request|issue|new)\s+(?:(?:new|single|another)\s+)?((?:"[^"\n]*"|'[^'\n]*'|` + "`[^`\n]*`" + `|“[^”\n]*”|‘[^’\n]*’|[a-z0-9][a-z0-9._-]*))(?:\s|$|[.,;])`)
+	reCreateVerbDirectKO  = regexp.MustCompile(`(?i)(?:^|\s)((?:"[^"\n]*"|'[^'\n]*'|` + "`[^`\n]*`" + `|“[^”\n]*”|‘[^’\n]*’|[a-z0-9][a-z0-9._-]*))(?:을|를|은|는|이|가)?\s+(?:하나\s+)?(?:생성|만들|추가|배포|구축|설치|할당|발급)`)
+	reCreateQualifierKV   = regexp.MustCompile(`(?i)\b(?:image|image_ref|node|node_name|pool|storage_pool|gpu|gpu_profile|cidr|cidr_block|gateway|gateway_ip|vlan|vlan_id|mtu|access_mode|subnet_id|vpc_id|ip|ip_address)\s*(?:=|:|\s)\s*(?:"[^"\n]*"|'[^'\n]*'|` + "`[^`\n]*`" + `|[a-z0-9][a-z0-9._:/-]*)`)
 	reCreateSpecUnitToken = regexp.MustCompile(`(?i)^\d+(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|g|m|ghz|mhz)?$`)
+	reQuotedNetRefEN      = regexp.MustCompile(`(?i)\b(?:in|on|into|under|to)\s+(?:the\s+)?(?:subnet|vpc)\s+(?:"[^"\n]*"|'[^'\n]*'|` + "`[^`\n]*`" + `|“[^”\n]*”|‘[^’\n]*’)`)
+	reQuotedNetRefKO      = regexp.MustCompile(`(?i)(?:(?:서브넷|vpc|subnet)\s+(?:"[^"\n]*"|'[^'\n]*'|` + "`[^`\n]*`" + `|“[^”\n]*”|‘[^’\n]*’)|(?:"[^"\n]*"|'[^'\n]*'|` + "`[^`\n]*`" + `|“[^”\n]*”|‘[^’\n]*’)\s*(?:서브넷|vpc|subnet))(?:에서|으로|안에|안|에|로)`)
+	reQuotedSpan          = regexp.MustCompile(`"[^"\n]*"|'[^'\n]*'|` + "`[^`\n]*`" + `|“[^”\n]*”|‘[^’\n]*’`)
+	reExplicitNameCueEN   = regexp.MustCompile(`(?i)\b(?:named|called)\b|\bname\s*(?:[:=]|(?:is|as)\b)`)
+	reExplicitNameCueKO   = regexp.MustCompile(`이름(?:이|은|을|를)?|이라는|라는|이란`)
+	reUnquotedImageOrPath = regexp.MustCompile(`(?i)^(?:[a-z0-9][a-z0-9._/-]*:[a-z0-9._-]+|[a-z0-9][a-z0-9._-]*/[a-z0-9._/-]+)$`)
 )
 
 func ValidateDecisionOutput(input CompileInput, ops []TransactionOperation) ([]TransactionOperation, error) {
@@ -262,7 +270,10 @@ func validateCreateCandidate(
 		if !clauseSupportsCreateKindBound(core, kind, tctx) {
 			continue
 		}
-		explicitNames := extractCreateDirectTargetNames(core, kind, tctx, extraSubnets)
+		explicitNames, ambiguousName := extractCreateDirectTargetNames(core, kind, tctx, extraSubnets)
+		if ambiguousName {
+			continue
+		}
 		if len(explicitNames) > 0 {
 			matched := matchesAnyTargetName(explicitNames, matchers)
 			if !matched && kind == KindFloatingIP {
@@ -662,11 +673,28 @@ func stripCreateProhibitionModifiers(seg, candidateKind string, tctx *TenantCont
 	return strings.Join(strings.Fields(cur), " ")
 }
 
+func isIdentJoinerByte(b byte) bool {
+	return b == '-' || b == '_' || b == '.'
+}
+
+func isStandaloneKindMatch(s string, start, end int) bool {
+	if start > 0 && isIdentJoinerByte(s[start-1]) {
+		return false
+	}
+	if end < len(s) && isIdentJoinerByte(s[end]) {
+		return false
+	}
+	return true
+}
+
 func extractExplicitKindsInSegment(seg string, tctx *TenantContext) map[string]bool {
 	kinds := make(map[string]bool)
 	scan := strings.ToLower(maskNamedAndContextResourceNouns(seg, tctx))
-	for _, km := range reCreateKindNoun.FindAllString(scan, -1) {
-		if parsed, exp, wl := parseKindNoun(km); exp || wl {
+	for _, loc := range reCreateKindNoun.FindAllStringIndex(scan, -1) {
+		if !isStandaloneKindMatch(scan, loc[0], loc[1]) {
+			continue
+		}
+		if parsed, exp, wl := parseKindNoun(scan[loc[0]:loc[1]]); exp || wl {
 			kinds[parsed] = true
 		}
 	}
@@ -688,7 +716,7 @@ func prohibitedSegmentAppliesToCreateCandidate(seg, kind string, matchers []stri
 	if len(segKinds) == 1 {
 		return true
 	}
-	kindTargets := extractCreateDirectTargetNames(segCore, kind, tctx, nil)
+	kindTargets, _ := extractCreateDirectTargetNames(segCore, kind, tctx, nil)
 	if matchesAnyTargetName(kindTargets, matchers) {
 		return true
 	}
@@ -697,7 +725,7 @@ func prohibitedSegmentAppliesToCreateCandidate(seg, kind string, matchers []stri
 			if otherKind == kind {
 				continue
 			}
-			otherTargets := extractCreateDirectTargetNames(segCore, otherKind, tctx, nil)
+			otherTargets, _ := extractCreateDirectTargetNames(segCore, otherKind, tctx, nil)
 			if matchesAnyTargetName(otherTargets, matchers) {
 				return false
 			}
@@ -726,9 +754,9 @@ func isDisallowedCreateTargetToken(tok string) bool {
 }
 
 func trimCreateTokenSuffix(raw string) string {
-	tok := strings.TrimSpace(strings.Trim(raw, `"'`+"`"+`.,;:()[]{}`))
+	tok := strings.TrimSpace(strings.Trim(raw, `"'`+"`“”‘’"+`.,;:()[]{}`))
 	low := strings.ToLower(tok)
-	for _, suf := range []string{"'s", "이란", "라는", "으로", "에서", "을", "를", "은", "는", "이", "가", "와", "과", "랑", "만", "도", "의", "로", "에"} {
+	for _, suf := range []string{"'s", "이라는", "이란", "라는", "으로", "에서", "을", "를", "은", "는", "이", "가", "와", "과", "랑", "만", "도", "의", "로", "에", "인"} {
 		if strings.HasSuffix(low, suf) && len(low) > len(suf) {
 			return low[:len(low)-len(suf)]
 		}
@@ -736,45 +764,247 @@ func trimCreateTokenSuffix(raw string) string {
 	return low
 }
 
-func sanitizeCreateNameScan(core, kind string, tctx *TenantContext, extraSubnets []string) string {
-	scan := reCreateQualifierKV.ReplaceAllString(core, " ")
-	scan = reIP.ReplaceAllString(scan, " ")
-	fields := strings.Fields(scan)
-	for i, f := range fields {
-		if strings.Contains(f, ":") || strings.Contains(f, "/") {
-			fields[i] = " "
+func hasHangul(s string) bool {
+	for _, r := range s {
+		if (r >= 0xAC00 && r <= 0xD7A3) || (r >= 0x1100 && r <= 0x11FF) || (r >= 0x3130 && r <= 0x318F) {
+			return true
 		}
 	}
-	scan = strings.Join(fields, " ")
+	return false
+}
+
+func hasASCIIAlphaNum(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			return true
+		}
+	}
+	return false
+}
+
+func isASCIIOnly(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] > 127 {
+			return false
+		}
+	}
+	return true
+}
+
+func isGenericPreKindModifier(tok string) bool {
+	switch strings.ToLower(strings.TrimSpace(tok)) {
+	case "linux", "ubuntu", "debian", "alpine", "rocky", "centos", "fedora", "windows",
+		"small", "medium", "large", "tiny", "micro", "basic", "standard", "default",
+		"private", "public", "isolated", "internal", "external", "bootable", "empty",
+		"blank", "simple", "minimal", "single", "another", "extra", "gpu", "cpu",
+		"ram", "mem", "memory", "vcpu", "core", "cores", "ssd", "nvme":
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeCreateNameCandidate(raw string, explicitSlot bool) (string, bool, bool) {
+	inner, quoted := unquoteCreateToken(raw)
+	if quoted {
+		if inner == "" || !reDNS1123Name.MatchString(inner) || isDisallowedCreateTargetToken(inner) {
+			return "", false, true
+		}
+		if _, exp, wl := parseKindNoun(inner); exp || wl {
+			return "", false, true
+		}
+		return inner, true, false
+	}
+	tok := trimCreateTokenSuffix(raw)
+	if tok == "" {
+		return "", false, explicitSlot
+	}
+	if _, exp, wl := parseKindNoun(tok); exp || wl {
+		return "", false, false
+	}
+	if isDisallowedCreateTargetToken(tok) {
+		return "", false, false
+	}
+	if !reDNS1123Name.MatchString(tok) {
+		if explicitSlot || (hasASCIIAlphaNum(tok) && isASCIIOnly(tok)) {
+			return "", false, true
+		}
+		return "", false, false
+	}
+	return tok, true, false
+}
+
+func consumeQuotedPrefix(s string) (raw string, rest string, matched bool, unterminated bool) {
+	if s == "" {
+		return "", "", false, false
+	}
+	var closeTok string
+	switch {
+	case strings.HasPrefix(s, `"`):
+		closeTok = `"`
+	case strings.HasPrefix(s, `'`):
+		closeTok = `'`
+	case strings.HasPrefix(s, "`"):
+		closeTok = "`"
+	case strings.HasPrefix(s, "“"):
+		closeTok = "”"
+	case strings.HasPrefix(s, "‘"):
+		closeTok = "’"
+	default:
+		return "", "", false, false
+	}
+	var openLen int
+	switch {
+	case strings.HasPrefix(s, "“"), strings.HasPrefix(s, "‘"):
+		openLen = len("“")
+	default:
+		openLen = 1
+	}
+	end := strings.Index(s[openLen:], closeTok)
+	if end < 0 {
+		return s, "", true, true
+	}
+	closeEnd := openLen + end + len(closeTok)
+	return s[:closeEnd], s[closeEnd:], true, false
+}
+
+func nextCreateAfterKindToken(after string) (raw string, quoted bool, rest string, unterminated bool) {
+	trimmed := strings.TrimLeft(after, " \t:=")
+	if trimmed == "" {
+		return "", false, "", false
+	}
+	if qRaw, qRest, ok, unterm := consumeQuotedPrefix(trimmed); ok {
+		return qRaw, true, qRest, unterm
+	}
+	wordEnd := strings.IndexAny(trimmed, " \t,;.")
+	if wordEnd < 0 {
+		return trimmed, false, "", false
+	}
+	return trimmed[:wordEnd], false, trimmed[wordEnd:], false
+}
+
+func hasAmbiguousAlternationAfter(after string) bool {
+	trimmed := strings.TrimSpace(after)
+	var candidateAfter string
+	switch {
+	case strings.HasPrefix(strings.ToLower(trimmed), "or "):
+		candidateAfter = strings.TrimSpace(trimmed[3:])
+	case strings.HasPrefix(trimmed, "또는 "):
+		candidateAfter = strings.TrimSpace(trimmed[len("또는 "):])
+	case strings.HasPrefix(trimmed, "/"):
+		candidateAfter = strings.TrimSpace(trimmed[1:])
+	default:
+		return false
+	}
+	if candidateAfter == "" {
+		return false
+	}
+	if qRaw, _, ok, _ := consumeQuotedPrefix(candidateAfter); ok {
+		return qRaw != ""
+	}
+	fields := strings.Fields(candidateAfter)
+	if len(fields) == 0 {
+		return false
+	}
+	tok, ok, invalid := normalizeCreateNameCandidate(fields[0], false)
+	if invalid {
+		return true
+	}
+	return ok && tok != "" && !isActionWordToken(tok) && !isStopToken(tok) && !isSpecToken(tok)
+}
+
+func sanitizeCreateNameScan(core, kind string, tctx *TenantContext, extraSubnets []string) string {
+	scan := reCreateQualifierKV.ReplaceAllString(core, " ")
+	scan = reCIDR.ReplaceAllString(scan, " ")
+	scan = reIP.ReplaceAllString(scan, " ")
 	if kind != KindSubnet && kind != KindVPC {
+		scan = reQuotedNetRefEN.ReplaceAllString(scan, " ")
+		scan = reQuotedNetRefKO.ReplaceAllString(scan, " ")
 		scan = stripDestinationSubnetPhrases(scan, tctx, extraSubnets)
 	}
-	return scan
+	if !strings.ContainsAny(scan, `"'`+"`“”‘’") {
+		fields := strings.Fields(scan)
+		for i, f := range fields {
+			if reUnquotedImageOrPath.MatchString(strings.Trim(f, `.,;:()[]{}`)) {
+				fields[i] = " "
+			}
+		}
+		scan = strings.Join(fields, " ")
+	} else {
+		var rebuilt strings.Builder
+		i := 0
+		for i < len(scan) {
+			if qRaw, _, ok, _ := consumeQuotedPrefix(scan[i:]); ok {
+				rebuilt.WriteString(qRaw)
+				i += len(qRaw)
+				continue
+			}
+			j := i
+			for j < len(scan) && scan[j] != ' ' && scan[j] != '\t' && scan[j] != '"' && scan[j] != '\'' && scan[j] != '`' {
+				if strings.HasPrefix(scan[j:], "“") || strings.HasPrefix(scan[j:], "‘") {
+					break
+				}
+				j++
+			}
+			if j == i {
+				rebuilt.WriteByte(scan[i])
+				i++
+				continue
+			}
+			word := scan[i:j]
+			if reUnquotedImageOrPath.MatchString(strings.Trim(word, `.,;:()[]{}`)) {
+				rebuilt.WriteByte(' ')
+			} else {
+				rebuilt.WriteString(word)
+			}
+			i = j
+		}
+		scan = rebuilt.String()
+	}
+	return strings.Join(strings.Fields(scan), " ")
 }
 
 func closestPrecedingKindInPrefix(prefix string, tctx *TenantContext) string {
 	low := strings.ToLower(maskNamedAndContextResourceNouns(prefix, tctx))
-	matches := reCreateKindNoun.FindAllString(low, -1)
-	if len(matches) == 0 {
-		return ""
-	}
-	if parsed, exp, wl := parseKindNoun(matches[len(matches)-1]); exp || wl {
-		return parsed
+	matches := reCreateKindNoun.FindAllStringIndex(low, -1)
+	for i := len(matches) - 1; i >= 0; i-- {
+		loc := matches[i]
+		if !isStandaloneKindMatch(low, loc[0], loc[1]) {
+			continue
+		}
+		if parsed, exp, wl := parseKindNoun(low[loc[0]:loc[1]]); exp || wl {
+			return parsed
+		}
 	}
 	return ""
 }
 
-func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extraSubnets []string) []string {
+func adjacentKindForKORa(scan string, start, end int, tctx *TenantContext) string {
+	after := strings.ToLower(strings.TrimSpace(scan[end:]))
+	if after != "" {
+		if loc := reCreateKindNoun.FindStringIndex(after); loc != nil && loc[0] == 0 && isStandaloneKindMatch(after, loc[0], loc[1]) {
+			if parsed, exp, wl := parseKindNoun(after[loc[0]:loc[1]]); exp || wl {
+				return parsed
+			}
+		}
+	}
+	return closestPrecedingKindInPrefix(scan[:start], tctx)
+}
+
+func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extraSubnets []string) ([]string, bool) {
 	scan := sanitizeCreateNameScan(core, kind, tctx, extraSubnets)
 	segKinds := extractExplicitKindsInSegment(scan, tctx)
 	var out []string
 	seen := make(map[string]bool)
-	addName := func(raw string) {
-		tok := trimCreateTokenSuffix(raw)
-		if tok == "" || isDisallowedCreateTargetToken(tok) || !reDNS1123Name.MatchString(tok) {
+	ambiguous := false
+	addName := func(raw string, explicitSlot bool) {
+		tok, ok, invalid := normalizeCreateNameCandidate(raw, explicitSlot)
+		if invalid {
+			ambiguous = true
 			return
 		}
-		if _, exp, wl := parseKindNoun(tok); exp || wl {
+		if !ok {
 			return
 		}
 		if !seen[tok] {
@@ -787,9 +1017,15 @@ func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extr
 		if len(loc) < 4 {
 			continue
 		}
+		if strings.HasSuffix(strings.TrimSpace(strings.ToLower(scan[:loc[0]])), "same") {
+			continue
+		}
 		precKind := closestPrecedingKindInPrefix(scan[:loc[0]], tctx)
 		if precKind == kind || (precKind == "" && len(segKinds) <= 1) {
-			addName(scan[loc[2]:loc[3]])
+			addName(scan[loc[2]:loc[3]], true)
+			if hasAmbiguousAlternationAfter(scan[loc[1]:]) {
+				ambiguous = true
+			}
 		}
 	}
 	for _, loc := range reNamedKO.FindAllStringSubmatchIndex(scan, -1) {
@@ -798,20 +1034,38 @@ func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extr
 		}
 		precKind := closestPrecedingKindInPrefix(scan[:loc[0]], tctx)
 		if precKind == kind || (precKind == "" && len(segKinds) <= 1) {
-			addName(scan[loc[2]:loc[3]])
+			addName(scan[loc[2]:loc[3]], true)
+			if hasAmbiguousAlternationAfter(scan[loc[1]:]) {
+				ambiguous = true
+			}
+		}
+	}
+	for _, loc := range reNamedKORa.FindAllStringSubmatchIndex(scan, -1) {
+		if len(loc) < 4 {
+			continue
+		}
+		adjKind := adjacentKindForKORa(scan, loc[0], loc[1], tctx)
+		if adjKind == kind || (adjKind == "" && len(segKinds) <= 1) {
+			addName(scan[loc[2]:loc[3]], true)
 		}
 	}
 
 	otherKindClaims := make(map[string]bool)
 	for _, loc := range reCreateKindNoun.FindAllStringIndex(scan, -1) {
+		if !isStandaloneKindMatch(scan, loc[0], loc[1]) {
+			continue
+		}
 		nounKind, exp, wl := parseKindNoun(scan[loc[0]:loc[1]])
 		if !exp && !wl {
 			continue
 		}
-		after := strings.TrimLeft(scan[loc[1]:], " \t:")
+		after := strings.TrimLeft(scan[loc[1]:], " \t:=")
 		tokIdx := 0
 		for len(after) > 0 {
 			if tokIdx > 0 {
+				if hasAmbiguousAlternationAfter(after) && nounKind == kind {
+					ambiguous = true
+				}
 				trimmed := strings.TrimSpace(after)
 				switch {
 				case strings.HasPrefix(trimmed, ","):
@@ -827,24 +1081,29 @@ func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extr
 					break
 				}
 			}
-			wordEnd := strings.IndexAny(after, " \t,;.")
-			var word string
-			if wordEnd < 0 {
-				word = after
-				after = ""
-			} else {
-				word = after[:wordEnd]
-				after = after[wordEnd:]
-			}
-			tok := trimCreateTokenSuffix(word)
-			if tok == "" || isDisallowedCreateTargetToken(tok) || !reDNS1123Name.MatchString(tok) {
+			word, quoted, nextAfter, unterm := nextCreateAfterKindToken(after)
+			after = nextAfter
+			if unterm {
+				if nounKind == kind {
+					ambiguous = true
+				}
 				break
 			}
-			if _, kExp, kWl := parseKindNoun(tok); kExp || kWl {
+			if word == "" {
+				break
+			}
+			tok, ok, invalid := normalizeCreateNameCandidate(word, quoted)
+			if invalid {
+				if nounKind == kind {
+					ambiguous = true
+				}
+				break
+			}
+			if !ok {
 				break
 			}
 			if nounKind == kind {
-				addName(tok)
+				addName(word, quoted)
 			} else {
 				otherKindClaims[tok] = true
 			}
@@ -852,52 +1111,134 @@ func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extr
 		}
 	}
 
-	for _, m := range reIDBeforeKind.FindAllStringSubmatch(scan, -1) {
+	for _, m := range reQuotedBeforeKind.FindAllStringSubmatch(scan, -1) {
 		if len(m) < 3 {
 			continue
 		}
-		tok := trimCreateTokenSuffix(m[1])
 		nounKind, exp, wl := parseKindNoun(m[2])
-		if (!exp && !wl) || !hasExplicitIdentifierMarker(tok) || isDisallowedCreateTargetToken(tok) {
+		if !exp && !wl {
+			continue
+		}
+		tok, ok, invalid := normalizeCreateNameCandidate(m[1], true)
+		if invalid {
+			if nounKind == kind {
+				ambiguous = true
+			}
+			continue
+		}
+		if !ok {
 			continue
 		}
 		if nounKind == kind {
-			addName(tok)
+			addName(m[1], true)
 		} else {
 			otherKindClaims[tok] = true
 		}
 	}
 
-	if len(out) == 0 {
+	koreanOrder := hasHangul(scan)
+	for _, m := range reIDBeforeKind.FindAllStringSubmatch(scan, -1) {
+		if len(m) < 3 {
+			continue
+		}
+		nounKind, exp, wl := parseKindNoun(m[2])
+		if !exp && !wl {
+			continue
+		}
+		tok, ok, invalid := normalizeCreateNameCandidate(m[1], false)
+		if invalid {
+			if nounKind == kind {
+				ambiguous = true
+			}
+			continue
+		}
+		if !ok {
+			continue
+		}
+		if !hasExplicitIdentifierMarker(tok) && !(koreanOrder && !isGenericPreKindModifier(tok)) {
+			continue
+		}
+		if nounKind == kind {
+			addName(tok, false)
+		} else {
+			otherKindClaims[tok] = true
+		}
+	}
+
+	if len(out) == 0 && !ambiguous {
 		for _, loc := range reCreateVerbDirectEN.FindAllStringSubmatchIndex(scan, -1) {
 			if len(loc) < 4 {
 				continue
 			}
-			tok := trimCreateTokenSuffix(scan[loc[2]:loc[3]])
+			raw := scan[loc[2]:loc[3]]
+			_, isQuoted := unquoteCreateToken(raw)
+			tok, ok, invalid := normalizeCreateNameCandidate(raw, isQuoted)
+			if invalid {
+				ambiguous = true
+				continue
+			}
+			if !ok {
+				continue
+			}
 			rest := strings.TrimSpace(scan[loc[3]:])
-			if rest != "" {
+			if rest != "" && !isQuoted {
 				if firstRest := strings.Fields(rest); len(firstRest) > 0 {
 					if _, kExp, kWl := parseKindNoun(trimCreateTokenSuffix(firstRest[0])); kExp || kWl {
 						continue
 					}
 				}
 			}
+			if hasAmbiguousAlternationAfter(scan[loc[1]:]) {
+				ambiguous = true
+			}
 			if !otherKindClaims[tok] {
-				addName(tok)
+				addName(raw, isQuoted)
 			}
 		}
 		for _, loc := range reCreateVerbDirectKO.FindAllStringSubmatchIndex(scan, -1) {
 			if len(loc) < 4 {
 				continue
 			}
-			tok := trimCreateTokenSuffix(scan[loc[2]:loc[3]])
+			raw := scan[loc[2]:loc[3]]
+			_, isQuoted := unquoteCreateToken(raw)
+			tok, ok, invalid := normalizeCreateNameCandidate(raw, isQuoted)
+			if invalid {
+				ambiguous = true
+				continue
+			}
+			if !ok {
+				continue
+			}
 			if !otherKindClaims[tok] {
-				addName(tok)
+				addName(raw, isQuoted)
 			}
 		}
 	}
 
-	return out
+	for _, q := range reQuotedSpan.FindAllString(scan, -1) {
+		tok, ok, invalid := normalizeCreateNameCandidate(q, true)
+		if invalid {
+			ambiguous = true
+			continue
+		}
+		if !ok || seen[tok] || otherKindClaims[tok] || isKnownContextOrProhibitedID(tok, tctx, nil) {
+			continue
+		}
+		ambiguous = true
+	}
+	if len(out) == 0 && !ambiguous && (len(segKinds) == 0 || (len(segKinds) == 1 && segKinds[kind])) {
+		if reExplicitNameCueEN.MatchString(scan) && !strings.Contains(strings.ToLower(scan), "same name") {
+			ambiguous = true
+		}
+		if reExplicitNameCueKO.MatchString(scan) {
+			ambiguous = true
+		}
+	}
+	if len(out) > 1 {
+		ambiguous = true
+	}
+
+	return out, ambiguous
 }
 
 func matchesAnyTargetName(names, matchers []string) bool {

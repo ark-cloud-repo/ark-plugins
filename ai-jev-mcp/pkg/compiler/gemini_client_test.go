@@ -455,4 +455,63 @@ func TestGeminiClientRejectsSchemaGuardAndProhibitionListViolations(t *testing.T
 		t.Fatalf("expected volume app-shared rejected, got tx=%+v err=%v", tx, err)
 	}
 	srvCrossProhib.Close()
+
+	for _, tc := range []struct {
+		prompt string
+		want   string
+	}{
+		{prompt: `Create a VM named "vm-alpha"`, want: "vm-alpha"},
+		{prompt: `Create a VM called 'vm-alpha'`, want: "vm-alpha"},
+		{prompt: `alpha VM 만들어줘`, want: "alpha"},
+	} {
+		srvBad := newMockGeminiEnvelopeServer(wrongTargetPayload, "gemini-3.5-flash-lite-001")
+		if tx, err := compileWithGemini(context.Background(), CompileInput{
+			Prompt:        tc.prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctxRef,
+		}, Config{
+			APIKey:                 "test-key",
+			BaseURL:                srvBad.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                time.Second,
+		}); err == nil || len(tx.Operations) != 0 {
+			srvBad.Close()
+			t.Fatalf("%q: expected compileWithGemini rejection for wrong candidate vm-rogue, got tx=%+v err=%v", tc.prompt, tx, err)
+		}
+		srvBad.Close()
+
+		srvGood := newMockGeminiEnvelopeServer([]map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": tc.want, "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+		}, "gemini-3.5-flash-lite-001")
+		if tx, err := compileWithGemini(context.Background(), CompileInput{
+			Prompt:        tc.prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctxRef,
+		}, Config{
+			APIKey:                 "test-key",
+			BaseURL:                srvGood.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                time.Second,
+		}); err != nil || len(tx.Operations) != 1 || tx.Operations[0].TargetName != tc.want {
+			srvGood.Close()
+			t.Fatalf("%q: expected compileWithGemini acceptance for matching %s, got tx=%+v err=%v", tc.prompt, tc.want, tx, err)
+		}
+		srvGood.Close()
+	}
+
+	srvAmbig := newMockGeminiEnvelopeServer(wrongTargetPayload, "gemini-3.5-flash-lite-001")
+	if tx, err := compileWithGemini(context.Background(), CompileInput{
+		Prompt:        `Create a VM named "bad name"`,
+		TenantID:      "prod-core",
+		TenantContext: tctxRef,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                srvAmbig.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	}); err == nil || len(tx.Operations) != 0 {
+		srvAmbig.Close()
+		t.Fatalf(`expected compileWithGemini rejection for ambiguous "bad name", got tx=%+v err=%v`, tx, err)
+	}
+	srvAmbig.Close()
 }
