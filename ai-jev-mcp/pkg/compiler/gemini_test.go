@@ -801,4 +801,60 @@ func TestPublicCompileWithContextRejectsIndentedBlockquoteQuotedAndCreateProhibi
 			t.Fatalf("%q: expected ONLY CREATE %s %s, got %+v", tc.prompt, tc.wantKind, tc.wantTarget, tx.Operations)
 		}
 	}
+
+	for _, tc := range []struct {
+		prompt     string
+		badPayload []map[string]any
+		wantKind   string
+		wantTarget string
+	}{
+		{
+			prompt: "Create VM vm-alpha",
+			badPayload: []map[string]any{
+				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-rogue", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+			},
+			wantKind:   KindVirtualMachine,
+			wantTarget: "vm-alpha",
+		},
+		{
+			prompt: "Create VM app-shared, do not create volume app-shared",
+			badPayload: []map[string]any{
+				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VOLUME", "target_name": "app-shared", "spec": map[string]any{"size_gib": 20}},
+			},
+			wantKind:   KindVirtualMachine,
+			wantTarget: "app-shared",
+		},
+		{
+			prompt: "app-shared 볼륨 만들어, app-shared VM은 만들지 마",
+			badPayload: []map[string]any{
+				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "app-shared", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+			},
+			wantKind:   KindVolume,
+			wantTarget: "app-shared",
+		},
+	} {
+		srv := newMockGeminiEnvelopeServer(tc.badPayload, "gemini-3.5-flash-lite-001")
+		tx, err := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        tc.prompt,
+			TenantID:      "prod-core",
+			TenantContext: refTctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srv.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srv.Close()
+		if err != nil {
+			t.Fatalf("%q: unexpected public CompileWithContext error after rejecting wrong/prohibited candidate: %v", tc.prompt, err)
+		}
+		if tx.EngineSource != EngineSourceDeterministicFallback {
+			t.Fatalf("%q: expected deterministic fallback after guard rejection, got %s", tc.prompt, tx.EngineSource)
+		}
+		if len(tx.Operations) != 1 || tx.Operations[0].Action != ActionCreate ||
+			tx.Operations[0].Kind != tc.wantKind || tx.Operations[0].TargetName != tc.wantTarget {
+			t.Fatalf("%q: expected deterministic fallback CREATE %s %s, got %+v", tc.prompt, tc.wantKind, tc.wantTarget, tx.Operations)
+		}
+	}
 }
