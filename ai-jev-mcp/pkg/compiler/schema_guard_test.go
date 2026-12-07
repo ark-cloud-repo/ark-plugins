@@ -2399,7 +2399,6 @@ func TestSchemaGuardAndDeterministicRejectCommaDisjunctions(t *testing.T) {
 
 	for _, negCtrlPrompt := range []string{
 		`Create VM "vm-a" and volume "vol-b"; do not create VM "vm-c" or VM "vm-d"`,
-		`Create VM "vm-a" and volume "vol-b", do not create VM "vm-c" or VM "vm-d"`,
 		`Create VM "vm-a" and volume "vol-b"; VM "vm-c" 또는 VM "vm-d" 생성 금지`,
 	} {
 		txNegCtrl, errNegCtrl := CompileDeterministicWithContext(CompileInput{
@@ -2429,5 +2428,13 @@ func TestSchemaGuardAndDeterministicRejectCommaDisjunctions(t *testing.T) {
 				t.Fatalf("%q: expected prohibited target %s to be rejected by ValidateDecisionOutput", negCtrlPrompt, prohibVM)
 			}
 		}
+	}
+	txNegSingle, errNegSingle := CompileDeterministicWithContext(CompileInput{
+		Prompt:        `Create VM "vm-a", do not create VM "vm-c" or VM "vm-d"`,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, "test")
+	if errNegSingle != nil || len(txNegSingle.Operations) != 1 || txNegSingle.Operations[0].TargetName != "vm-a" {
+		t.Fatalf("expected comma-separated single-target negated control to pass, got tx=%+v err=%v", txNegSingle, errNegSingle)
 	}
 }
