@@ -155,6 +155,28 @@ func segmentMentionsExplicitResourceID(seg string, tctx *TenantContext) bool {
 	if reResourceNounID.MatchString(seg) || reCreateNamed.MatchString(seg) || reNamedKO.MatchString(seg) {
 		return true
 	}
+	for _, m := range reProhibObjKind.FindAllStringSubmatch(seg, -1) {
+		for i := 1; i < len(m); i++ {
+			if m[i] == "" {
+				continue
+			}
+			inner, quoted := unquoteCreateToken(m[i])
+			if quoted && inner != "" {
+				return true
+			}
+			low := trimCreateTokenSuffix(m[i])
+			if low != "" && !isDisallowedCreateTargetToken(low) && hasExplicitIdentifierMarker(low) {
+				return true
+			}
+		}
+	}
+	for _, m := range reQuotedBeforeKind.FindAllStringSubmatch(seg, -1) {
+		if len(m) >= 2 {
+			if inner, quoted := unquoteCreateToken(m[1]); quoted && inner != "" {
+				return true
+			}
+		}
+	}
 	for _, m := range reIDBeforeKind.FindAllStringSubmatch(seg, -1) {
 		if len(m) >= 2 && hasExplicitIdentifierMarker(m[1]) && !isDisallowedCreateTargetToken(m[1]) {
 			return true
