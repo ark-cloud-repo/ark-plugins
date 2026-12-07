@@ -363,4 +363,96 @@ func TestGeminiClientRejectsSchemaGuardAndProhibitionListViolations(t *testing.T
 			t.Fatalf("%q: expected compileWithGemini prohibited reference CREATE rejection, got tx=%+v err=%v", tc.prompt, tx, err)
 		}
 	}
+
+	wrongTargetPayload := []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-rogue", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+	}
+	srvWrong := newMockGeminiEnvelopeServer(wrongTargetPayload, "gemini-3.5-flash-lite-001")
+	if tx, err := compileWithGemini(context.Background(), CompileInput{
+		Prompt:        "Create VM vm-alpha",
+		TenantID:      "prod-core",
+		TenantContext: tctxRef,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                srvWrong.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	}); err == nil || len(tx.Operations) != 0 {
+		srvWrong.Close()
+		t.Fatalf("expected compileWithGemini rejection when mock proposes vm-rogue instead of vm-alpha, got tx=%+v err=%v", tx, err)
+	}
+	srvWrong.Close()
+
+	srvUnnamed := newMockGeminiEnvelopeServer(wrongTargetPayload, "gemini-3.5-flash-lite-001")
+	if tx, err := compileWithGemini(context.Background(), CompileInput{
+		Prompt:        "Create a 4 vcpu VM in subnet sub-app",
+		TenantID:      "prod-core",
+		TenantContext: tctxRef,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                srvUnnamed.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	}); err != nil || len(tx.Operations) != 1 || tx.Operations[0].TargetName != "vm-rogue" {
+		srvUnnamed.Close()
+		t.Fatalf("expected unnamed CREATE to accept generated name vm-rogue, got tx=%+v err=%v", tx, err)
+	}
+	srvUnnamed.Close()
+
+	exactTargetPayload := []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-alpha", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+	}
+	srvExact := newMockGeminiEnvelopeServer(exactTargetPayload, "gemini-3.5-flash-lite-001")
+	if tx, err := compileWithGemini(context.Background(), CompileInput{
+		Prompt:        "Create VM vm-alpha",
+		TenantID:      "prod-core",
+		TenantContext: tctxRef,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                srvExact.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	}); err != nil || len(tx.Operations) != 1 || tx.Operations[0].TargetName != "vm-alpha" {
+		srvExact.Close()
+		t.Fatalf("expected compileWithGemini acceptance for matching vm-alpha, got tx=%+v err=%v", tx, err)
+	}
+	srvExact.Close()
+
+	crossAllowPayload := []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "app-shared", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+	}
+	srvCrossAllow := newMockGeminiEnvelopeServer(crossAllowPayload, "gemini-3.5-flash-lite-001")
+	if tx, err := compileWithGemini(context.Background(), CompileInput{
+		Prompt:        "Create VM app-shared, do not create volume app-shared",
+		TenantID:      "prod-core",
+		TenantContext: tctxRef,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                srvCrossAllow.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	}); err != nil || len(tx.Operations) != 1 || tx.Operations[0].Kind != KindVirtualMachine {
+		srvCrossAllow.Close()
+		t.Fatalf("expected VM app-shared permitted despite volume app-shared prohibition, got tx=%+v err=%v", tx, err)
+	}
+	srvCrossAllow.Close()
+
+	crossProhibPayload := []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VOLUME", "target_name": "app-shared", "spec": map[string]any{"size_gib": 20}},
+	}
+	srvCrossProhib := newMockGeminiEnvelopeServer(crossProhibPayload, "gemini-3.5-flash-lite-001")
+	if tx, err := compileWithGemini(context.Background(), CompileInput{
+		Prompt:        "Create VM app-shared, do not create volume app-shared",
+		TenantID:      "prod-core",
+		TenantContext: tctxRef,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                srvCrossProhib.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	}); err == nil || len(tx.Operations) != 0 {
+		srvCrossProhib.Close()
+		t.Fatalf("expected volume app-shared rejected, got tx=%+v err=%v", tx, err)
+	}
+	srvCrossProhib.Close()
 }

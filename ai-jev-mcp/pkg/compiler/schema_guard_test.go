@@ -1564,7 +1564,7 @@ func TestSchemaGuardRejectsReferenceAndCrossKindProhibitedCreates(t *testing.T) 
 		t.Fatalf("expected CREATE VM vm-new to pass on unprohibited reference prompt, got ops=%+v err=%v", ops, err)
 	}
 
-	if ops, err := ValidateDecisionOutput(CompileInput{
+		if ops, err := ValidateDecisionOutput(CompileInput{
 		Prompt:        "Allocate floating ip for vm-web",
 		TenantID:      "prod-core",
 		TenantContext: tctx,
@@ -1577,5 +1577,135 @@ func TestSchemaGuardRejectsReferenceAndCrossKindProhibitedCreates(t *testing.T) 
 		},
 	}); err != nil || len(ops) != 1 || ops[0].Kind != KindFloatingIP {
 		t.Fatalf("expected CREATE FLOATING_IP for vm-web to remain valid, got ops=%+v err=%v", ops, err)
+	}
+}
+
+func TestSchemaGuardDirectCreateTargetBindingAndKindScopedProhibitions(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", NextFreeIP: "10.20.1.25"},
+		},
+	}
+
+	namedPrompts := []string{
+		"Create VM vm-alpha",
+		"Create a VM named vm-alpha in subnet sub-app",
+		"vm-alpha VM 만들어",
+	}
+	for _, prompt := range namedPrompts {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVirtualMachine,
+				TargetName: "vm-rogue",
+				Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+			},
+		}); err == nil {
+			t.Fatalf("%q: expected guard rejection for wrong CREATE VM target vm-rogue", prompt)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVirtualMachine,
+				TargetName: "vm-other",
+				Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+			},
+		}); err == nil {
+			t.Fatalf("%q: expected guard rejection for wrong CREATE VM target vm-other", prompt)
+		}
+		if ops, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVirtualMachine,
+				TargetName: "vm-alpha",
+				Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+			},
+		}); err != nil || len(ops) != 1 || ops[0].TargetName != "vm-alpha" {
+			t.Fatalf("%q: expected CREATE VM vm-alpha to pass, got ops=%+v err=%v", prompt, ops, err)
+		}
+	}
+
+	unnamedCases := []struct {
+		prompt string
+		target string
+	}{
+		{prompt: "Create a 4 vcpu VM in subnet sub-app", target: "ghost-vm-01"},
+		{prompt: "deploy api vm with 4 vcpu 8gb", target: "vm-api-02"},
+		{prompt: "4코어 VM 하나 만들어줘", target: "ghost-vm-01"},
+	}
+	for _, tc := range unnamedCases {
+		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
+		if ops, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVirtualMachine,
+				TargetName: tc.target,
+				Spec:       map[string]any{"vcpu": 4, "memory_mib": 8192},
+			},
+		}); err != nil || len(ops) != 1 || ops[0].TargetName != tc.target {
+			t.Fatalf("%q: expected unnamed CREATE VM %s to pass, got ops=%+v err=%v", tc.prompt, tc.target, ops, err)
+		}
+	}
+
+	crossKindCases := []struct {
+		prompt        string
+		allowedKind   string
+		prohibitedKnd string
+		specAllow     map[string]any
+		specProhib    map[string]any
+	}{
+		{
+			prompt:        "Create VM app-shared, do not create volume app-shared",
+			allowedKind:   KindVirtualMachine,
+			prohibitedKnd: KindVolume,
+			specAllow:     map[string]any{"vcpu": 2, "memory_mib": 2048},
+			specProhib:    map[string]any{"size_gib": 20},
+		},
+		{
+			prompt:        "Create volume app-shared, do not create VM app-shared",
+			allowedKind:   KindVolume,
+			prohibitedKnd: KindVirtualMachine,
+			specAllow:     map[string]any{"size_gib": 20},
+			specProhib:    map[string]any{"vcpu": 2, "memory_mib": 2048},
+		},
+		{
+			prompt:        "app-shared VM 만들어, app-shared 볼륨은 만들지 마",
+			allowedKind:   KindVirtualMachine,
+			prohibitedKnd: KindVolume,
+			specAllow:     map[string]any{"vcpu": 2, "memory_mib": 2048},
+			specProhib:    map[string]any{"size_gib": 20},
+		},
+		{
+			prompt:        "app-shared 볼륨 만들어, app-shared VM은 만들지 마",
+			allowedKind:   KindVolume,
+			prohibitedKnd: KindVirtualMachine,
+			specAllow:     map[string]any{"size_gib": 20},
+			specProhib:    map[string]any{"vcpu": 2, "memory_mib": 2048},
+		},
+	}
+	for _, tc := range crossKindCases {
+		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
+		if ops, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       tc.allowedKind,
+				TargetName: "app-shared",
+				Spec:       tc.specAllow,
+			},
+		}); err != nil || len(ops) != 1 || ops[0].Kind != tc.allowedKind || ops[0].TargetName != "app-shared" {
+			t.Fatalf("%q: expected permitted CREATE %s app-shared to pass, got ops=%+v err=%v", tc.prompt, tc.allowedKind, ops, err)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       tc.prohibitedKnd,
+				TargetName: "app-shared",
+				Spec:       tc.specProhib,
+			},
+		}); err == nil {
+			t.Fatalf("%q: expected prohibited CREATE %s app-shared to be rejected", tc.prompt, tc.prohibitedKnd)
+		}
 	}
 }
