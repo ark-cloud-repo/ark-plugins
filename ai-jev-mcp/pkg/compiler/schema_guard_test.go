@@ -1708,4 +1708,85 @@ func TestSchemaGuardDirectCreateTargetBindingAndKindScopedProhibitions(t *testin
 			t.Fatalf("%q: expected prohibited CREATE %s app-shared to be rejected", tc.prompt, tc.prohibitedKnd)
 		}
 	}
+
+	quotedAndKoreanNamedCases := []struct {
+		prompt string
+		want   string
+	}{
+		{prompt: `Create a VM named "vm-alpha"`, want: "vm-alpha"},
+		{prompt: `Create a VM called 'vm-alpha'`, want: "vm-alpha"},
+		{prompt: `Create VM "vm-alpha"`, want: "vm-alpha"},
+		{prompt: `Create VM 'alpha'`, want: "alpha"},
+		{prompt: `Create "vm-alpha" VM`, want: "vm-alpha"},
+		{prompt: `Create a VM name: "vm-alpha"`, want: "vm-alpha"},
+		{prompt: `alpha VM 만들어줘`, want: "alpha"},
+		{prompt: `alpha 가상머신 생성해줘`, want: "alpha"},
+		{prompt: `"alpha" VM 생성`, want: "alpha"},
+		{prompt: `'alpha' 가상머신 만들어줘`, want: "alpha"},
+		{prompt: `이름이 "alpha"인 VM 만들어줘`, want: "alpha"},
+		{prompt: `"alpha"라는 VM 생성`, want: "alpha"},
+	}
+	for _, tc := range quotedAndKoreanNamedCases {
+		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
+		for _, rogue := range []string{"vm-rogue", "ghost-vm-01", "vm-other"} {
+			if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+				{
+					Action:     ActionCreate,
+					Kind:       KindVirtualMachine,
+					TargetName: rogue,
+					Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+				},
+			}); err == nil {
+				t.Fatalf("%q: expected guard rejection for wrong CREATE VM target %s", tc.prompt, rogue)
+			}
+		}
+		if ops, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVirtualMachine,
+				TargetName: tc.want,
+				Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+			},
+		}); err != nil || len(ops) != 1 || ops[0].TargetName != tc.want {
+			t.Fatalf("%q: expected CREATE VM %s to pass, got ops=%+v err=%v", tc.prompt, tc.want, ops, err)
+		}
+	}
+
+	ambiguousPrompts := []string{
+		`Create a VM named "bad name"`,
+		`Create a VM named "vm_bad"`,
+		`Create a VM named ""`,
+		`Create VM "bad name"`,
+		`Create a VM named "vm-a" or "vm-b"`,
+	}
+	for _, prompt := range ambiguousPrompts {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		for _, cand := range []string{"vm-rogue", "ghost-vm-01", "vm-a", "bad-name"} {
+			if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+				{
+					Action:     ActionCreate,
+					Kind:       KindVirtualMachine,
+					TargetName: cand,
+					Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+				},
+			}); err == nil {
+				t.Fatalf("%q: expected ambiguous prompt to reject candidate %s", prompt, cand)
+			}
+		}
+	}
+
+	if ops, err := ValidateDecisionOutput(CompileInput{
+		Prompt:        `Create a 4 vcpu VM with image "ubuntu:24.04" in subnet "sub-app"`,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, []TransactionOperation{
+		{
+			Action:     ActionCreate,
+			Kind:       KindVirtualMachine,
+			TargetName: "ghost-vm-01",
+			Spec:       map[string]any{"vcpu": 4, "memory_mib": 8192},
+		},
+	}); err != nil || len(ops) != 1 || ops[0].TargetName != "ghost-vm-01" {
+		t.Fatalf("expected unnamed CREATE VM ghost-vm-01 with quoted image/subnet to pass, got ops=%+v err=%v", ops, err)
+	}
 }
