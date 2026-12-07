@@ -832,6 +832,38 @@ func TestPublicCompileWithContextRejectsIndentedBlockquoteQuotedAndCreateProhibi
 			wantKind:   KindVolume,
 			wantTarget: "app-shared",
 		},
+		{
+			prompt: `Create a VM named "vm-alpha"`,
+			badPayload: []map[string]any{
+				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-rogue", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+			},
+			wantKind:   KindVirtualMachine,
+			wantTarget: "vm-alpha",
+		},
+		{
+			prompt: `Create a VM called 'vm-alpha'`,
+			badPayload: []map[string]any{
+				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-rogue", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+			},
+			wantKind:   KindVirtualMachine,
+			wantTarget: "vm-alpha",
+		},
+		{
+			prompt: `Create VM "alpha"`,
+			badPayload: []map[string]any{
+				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-rogue", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+			},
+			wantKind:   KindVirtualMachine,
+			wantTarget: "alpha",
+		},
+		{
+			prompt: `alpha VM 만들어줘`,
+			badPayload: []map[string]any{
+				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-rogue", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+			},
+			wantKind:   KindVirtualMachine,
+			wantTarget: "alpha",
+		},
 	} {
 		srv := newMockGeminiEnvelopeServer(tc.badPayload, "gemini-3.5-flash-lite-001")
 		tx, err := CompileWithContext(context.Background(), CompileInput{
@@ -856,5 +888,24 @@ func TestPublicCompileWithContextRejectsIndentedBlockquoteQuotedAndCreateProhibi
 			tx.Operations[0].Kind != tc.wantKind || tx.Operations[0].TargetName != tc.wantTarget {
 			t.Fatalf("%q: expected deterministic fallback CREATE %s %s, got %+v", tc.prompt, tc.wantKind, tc.wantTarget, tx.Operations)
 		}
+	}
+
+	srvBadName := newMockGeminiEnvelopeServer([]map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-rogue", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+	}, "gemini-3.5-flash-lite-001")
+	txBadName, errBadName := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        `Create a VM named "bad name"`,
+		TenantID:      "prod-core",
+		TenantContext: refTctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvBadName.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvBadName.Close()
+	if errBadName == nil {
+		t.Fatalf(`expected public CompileWithContext error for ambiguous "bad name", got tx=%+v`, txBadName)
 	}
 }

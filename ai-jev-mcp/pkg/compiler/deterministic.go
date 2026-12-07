@@ -9,8 +9,8 @@ import (
 )
 
 var (
-	reNamed   = regexp.MustCompile(`(?i)\b(?:named|called|name)\s+([a-z0-9][a-z0-9-]{0,62})`)
-	reTarget  = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|vpc|subnet|volume|disk|floating\s*ip|fip)\s+([a-z0-9][a-z0-9-]{0,62})`)
+	reNamed   = regexp.MustCompile(`(?i)(?:\b(?:named|called)\s*(?:as\s+)?|\bname\s*(?:[:=]\s*|(?:is|as)\s+|\s+))((?:"[^"\n]*"|'[^'\n]*'|` + "`[^`\n]*`" + `|“[^”\n]*”|‘[^’\n]*’|[a-z0-9][a-z0-9._-]*))`)
+	reTarget  = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|vpc|subnet|volume|disk|floating\s*ip|fip)\s*(?:[:=]\s*)?((?:"[^"\n]*"|'[^'\n]*'|` + "`[^`\n]*`" + `|“[^”\n]*”|‘[^’\n]*’|[a-z0-9][a-z0-9._-]*))`)
 	reCIDR    = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3}/\d{1,2})\b`)
 	reVCPU    = regexp.MustCompile(`(?i)\b(\d+)\s*(?:vcpu|cpu|cores?)\b`)
 	reMemGiB  = regexp.MustCompile(`(?i)\b(\d+)\s*(?:gb|gib|g)\s*(?:ram|mem|memory)?\b`)
@@ -170,7 +170,20 @@ func compileClauseWithContext(
 			}
 		}
 	}
-	target := detectTargetName(cleanedClause, kind, index)
+	var target string
+	if action == ActionCreate {
+		explicitNames, ambiguousName := extractCreateDirectTargetNames(cleanedClause, kind, tctx, extraClauseSubnets)
+		if ambiguousName {
+			return TransactionOperation{}, fmt.Errorf("ambiguous create target name in prompt")
+		}
+		if len(explicitNames) > 0 {
+			target = explicitNames[0]
+		} else {
+			target = detectTargetName(cleanedClause, kind, index)
+		}
+	} else {
+		target = detectTargetName(cleanedClause, kind, index)
+	}
 	if action == ActionUpdate && (kind == KindSubnet || kind == KindVPC) && tctx != nil {
 		if wl := findWorkloadContext(tctx, target); wl != nil {
 			if (kind == KindSubnet && findSubnetContext(tctx, target) == nil) ||
@@ -260,13 +273,39 @@ func compileClauseWithContext(
 }
 
 
+func unquoteCreateToken(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	switch {
+	case len(s) >= 2 && strings.HasPrefix(s, `"`) && strings.HasSuffix(s, `"`):
+		return strings.ToLower(strings.TrimSpace(s[1 : len(s)-1])), true
+	case len(s) >= 2 && strings.HasPrefix(s, `'`) && strings.HasSuffix(s, `'`):
+		return strings.ToLower(strings.TrimSpace(s[1 : len(s)-1])), true
+	case len(s) >= 2 && strings.HasPrefix(s, "`") && strings.HasSuffix(s, "`"):
+		return strings.ToLower(strings.TrimSpace(s[1 : len(s)-1])), true
+	case strings.HasPrefix(s, "“") && strings.HasSuffix(s, "”") && len(s) > len("“”"):
+		return strings.ToLower(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(s, "“"), "”"))), true
+	case strings.HasPrefix(s, "‘") && strings.HasSuffix(s, "’") && len(s) > len("‘’"):
+		return strings.ToLower(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(s, "‘"), "’"))), true
+	}
+	return strings.ToLower(s), false
+}
+
 func detectTargetName(clause, kind string, index int) string {
-	if m := reNamed.FindStringSubmatch(clause); len(m) == 2 {
-		return strings.ToLower(m[1])
+	for _, loc := range reNamed.FindAllStringSubmatchIndex(clause, -1) {
+		if len(loc) < 4 {
+			continue
+		}
+		if strings.HasSuffix(strings.TrimSpace(strings.ToLower(clause[:loc[0]])), "same") {
+			continue
+		}
+		candidate, _ := unquoteCreateToken(clause[loc[2]:loc[3]])
+		if reDNS1123Name.MatchString(candidate) {
+			return candidate
+		}
 	}
 	if m := reTarget.FindStringSubmatch(clause); len(m) == 2 {
-		candidate := strings.ToLower(m[1])
-		if !isStopToken(candidate) && reDNS1123Name.MatchString(candidate) {
+		candidate, quoted := unquoteCreateToken(m[1])
+		if (quoted || !isStopToken(candidate)) && reDNS1123Name.MatchString(candidate) {
 			return candidate
 		}
 	}
