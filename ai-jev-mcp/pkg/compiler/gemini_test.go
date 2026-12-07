@@ -1084,4 +1084,75 @@ func TestPublicCompileWithContextRejectsIndentedBlockquoteQuotedAndCreateProhibi
 			t.Fatalf("%q: expected Gemini CREATE VM %s, got tx=%+v err=%v", tc.prompt, tc.want, txRightKindName, errRightKindName)
 		}
 	}
+
+	srvNamedWrongE2E := newMockGeminiEnvelopeServer([]map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vol-b", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+	}, "gemini-3.5-flash-lite-001")
+	txNamedFallback, errNamedFallback := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        `Create VM named "vm-a" and volume named "vol-b"`,
+		TenantID:      "prod-core",
+		TenantContext: refTctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvNamedWrongE2E.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvNamedWrongE2E.Close()
+	if errNamedFallback != nil || txNamedFallback.EngineSource != EngineSourceDeterministicFallback || len(txNamedFallback.Operations) != 2 {
+		t.Fatalf("expected deterministic fallback [VM vm-a, Volume vol-b] after rejecting two-VM draft, got tx=%+v err=%v", txNamedFallback, errNamedFallback)
+	}
+	if txNamedFallback.Operations[0].Kind != KindVirtualMachine || txNamedFallback.Operations[0].TargetName != "vm-a" ||
+		txNamedFallback.Operations[1].Kind != KindVolume || txNamedFallback.Operations[1].TargetName != "vol-b" {
+		t.Fatalf("unexpected fallback operations for named mixed-kind prompt: %+v", txNamedFallback.Operations)
+	}
+
+	srvNamedOKE2E := newMockGeminiEnvelopeServer([]map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VOLUME", "target_name": "vol-b", "spec": map[string]any{"size_gib": 20}},
+	}, "gemini-3.5-flash-lite-001")
+	txNamedOK, errNamedOK := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        `Create VM named "vm-a" and volume named "vol-b"`,
+		TenantID:      "prod-core",
+		TenantContext: refTctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvNamedOKE2E.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvNamedOKE2E.Close()
+	if errNamedOK != nil || txNamedOK.EngineSource != EngineSourceGemini || len(txNamedOK.Operations) != 2 ||
+		txNamedOK.Operations[0].Kind != KindVirtualMachine || txNamedOK.Operations[0].TargetName != "vm-a" ||
+		txNamedOK.Operations[1].Kind != KindVolume || txNamedOK.Operations[1].TargetName != "vol-b" {
+		t.Fatalf("expected Gemini [VM vm-a, Volume vol-b] acceptance, got tx=%+v err=%v", txNamedOK, errNamedOK)
+	}
+
+	srvSpecMixedFallback := newMockGeminiEnvelopeServer([]map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VOLUME", "target_name": "vol-b", "spec": map[string]any{"size_gib": 50}},
+	}, "gemini-3.5-flash-lite-001")
+	txSpecMixedFallback, errSpecMixedFallback := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        `Create VM "vm-a" and a 50 GiB volume "vol-b"`,
+		TenantID:      "prod-core",
+		TenantContext: refTctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvSpecMixedFallback.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvSpecMixedFallback.Close()
+	if errSpecMixedFallback != nil || txSpecMixedFallback.EngineSource != EngineSourceDeterministicFallback || len(txSpecMixedFallback.Operations) != 2 {
+		t.Fatalf("expected deterministic fallback for spec-isolated mixed-kind create, got tx=%+v err=%v", txSpecMixedFallback, errSpecMixedFallback)
+	}
+	if txSpecMixedFallback.Operations[0].Kind != KindVirtualMachine || txSpecMixedFallback.Operations[0].TargetName != "vm-a" ||
+		txSpecMixedFallback.Operations[0].Spec["memory_mib"] != 4096 ||
+		txSpecMixedFallback.Operations[1].Kind != KindVolume || txSpecMixedFallback.Operations[1].TargetName != "vol-b" ||
+		txSpecMixedFallback.Operations[1].Spec["size_gib"] != 50 {
+		t.Fatalf("unexpected spec-isolated fallback ops (VM must not inherit 50 GiB): %+v", txSpecMixedFallback.Operations)
+	}
 }
