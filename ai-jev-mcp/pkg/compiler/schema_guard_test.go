@@ -2060,6 +2060,146 @@ func TestValidateAndCompileCreateDisjunctionMultiTargetAndCurlyQuotes(t *testing
 			t.Fatalf("%q: expected complete 2-op mixed-kind draft to pass, got ops=%+v err=%v", tc.prompt, ops, err)
 		}
 	}
+
+	namedMixedCases := []struct {
+		prompt string
+		vmName string
+		vol    string
+	}{
+		{prompt: `Create VM named "vm-a" and volume named "vol-b"`, vmName: "vm-a", vol: "vol-b"},
+		{prompt: `Create VM named vm-a and volume named vol-b`, vmName: "vm-a", vol: "vol-b"},
+		{prompt: `Create VM named "volume" and volume named "vm"`, vmName: "volume", vol: "vm"},
+	}
+	for _, tc := range namedMixedCases {
+		kinds := orderedClauseBoundCreateKinds(tc.prompt, tctx)
+		if len(kinds) != 2 || kinds[0] != KindVirtualMachine || kinds[1] != KindVolume {
+			t.Fatalf("%q: expected orderedClauseBoundCreateKinds [VIRTUAL_MACHINE VOLUME], got %+v", tc.prompt, kinds)
+		}
+		vmNames, vmAmbig := extractCreateDirectTargetNames(tc.prompt, KindVirtualMachine, tctx, nil)
+		if vmAmbig || len(vmNames) != 1 || vmNames[0] != tc.vmName {
+			t.Fatalf("%q: expected VM direct target [%s] (ambig=false), got %+v ambig=%v", tc.prompt, tc.vmName, vmNames, vmAmbig)
+		}
+		volNames, volAmbig := extractCreateDirectTargetNames(tc.prompt, KindVolume, tctx, nil)
+		if volAmbig || len(volNames) != 1 || volNames[0] != tc.vol {
+			t.Fatalf("%q: expected Volume direct target [%s] (ambig=false), got %+v ambig=%v", tc.prompt, tc.vol, volNames, volAmbig)
+		}
+		reqs := collectRequiredExplicitCreateTargets(tc.prompt, tctx, nil)
+		if len(reqs) != 2 || reqs[0].kind != KindVirtualMachine || reqs[0].target != tc.vmName ||
+			reqs[1].kind != KindVolume || reqs[1].target != tc.vol {
+			t.Fatalf("%q: unexpected required targets: %+v", tc.prompt, reqs)
+		}
+
+		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
+		tx, err := CompileDeterministicWithContext(input, "test")
+		if err != nil || len(tx.Operations) != 2 {
+			t.Fatalf("%q: expected 2 operations, got tx=%+v err=%v", tc.prompt, tx, err)
+		}
+		if tx.Operations[0].Kind != KindVirtualMachine || tx.Operations[0].TargetName != tc.vmName ||
+			tx.Operations[1].Kind != KindVolume || tx.Operations[1].TargetName != tc.vol {
+			t.Fatalf("%q: unexpected deterministic operations: %+v", tc.prompt, tx.Operations)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVirtualMachine,
+				TargetName: tc.vmName,
+				Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+			},
+			{
+				Action:     ActionCreate,
+				Kind:       KindVirtualMachine,
+				TargetName: tc.vol,
+				Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+			},
+		}); err == nil {
+			t.Fatalf("%q: expected wrong two-VM candidate draft to be rejected", tc.prompt)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVirtualMachine,
+				TargetName: tc.vmName,
+				Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+			},
+		}); err == nil {
+			t.Fatalf("%q: expected partial VM-only draft to be rejected", tc.prompt)
+		}
+		if ops, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVirtualMachine,
+				TargetName: tc.vmName,
+				Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+			},
+			{
+				Action:     ActionCreate,
+				Kind:       KindVolume,
+				TargetName: tc.vol,
+				Spec:       map[string]any{"size_gib": 20},
+			},
+		}); err != nil || len(ops) != 2 {
+			t.Fatalf("%q: expected valid VM+Volume draft to pass, got ops=%+v err=%v", tc.prompt, ops, err)
+		}
+	}
+
+	txSpecIso, errSpecIso := CompileDeterministicWithContext(CompileInput{
+		Prompt:        `Create VM "vm-a" and a 50 GiB volume "vol-b"`,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, "test")
+	if errSpecIso != nil || len(txSpecIso.Operations) != 2 {
+		t.Fatalf("expected 2 ops for spec-isolated mixed create, got tx=%+v err=%v", txSpecIso, errSpecIso)
+	}
+	if txSpecIso.Operations[0].Kind != KindVirtualMachine || txSpecIso.Operations[0].TargetName != "vm-a" ||
+		txSpecIso.Operations[0].Spec["vcpu"] != 2 || txSpecIso.Operations[0].Spec["memory_mib"] != 4096 {
+		t.Fatalf("unexpected VM spec (expected 2 vcpu / 4096 MiB without 50 GiB bleed): %+v", txSpecIso.Operations[0])
+	}
+	if txSpecIso.Operations[1].Kind != KindVolume || txSpecIso.Operations[1].TargetName != "vol-b" ||
+		txSpecIso.Operations[1].Spec["size_gib"] != 50 {
+		t.Fatalf("unexpected Volume spec (expected 50 GiB): %+v", txSpecIso.Operations[1])
+	}
+
+	txDualSpec, errDualSpec := CompileDeterministicWithContext(CompileInput{
+		Prompt:        `Create a 4 vcpu 8 GiB VM named "vm-a" and a 50 GiB volume named "vol-b"`,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, "test")
+	if errDualSpec != nil || len(txDualSpec.Operations) != 2 {
+		t.Fatalf("expected 2 ops for dual-spec mixed create, got tx=%+v err=%v", txDualSpec, errDualSpec)
+	}
+	if txDualSpec.Operations[0].Kind != KindVirtualMachine || txDualSpec.Operations[0].TargetName != "vm-a" ||
+		txDualSpec.Operations[0].Spec["vcpu"] != 4 || txDualSpec.Operations[0].Spec["memory_mib"] != 8192 {
+		t.Fatalf("unexpected VM spec in dual-spec prompt: %+v", txDualSpec.Operations[0])
+	}
+	if txDualSpec.Operations[1].Kind != KindVolume || txDualSpec.Operations[1].TargetName != "vol-b" ||
+		txDualSpec.Operations[1].Spec["size_gib"] != 50 {
+		t.Fatalf("unexpected Volume spec in dual-spec prompt: %+v", txDualSpec.Operations[1])
+	}
+
+	txThreeOps, errThreeOps := CompileDeterministicWithContext(CompileInput{
+		Prompt:        `Create VM "vm-a", "vm-b" and a 50 GiB volume "vol-b"`,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, "test")
+	if errThreeOps != nil || len(txThreeOps.Operations) != 3 {
+		t.Fatalf("expected 3 ops for multi-VM + volume create, got tx=%+v err=%v", txThreeOps, errThreeOps)
+	}
+	if txThreeOps.Operations[0].Kind != KindVirtualMachine || txThreeOps.Operations[0].TargetName != "vm-a" ||
+		txThreeOps.Operations[0].Spec["memory_mib"] != 4096 ||
+		txThreeOps.Operations[1].Kind != KindVirtualMachine || txThreeOps.Operations[1].TargetName != "vm-b" ||
+		txThreeOps.Operations[1].Spec["memory_mib"] != 4096 ||
+		txThreeOps.Operations[2].Kind != KindVolume || txThreeOps.Operations[2].TargetName != "vol-b" ||
+		txThreeOps.Operations[2].Spec["size_gib"] != 50 {
+		t.Fatalf("unexpected 3-op operations: %+v", txThreeOps.Operations)
+	}
+
+	if txUnsep, errUnsep := CompileDeterministicWithContext(CompileInput{
+		Prompt:        `Create 50 GiB VM volume "x"`,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, "test"); errUnsep == nil {
+		t.Fatalf("expected unseparable ambiguous mixed-kind prompt to fail closed, got tx=%+v", txUnsep)
+	}
 }
 
 func extractFirstNICIP(spec map[string]any) string {
