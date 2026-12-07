@@ -970,4 +970,118 @@ func TestPublicCompileWithContextRejectsIndentedBlockquoteQuotedAndCreateProhibi
 	if errCurlyOK != nil || txCurlyOK.EngineSource != EngineSourceGemini || len(txCurlyOK.Operations) != 1 || txCurlyOK.Operations[0].TargetName != "ghost-vm-01" {
 		t.Fatalf("expected Gemini unnamed VM acceptance with curly quotes, got tx=%+v err=%v", txCurlyOK, errCurlyOK)
 	}
+
+	srvPartialFallback := newMockGeminiEnvelopeServer([]map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+	}, "gemini-3.5-flash-lite-001")
+	txPartialFallback, errPartialFallback := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        `Create VM "vm-a", "vm-b"`,
+		TenantID:      "prod-core",
+		TenantContext: refTctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvPartialFallback.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvPartialFallback.Close()
+	if errPartialFallback != nil || txPartialFallback.EngineSource != EngineSourceDeterministicFallback || len(txPartialFallback.Operations) != 2 {
+		t.Fatalf("expected 2-op deterministic fallback on partial 1-op Gemini draft, got tx=%+v err=%v", txPartialFallback, errPartialFallback)
+	}
+	if txPartialFallback.Operations[0].TargetName != "vm-a" || txPartialFallback.Operations[1].TargetName != "vm-b" {
+		t.Fatalf("unexpected fallback targets for partial Gemini draft: %+v", txPartialFallback.Operations)
+	}
+
+	srvMixedFallback := newMockGeminiEnvelopeServer([]map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VOLUME", "target_name": "vol-b", "spec": map[string]any{"size_gib": 20}},
+	}, "gemini-3.5-flash-lite-001")
+	txMixedFallback, errMixedFallback := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        `Create VM "vm-a" and volume "vol-b"`,
+		TenantID:      "prod-core",
+		TenantContext: refTctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvMixedFallback.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvMixedFallback.Close()
+	if errMixedFallback != nil || txMixedFallback.EngineSource != EngineSourceDeterministicFallback || len(txMixedFallback.Operations) != 2 {
+		t.Fatalf("expected 2-op deterministic fallback for mixed-kind create, got tx=%+v err=%v", txMixedFallback, errMixedFallback)
+	}
+	if txMixedFallback.Operations[0].Kind != KindVirtualMachine || txMixedFallback.Operations[0].TargetName != "vm-a" ||
+		txMixedFallback.Operations[1].Kind != KindVolume || txMixedFallback.Operations[1].TargetName != "vol-b" {
+		t.Fatalf("unexpected mixed-kind fallback ops: %+v", txMixedFallback.Operations)
+	}
+
+	srvMixedOK := newMockGeminiEnvelopeServer([]map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VOLUME", "target_name": "vol-b", "spec": map[string]any{"size_gib": 20}},
+	}, "gemini-3.5-flash-lite-001")
+	txMixedOK, errMixedOK := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        `Create VM "vm-a" and volume "vol-b"`,
+		TenantID:      "prod-core",
+		TenantContext: refTctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvMixedOK.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvMixedOK.Close()
+	if errMixedOK != nil || txMixedOK.EngineSource != EngineSourceGemini || len(txMixedOK.Operations) != 2 {
+		t.Fatalf("expected Gemini 2-op mixed-kind acceptance, got tx=%+v err=%v", txMixedOK, errMixedOK)
+	}
+
+	for _, tc := range []struct {
+		prompt string
+		want   string
+	}{
+		{prompt: `Create VM "volume"`, want: "volume"},
+		{prompt: `Create VM named “volume”`, want: "volume"},
+		{prompt: `Create VM "vm"`, want: "vm"},
+	} {
+		srvWrongKindName := newMockGeminiEnvelopeServer([]map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-rogue", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+		}, "gemini-3.5-flash-lite-001")
+		txWrongKindName, errWrongKindName := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        tc.prompt,
+			TenantID:      "prod-core",
+			TenantContext: refTctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srvWrongKindName.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srvWrongKindName.Close()
+		if errWrongKindName != nil || txWrongKindName.EngineSource != EngineSourceDeterministicFallback ||
+			len(txWrongKindName.Operations) != 1 || txWrongKindName.Operations[0].Kind != KindVirtualMachine || txWrongKindName.Operations[0].TargetName != tc.want {
+			t.Fatalf("%q: expected deterministic fallback CREATE VM %s, got tx=%+v err=%v", tc.prompt, tc.want, txWrongKindName, errWrongKindName)
+		}
+
+		srvRightKindName := newMockGeminiEnvelopeServer([]map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": tc.want, "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+		}, "gemini-3.5-flash-lite-001")
+		txRightKindName, errRightKindName := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        tc.prompt,
+			TenantID:      "prod-core",
+			TenantContext: refTctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srvRightKindName.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srvRightKindName.Close()
+		if errRightKindName != nil || txRightKindName.EngineSource != EngineSourceGemini ||
+			len(txRightKindName.Operations) != 1 || txRightKindName.Operations[0].Kind != KindVirtualMachine || txRightKindName.Operations[0].TargetName != tc.want {
+			t.Fatalf("%q: expected Gemini CREATE VM %s, got tx=%+v err=%v", tc.prompt, tc.want, txRightKindName, errRightKindName)
+		}
+	}
 }
