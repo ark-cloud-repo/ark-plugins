@@ -514,4 +514,61 @@ func TestGeminiClientRejectsSchemaGuardAndProhibitionListViolations(t *testing.T
 		t.Fatalf(`expected compileWithGemini rejection for ambiguous "bad name", got tx=%+v err=%v`, tx, err)
 	}
 	srvAmbig.Close()
+
+	for _, cand := range []string{"vm-a", "vm-b"} {
+		srvDisj := newMockGeminiEnvelopeServer([]map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": cand, "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+		}, "gemini-3.5-flash-lite-001")
+		if tx, err := compileWithGemini(context.Background(), CompileInput{
+			Prompt:        `Create VM "vm-a" or VM "vm-b"`,
+			TenantID:      "prod-core",
+			TenantContext: tctxRef,
+		}, Config{
+			APIKey:                 "test-key",
+			BaseURL:                srvDisj.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                time.Second,
+		}); err == nil || len(tx.Operations) != 0 {
+			srvDisj.Close()
+			t.Fatalf("expected compileWithGemini rejection for repeated-kind disjunction candidate %s, got tx=%+v err=%v", cand, tx, err)
+		}
+		srvDisj.Close()
+	}
+
+	srvCurly := newMockGeminiEnvelopeServer([]map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "ghost-vm-01", "spec": map[string]any{"vcpu": 4, "memory_mib": 4096, "image_ref": "ubuntu:24.04"}},
+	}, "gemini-3.5-flash-lite-001")
+	if tx, err := compileWithGemini(context.Background(), CompileInput{
+		Prompt:        `Create a 4 vcpu VM with image “ubuntu:24.04” in subnet “sub-app”`,
+		TenantID:      "prod-core",
+		TenantContext: tctxRef,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                srvCurly.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	}); err != nil || len(tx.Operations) != 1 || tx.Operations[0].TargetName != "ghost-vm-01" {
+		srvCurly.Close()
+		t.Fatalf("expected compileWithGemini acceptance for curly-quote unnamed VM, got tx=%+v err=%v", tx, err)
+	}
+	srvCurly.Close()
+
+	srvMulti := newMockGeminiEnvelopeServer([]map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-b", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+	}, "gemini-3.5-flash-lite-001")
+	if tx, err := compileWithGemini(context.Background(), CompileInput{
+		Prompt:        `Create VM "vm-a", "vm-b"`,
+		TenantID:      "prod-core",
+		TenantContext: tctxRef,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                srvMulti.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	}); err != nil || len(tx.Operations) != 2 {
+		srvMulti.Close()
+		t.Fatalf("expected compileWithGemini multi-target acceptance, got tx=%+v err=%v", tx, err)
+	}
+	srvMulti.Close()
 }
