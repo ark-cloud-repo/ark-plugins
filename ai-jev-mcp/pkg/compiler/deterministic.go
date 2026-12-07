@@ -9,8 +9,8 @@ import (
 )
 
 var (
-	reNamed   = regexp.MustCompile(`(?i)\b(?:named|called|name)\s+([a-z0-9][a-z0-9-]{0,62})`)
-	reTarget  = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|vpc|subnet|volume|disk|floating\s*ip|fip)\s+([a-z0-9][a-z0-9-]{0,62})`)
+	reNamed   = regexp.MustCompile(`(?i)(?:\b(?:named|called)\s*(?:as\s+)?|\bname\s*(?:[:=]\s*|(?:is|as)\s+|\s+))(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)`)
+	reTarget  = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|vpc|subnet|volume|disk|floating\s*ip|fip)\s*(?:[:=]\s*)?(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)`)
 	reCIDR    = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3}/\d{1,2})\b`)
 	reVCPU    = regexp.MustCompile(`(?i)\b(\d+)\s*(?:vcpu|cpu|cores?)\b`)
 	reMemGiB  = regexp.MustCompile(`(?i)\b(\d+)\s*(?:gb|gib|g)\s*(?:ram|mem|memory)?\b`)
@@ -60,9 +60,10 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 
 	refs := &batchRefs{}
 	rawOps := make([]TransactionOperation, 0, len(clauses))
-	for idx, clause := range clauses {
-		op, err := compileClauseWithContext(
-			idx+1,
+	nextOpIndex := 1
+	for _, clause := range clauses {
+		clauseOps, err := compileClauseOpsWithContext(
+			nextOpIndex,
 			clause,
 			tenant,
 			input.TenantContext,
@@ -72,10 +73,11 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 		if err != nil {
 			return TransactionRequest{}, err
 		}
-		rawOps = append(rawOps, op)
+		rawOps = append(rawOps, clauseOps...)
+		nextOpIndex += len(clauseOps)
 	}
 
-	ops, err := finalizeDeterministicOps(input, rawOps)
+	ops, err := ValidateDecisionOutput(input, rawOps)
 	if err != nil {
 		return TransactionRequest{}, err
 	}
@@ -98,14 +100,14 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 }
 
 
-func compileClauseWithContext(
-	index int,
+func compileClauseOpsWithContext(
+	startIndex int,
 	clause string,
 	tenant string,
 	tctx *TenantContext,
 	refs *batchRefs,
 	usedIPs map[string]bool,
-) (TransactionOperation, error) {
+) ([]TransactionOperation, error) {
 	stripped, vpcRef, subnetRef := extractExplicitRefs(clause)
 	if subnetRef == "" {
 		stripped, subnetRef = extractImplicitSubnetRef(stripped, tctx, refs)
@@ -128,8 +130,32 @@ func compileClauseWithContext(
 		cleanedClause = stripNegatedAndKeepPhrases(stripReferenceWorkloadPhrases(stripped))
 	} else if action == ActionDelete {
 		cleanedClause = stripNegatedAndKeepPhrases(stripDestinationSubnetPhrases(stripReferenceWorkloadPhrases(stripped), tctx, extraClauseSubnets))
+	} else if action == ActionCreate {
+		base := stripNegatedAndKeepPhrases(stripReferenceWorkloadPhrases(stripped))
+		bound := clauseBoundCreateKinds(base, tctx)
+		candKind := ""
+		if len(bound) == 1 {
+			for k := range bound {
+				candKind = k
+			}
+		} else {
+			detKind, _, _ := detectExplicitKind(base, tctx)
+			if detKind == KindFloatingIP {
+				candKind = KindFloatingIP
+			}
+		}
+		if sc := stripCreateReferenceAndModifierPhrases(stripped, candKind, tctx, extraClauseSubnets, nil); sc != "" {
+			cleanedClause = sc
+		}
 	}
 	kind, _, _ := detectExplicitKind(cleanedClause, tctx)
+	if action == ActionCreate {
+		if bound := clauseBoundCreateKinds(cleanedClause, tctx); len(bound) == 1 {
+			for k := range bound {
+				kind = k
+			}
+		}
+	}
 	if action == ActionUpdate {
 		if bKind, bExp, bWorkload := extractBoundUpdateKind(cleanedClause, tctx); bExp || bWorkload {
 			kind = bKind
@@ -140,109 +166,143 @@ func compileClauseWithContext(
 			} else if len(kinds) > 1 {
 				inferred, ok := inferExclusiveUpdateKindFromClause(cleanedClause, kinds, bound[0].Target, tctx)
 				if !ok {
-					return TransactionOperation{}, fmt.Errorf("ambiguous update target %q matches multiple resource kinds (%s); specify resource kind", bound[0].Target, strings.Join(kinds, ", "))
+					return nil, fmt.Errorf("ambiguous update target %q matches multiple resource kinds (%s); specify resource kind", bound[0].Target, strings.Join(kinds, ", "))
 				}
 				kind = inferred
 			}
 		}
 	}
-	target := detectTargetName(cleanedClause, kind, index)
-	if action == ActionUpdate && (kind == KindSubnet || kind == KindVPC) && tctx != nil {
-		if wl := findWorkloadContext(tctx, target); wl != nil {
-			if (kind == KindSubnet && findSubnetContext(tctx, target) == nil) ||
-				(kind == KindVPC && findVPCContext(tctx, target) == nil) {
-				kind = workloadContextKind(wl)
-			}
+
+	var targets []string
+	if action == ActionCreate {
+		explicitNames, ambiguousName := extractCreateDirectTargetNames(cleanedClause, kind, tctx, extraClauseSubnets)
+		if ambiguousName {
+			return nil, fmt.Errorf("ambiguous create target name in prompt")
 		}
-	}
-	if action == ActionUpdate && (kind == KindVirtualMachine || kind == KindPod) && tctx != nil {
-		confirmed := confirmedUpdateTargetsInClause(clause, tctx, extraClauseSubnets)
-		if len(confirmed) > 1 {
-			return TransactionOperation{}, fmt.Errorf("ambiguous update target workloads in clause: %s", strings.Join(confirmed, ", "))
+		if len(explicitNames) > 0 {
+			targets = explicitNames
+		} else {
+			targets = []string{detectTargetName(cleanedClause, kind, startIndex)}
 		}
-		if len(confirmed) == 1 {
-			target = confirmed[0]
+	} else {
+		target := detectTargetName(cleanedClause, kind, startIndex)
+		if action == ActionUpdate && (kind == KindSubnet || kind == KindVPC) && tctx != nil {
 			if wl := findWorkloadContext(tctx, target); wl != nil {
-				kind = workloadContextKind(wl)
+				if (kind == KindSubnet && findSubnetContext(tctx, target) == nil) ||
+					(kind == KindVPC && findVPCContext(tctx, target) == nil) {
+					kind = workloadContextKind(wl)
+				}
 			}
-		} else if len(tctx.Workloads) > 0 {
-			return TransactionOperation{}, fmt.Errorf("cannot determine confirmed update target workload from prompt")
 		}
-	}
-	if action == ActionDelete {
-		bound := extractBoundDeleteTargets(clause, tctx, extraClauseSubnets)
-		if len(bound) > 1 {
-			names := make([]string, len(bound))
-			for i := range bound {
-				names[i] = bound[i].Target
+		if action == ActionUpdate && (kind == KindVirtualMachine || kind == KindPod) && tctx != nil {
+			confirmed := confirmedUpdateTargetsInClause(clause, tctx, extraClauseSubnets)
+			if len(confirmed) > 1 {
+				return nil, fmt.Errorf("ambiguous update target workloads in clause: %s", strings.Join(confirmed, ", "))
 			}
-			return TransactionOperation{}, fmt.Errorf("ambiguous delete targets in clause: %s", strings.Join(names, ", "))
+			if len(confirmed) == 1 {
+				target = confirmed[0]
+				if wl := findWorkloadContext(tctx, target); wl != nil {
+					kind = workloadContextKind(wl)
+				}
+			} else if len(tctx.Workloads) > 0 {
+				return nil, fmt.Errorf("cannot determine confirmed update target workload from prompt")
+			}
 		}
-		if len(bound) == 0 {
-			return TransactionOperation{}, fmt.Errorf("cannot determine confirmed delete target from prompt")
+		if action == ActionDelete {
+			bound := extractBoundDeleteTargets(clause, tctx, extraClauseSubnets)
+			if len(bound) > 1 {
+				names := make([]string, len(bound))
+				for i := range bound {
+					names[i] = bound[i].Target
+				}
+				return nil, fmt.Errorf("ambiguous delete targets in clause: %s", strings.Join(names, ", "))
+			}
+			if len(bound) == 0 {
+				return nil, fmt.Errorf("cannot determine confirmed delete target from prompt")
+			}
+			resolvedKind, rErr := resolveBoundDeleteObject(bound[0], tctx)
+			if rErr != nil {
+				return nil, rErr
+			}
+			kind = resolvedKind
+			target = resolveDeleteTargetName(bound[0], kind, tctx)
 		}
-		resolvedKind, rErr := resolveBoundDeleteObject(bound[0], tctx)
-		if rErr != nil {
-			return TransactionOperation{}, rErr
-		}
-		kind = resolvedKind
-		target = resolveDeleteTargetName(bound[0], kind, tctx)
+		targets = []string{target}
 	}
 
 	specClause := stripped
 	if action == ActionUpdate || action == ActionDelete {
 		specClause = cleanedClause
 	}
-	spec, err := buildContextSpec(
-		specClause,
-		strings.ToLower(clause),
-		kind,
-		action,
-		target,
-		vpcRef,
-		subnetRef,
-		tctx,
-		refs,
-		usedIPs,
-	)
-	if err != nil {
-		return TransactionOperation{}, err
+	if action == ActionCreate && len(targets) > 1 && (kind == KindVirtualMachine || kind == KindPod || kind == KindFloatingIP) {
+		if explicitIP := pickClauseIP(specClause); explicitIP != "" {
+			return nil, fmt.Errorf("cannot assign single explicit IP %q to multiple %s targets", explicitIP, kind)
+		}
 	}
 
-	if kind == KindVPC && action == ActionCreate {
-		cidr, _ := spec["cidr_block"].(string)
-		refs.vpcs = append(refs.vpcs, VPCContext{ID: target, Name: target, CIDRBlock: cidr})
-		refs.lastVPC = target
-	}
-	if kind == KindSubnet && action == ActionCreate {
-		cidr, _ := spec["cidr_block"].(string)
-		vpcID, _ := spec["vpc_id"].(string)
-		refs.subnets = append(refs.subnets, SubnetContext{ID: target, Name: target, VPCID: vpcID, CIDRBlock: cidr})
-		refs.lastSubnet = target
-		refs.lastSubCIDR = cidr
-	}
+	ops := make([]TransactionOperation, 0, len(targets))
+	for i, target := range targets {
+		spec, err := buildContextSpec(
+			specClause,
+			strings.ToLower(clause),
+			kind,
+			action,
+			target,
+			vpcRef,
+			subnetRef,
+			tctx,
+			refs,
+			usedIPs,
+		)
+		if err != nil {
+			return nil, err
+		}
 
-	_, hasNICsPatch := spec["nics"]
-	return TransactionOperation{
-		OperationID:      fmt.Sprintf("jev-op-%02d", index),
-		Action:           action,
-		Kind:             kind,
-		TenantID:         tenant,
-		TargetName:       target,
-		Spec:             spec,
-		PartialNicRewire: action == ActionUpdate && hasNICsPatch,
-		PatchUpdate:      action == ActionUpdate,
-	}, nil
+		if kind == KindVPC && action == ActionCreate {
+			cidr, _ := spec["cidr_block"].(string)
+			refs.vpcs = append(refs.vpcs, VPCContext{ID: target, Name: target, CIDRBlock: cidr})
+			refs.lastVPC = target
+		}
+		if kind == KindSubnet && action == ActionCreate {
+			cidr, _ := spec["cidr_block"].(string)
+			vpcID, _ := spec["vpc_id"].(string)
+			refs.subnets = append(refs.subnets, SubnetContext{ID: target, Name: target, VPCID: vpcID, CIDRBlock: cidr})
+			refs.lastSubnet = target
+			refs.lastSubCIDR = cidr
+		}
+
+		_, hasNICsPatch := spec["nics"]
+		ops = append(ops, TransactionOperation{
+			OperationID:      fmt.Sprintf("jev-op-%02d", startIndex+i),
+			Action:           action,
+			Kind:             kind,
+			TenantID:         tenant,
+			TargetName:       target,
+			Spec:             spec,
+			PartialNicRewire: action == ActionUpdate && hasNICsPatch,
+			PatchUpdate:      action == ActionUpdate,
+		})
+	}
+	return ops, nil
 }
 
 
 func detectTargetName(clause, kind string, index int) string {
-	if m := reNamed.FindStringSubmatch(clause); len(m) == 2 {
-		return strings.ToLower(m[1])
+	for _, loc := range reNamed.FindAllStringSubmatchIndex(clause, -1) {
+		if len(loc) < 4 {
+			continue
+		}
+		if strings.HasSuffix(strings.TrimSpace(strings.ToLower(clause[:loc[0]])), "same") {
+			continue
+		}
+		candidate, _ := unquoteCreateToken(clause[loc[2]:loc[3]])
+		if reDNS1123Name.MatchString(candidate) {
+			return candidate
+		}
 	}
 	if m := reTarget.FindStringSubmatch(clause); len(m) == 2 {
-		candidate := strings.ToLower(m[1])
-		if !isStopToken(candidate) && reDNS1123Name.MatchString(candidate) {
+		candidate, quoted := unquoteCreateToken(m[1])
+		if (quoted || !isStopToken(candidate)) && reDNS1123Name.MatchString(candidate) {
 			return candidate
 		}
 	}
