@@ -1032,8 +1032,8 @@ func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extr
 		if len(loc) < 4 {
 			continue
 		}
-		precKind := closestPrecedingKindInPrefix(scan[:loc[0]], tctx)
-		if precKind == kind || (precKind == "" && len(segKinds) <= 1) {
+		adjKind := adjacentKindForKORa(scan, loc[0], loc[1], tctx)
+		if adjKind == kind || (adjKind == "" && len(segKinds) <= 1) {
 			addName(scan[loc[2]:loc[3]], true)
 			if hasAmbiguousAlternationAfter(scan[loc[1]:]) {
 				ambiguous = true
@@ -1233,9 +1233,6 @@ func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extr
 		if reExplicitNameCueKO.MatchString(scan) {
 			ambiguous = true
 		}
-	}
-	if len(out) > 1 {
-		ambiguous = true
 	}
 
 	return out, ambiguous
