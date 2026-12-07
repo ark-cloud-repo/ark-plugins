@@ -30,6 +30,9 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 	if prompt == "" {
 		return TransactionRequest{}, ErrEmptyPrompt
 	}
+	if hasAmbiguousPromptDisjunction(prompt, input.TenantContext) {
+		return TransactionRequest{}, fmt.Errorf("prompt contains ambiguous disjunctive choices; specify exact target operations")
+	}
 	tenant := normalizeTenant(input.TenantID)
 	clauses := splitClausesWithContext(prompt, input.TenantContext)
 	if len(clauses) == 0 {
