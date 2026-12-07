@@ -653,4 +653,63 @@ func TestGeminiClientRejectsSchemaGuardAndProhibitionListViolations(t *testing.T
 		t.Fatalf("expected compileWithGemini acceptance for complete mixed-kind draft, got tx=%+v err=%v", tx, err)
 	}
 	srvMixedFull.Close()
+
+	srvNamedWrong := newMockGeminiEnvelopeServer([]map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vol-b", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+	}, "gemini-3.5-flash-lite-001")
+	if tx, err := compileWithGemini(context.Background(), CompileInput{
+		Prompt:        `Create VM named "vm-a" and volume named "vol-b"`,
+		TenantID:      "prod-core",
+		TenantContext: tctxRef,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                srvNamedWrong.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	}); err == nil || len(tx.Operations) != 0 {
+		srvNamedWrong.Close()
+		t.Fatalf("expected compileWithGemini rejection for wrong two-VM candidate on named mixed-kind prompt, got tx=%+v err=%v", tx, err)
+	}
+	srvNamedWrong.Close()
+
+	srvNamedOK := newMockGeminiEnvelopeServer([]map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VOLUME", "target_name": "vol-b", "spec": map[string]any{"size_gib": 20}},
+	}, "gemini-3.5-flash-lite-001")
+	if tx, err := compileWithGemini(context.Background(), CompileInput{
+		Prompt:        `Create VM named "vm-a" and volume named "vol-b"`,
+		TenantID:      "prod-core",
+		TenantContext: tctxRef,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                srvNamedOK.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	}); err != nil || len(tx.Operations) != 2 ||
+		tx.Operations[0].Kind != KindVirtualMachine || tx.Operations[0].TargetName != "vm-a" ||
+		tx.Operations[1].Kind != KindVolume || tx.Operations[1].TargetName != "vol-b" {
+		srvNamedOK.Close()
+		t.Fatalf("expected compileWithGemini acceptance for named mixed-kind prompt, got tx=%+v err=%v", tx, err)
+	}
+	srvNamedOK.Close()
+
+	srvSpecMixedOK := newMockGeminiEnvelopeServer([]map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}},
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VOLUME", "target_name": "vol-b", "spec": map[string]any{"size_gib": 50}},
+	}, "gemini-3.5-flash-lite-001")
+	if tx, err := compileWithGemini(context.Background(), CompileInput{
+		Prompt:        `Create VM "vm-a" and a 50 GiB volume "vol-b"`,
+		TenantID:      "prod-core",
+		TenantContext: tctxRef,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                srvSpecMixedOK.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	}); err != nil || len(tx.Operations) != 2 {
+		srvSpecMixedOK.Close()
+		t.Fatalf("expected compileWithGemini acceptance for spec-isolated mixed-kind prompt, got tx=%+v err=%v", tx, err)
+	}
+	srvSpecMixedOK.Close()
 }
