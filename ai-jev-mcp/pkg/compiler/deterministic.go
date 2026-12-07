@@ -99,7 +99,6 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 	), nil
 }
 
-
 func compileClauseOpsWithContext(
 	startIndex int,
 	clause string,
@@ -173,17 +172,48 @@ func compileClauseOpsWithContext(
 		}
 	}
 
-	var targets []string
+	type plannedTarget struct {
+		kind   string
+		target string
+	}
+	var planned []plannedTarget
 	if action == ActionCreate {
-		explicitNames, ambiguousName := extractCreateDirectTargetNames(cleanedClause, kind, tctx, extraClauseSubnets)
-		if ambiguousName {
-			return nil, fmt.Errorf("ambiguous create target name in prompt")
+		boundKinds := orderedClauseBoundCreateKinds(cleanedClause, tctx)
+		if len(boundKinds) == 0 {
+			boundKinds = []string{kind}
 		}
-		if len(explicitNames) > 0 {
-			targets = explicitNames
+		if len(boundKinds) == 1 {
+			k := boundKinds[0]
+			explicitNames, ambiguousName := extractCreateDirectTargetNames(cleanedClause, k, tctx, extraClauseSubnets)
+			if ambiguousName {
+				return nil, fmt.Errorf("ambiguous create target name in prompt")
+			}
+			if len(explicitNames) > 0 {
+				for _, n := range explicitNames {
+					planned = append(planned, plannedTarget{kind: k, target: n})
+				}
+			} else {
+				sanitizedTargetClause := sanitizeCreateNameScan(cleanedClause, k, tctx, extraClauseSubnets)
+				planned = append(planned, plannedTarget{kind: k, target: detectTargetName(sanitizedTargetClause, k, startIndex)})
+			}
 		} else {
-			sanitizedTargetClause := sanitizeCreateNameScan(cleanedClause, kind, tctx, extraClauseSubnets)
-			targets = []string{detectTargetName(sanitizedTargetClause, kind, startIndex)}
+			for _, k := range boundKinds {
+				kindClause := cleanedClause
+				if sc := stripCreateReferenceAndModifierPhrases(stripped, k, tctx, extraClauseSubnets, nil); sc != "" {
+					kindClause = sc
+				}
+				explicitNames, ambiguousName := extractCreateDirectTargetNames(kindClause, k, tctx, extraClauseSubnets)
+				if ambiguousName {
+					return nil, fmt.Errorf("ambiguous create target name in prompt")
+				}
+				if len(explicitNames) > 0 {
+					for _, n := range explicitNames {
+						planned = append(planned, plannedTarget{kind: k, target: n})
+					}
+				} else {
+					planned = append(planned, plannedTarget{kind: k, target: ghostTargetName(k, startIndex+len(planned))})
+				}
+			}
 		}
 	} else {
 		target := detectTargetName(cleanedClause, kind, startIndex)
@@ -228,27 +258,35 @@ func compileClauseOpsWithContext(
 			kind = resolvedKind
 			target = resolveDeleteTargetName(bound[0], kind, tctx)
 		}
-		targets = []string{target}
+		planned = []plannedTarget{{kind: kind, target: target}}
 	}
 
 	specClause := stripped
 	if action == ActionUpdate || action == ActionDelete {
 		specClause = cleanedClause
 	}
-	if action == ActionCreate && len(targets) > 1 && (kind == KindVirtualMachine || kind == KindPod || kind == KindFloatingIP) {
-		if explicitIP := pickClauseIP(specClause); explicitIP != "" {
-			return nil, fmt.Errorf("cannot assign single explicit IP %q to multiple %s targets", explicitIP, kind)
+	if action == ActionCreate {
+		ipTargetKinds := 0
+		for _, item := range planned {
+			if item.kind == KindVirtualMachine || item.kind == KindPod || item.kind == KindFloatingIP {
+				ipTargetKinds++
+			}
+		}
+		if ipTargetKinds > 1 {
+			if explicitIP := pickClauseIP(specClause); explicitIP != "" {
+				return nil, fmt.Errorf("cannot assign single explicit IP %q to multiple targets", explicitIP)
+			}
 		}
 	}
 
-	ops := make([]TransactionOperation, 0, len(targets))
-	for i, target := range targets {
+	ops := make([]TransactionOperation, 0, len(planned))
+	for i, item := range planned {
 		spec, err := buildContextSpec(
 			specClause,
 			strings.ToLower(clause),
-			kind,
+			item.kind,
 			action,
-			target,
+			item.target,
 			vpcRef,
 			subnetRef,
 			tctx,
@@ -259,16 +297,16 @@ func compileClauseOpsWithContext(
 			return nil, err
 		}
 
-		if kind == KindVPC && action == ActionCreate {
+		if item.kind == KindVPC && action == ActionCreate {
 			cidr, _ := spec["cidr_block"].(string)
-			refs.vpcs = append(refs.vpcs, VPCContext{ID: target, Name: target, CIDRBlock: cidr})
-			refs.lastVPC = target
+			refs.vpcs = append(refs.vpcs, VPCContext{ID: item.target, Name: item.target, CIDRBlock: cidr})
+			refs.lastVPC = item.target
 		}
-		if kind == KindSubnet && action == ActionCreate {
+		if item.kind == KindSubnet && action == ActionCreate {
 			cidr, _ := spec["cidr_block"].(string)
 			vpcID, _ := spec["vpc_id"].(string)
-			refs.subnets = append(refs.subnets, SubnetContext{ID: target, Name: target, VPCID: vpcID, CIDRBlock: cidr})
-			refs.lastSubnet = target
+			refs.subnets = append(refs.subnets, SubnetContext{ID: item.target, Name: item.target, VPCID: vpcID, CIDRBlock: cidr})
+			refs.lastSubnet = item.target
 			refs.lastSubCIDR = cidr
 		}
 
@@ -276,9 +314,9 @@ func compileClauseOpsWithContext(
 		ops = append(ops, TransactionOperation{
 			OperationID:      fmt.Sprintf("jev-op-%02d", startIndex+i),
 			Action:           action,
-			Kind:             kind,
+			Kind:             item.kind,
 			TenantID:         tenant,
-			TargetName:       target,
+			TargetName:       item.target,
 			Spec:             spec,
 			PartialNicRewire: action == ActionUpdate && hasNICsPatch,
 			PatchUpdate:      action == ActionUpdate,
@@ -286,7 +324,6 @@ func compileClauseOpsWithContext(
 	}
 	return ops, nil
 }
-
 
 func detectTargetName(clause, kind string, index int) string {
 	for _, loc := range reNamed.FindAllStringSubmatchIndex(clause, -1) {
@@ -318,6 +355,10 @@ func detectTargetName(clause, kind string, index int) string {
 			return match
 		}
 	}
+	return ghostTargetName(kind, index)
+}
+
+func ghostTargetName(kind string, index int) string {
 	prefix := "vm"
 	switch kind {
 	case KindPod:
@@ -638,7 +679,6 @@ func workloadPrimarySubnetID(wl *WorkloadContext) string {
 	return ""
 }
 
-
 func maskOtherWorkloadNICSpans(cleaned string, others []string) string {
 	cur := cleaned
 	for _, other := range others {
@@ -849,7 +889,6 @@ func resolveVPCRefOrDefault(tctx *TenantContext, refs *batchRefs, vpcRef string)
 	}
 	return defaultVPCID(tctx), nil
 }
-
 
 func pickClauseIP(clause string) string {
 	withoutCIDR := reCIDR.ReplaceAllString(clause, "")
