@@ -1822,3 +1822,142 @@ func TestSchemaGuardDirectCreateTargetBindingAndKindScopedProhibitions(t *testin
 		t.Fatalf(`expected multi-target CREATE VM "vm-a", "vm-b" to accept both targets, got ops=%+v err=%v`, ops, err)
 	}
 }
+
+func TestValidateAndCompileCreateDisjunctionMultiTargetAndCurlyQuotes(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs:     []VPCContext{{ID: "vpc-core", Name: "vpc-core", CIDRBlock: "10.20.0.0/16"}},
+		Subnets:  []SubnetContext{{ID: "sub-app", Name: "sub-app", VPCID: "vpc-core", CIDRBlock: "10.20.1.0/24", GatewayIP: "10.20.1.1", NextFreeIP: "10.20.1.10"}},
+	}
+
+	disjunctivePrompts := []string{
+		`Create VM "vm-a" or VM "vm-b"`,
+		`Create VM vm-a or VM vm-b`,
+		`Create VM vm-a 또는 VM vm-b`,
+		`VM "vm-a" 또는 VM "vm-b" 생성`,
+		`Create "vm-a" VM or "vm-b" VM`,
+		`Create VM "vm-a" with 4 vcpu or VM "vm-b"`,
+		`Create VM "vm-a" or Pod "pod-b"`,
+	}
+	for _, prompt := range disjunctivePrompts {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		for _, tc := range []struct {
+			kind   string
+			target string
+		}{
+			{KindVirtualMachine, "vm-a"},
+			{KindVirtualMachine, "vm-b"},
+			{KindPod, "pod-b"},
+			{KindVirtualMachine, "ghost-vm-01"},
+		} {
+			if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+				{
+					Action:     ActionCreate,
+					Kind:       tc.kind,
+					TargetName: tc.target,
+					Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+				},
+			}); err == nil {
+				t.Fatalf("%q: expected disjunctive prompt to reject candidate %s (%s)", prompt, tc.target, tc.kind)
+			}
+		}
+		if tx, err := CompileDeterministicWithContext(input, "test"); err == nil {
+			t.Fatalf("%q: expected deterministic compile error on disjunctive targets, got tx=%+v", prompt, tx)
+		}
+	}
+
+	specAltPrompt := `Create a 2 or 4 vcpu VM named "vm-a"`
+	specAltInput := CompileInput{Prompt: specAltPrompt, TenantID: "prod-core", TenantContext: tctx}
+	if ops, err := ValidateDecisionOutput(specAltInput, []TransactionOperation{
+		{
+			Action:     ActionCreate,
+			Kind:       KindVirtualMachine,
+			TargetName: "vm-a",
+			Spec:       map[string]any{"vcpu": 4, "memory_mib": 4096},
+		},
+	}); err != nil || len(ops) != 1 || ops[0].TargetName != "vm-a" {
+		t.Fatalf("%q: expected spec alternation with single target vm-a to pass, got ops=%+v err=%v", specAltPrompt, ops, err)
+	}
+	if tx, err := CompileDeterministicWithContext(specAltInput, "test"); err != nil || len(tx.Operations) != 1 || tx.Operations[0].TargetName != "vm-a" {
+		t.Fatalf("%q: expected deterministic compile of vm-a to pass, got tx=%+v err=%v", specAltPrompt, tx, err)
+	}
+
+	multiPrompts := []string{
+		`Create VM "vm-a", "vm-b"`,
+		`Create VM vm-a and vm-b`,
+	}
+	for _, prompt := range multiPrompts {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		tx, err := CompileDeterministicWithContext(input, "test")
+		if err != nil {
+			t.Fatalf("%q: deterministic compile failed: %v", prompt, err)
+		}
+		if len(tx.Operations) != 2 {
+			t.Fatalf("%q: expected 2 CREATE operations, got %d (%+v)", prompt, len(tx.Operations), tx.Operations)
+		}
+		if tx.Operations[0].TargetName != "vm-a" || tx.Operations[1].TargetName != "vm-b" {
+			t.Fatalf("%q: unexpected target names: %q, %q", prompt, tx.Operations[0].TargetName, tx.Operations[1].TargetName)
+		}
+		if tx.Operations[0].OperationID == tx.Operations[1].OperationID {
+			t.Fatalf("%q: expected distinct operation IDs, got %q", prompt, tx.Operations[0].OperationID)
+		}
+		ip0 := extractFirstNICIP(tx.Operations[0].Spec)
+		ip1 := extractFirstNICIP(tx.Operations[1].Spec)
+		if ip0 == "" || ip1 == "" || ip0 == ip1 {
+			t.Fatalf("%q: expected distinct allocated IPs for multi-target VMs, got %q and %q", prompt, ip0, ip1)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVirtualMachine,
+				TargetName: "vm-c",
+				Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+			},
+		}); err == nil {
+			t.Fatalf("%q: expected unrequested vm-c to be rejected", prompt)
+		}
+	}
+
+	curlyPrompts := []string{
+		`Create a 4 vcpu VM with image “ubuntu:24.04” in subnet “sub-app”`,
+		`Create a 4 vcpu VM with image ‘ubuntu:24.04’ in subnet ‘sub-app’`,
+	}
+	for _, prompt := range curlyPrompts {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		ops, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVirtualMachine,
+				TargetName: "ghost-vm-01",
+				Spec:       map[string]any{"vcpu": 4, "memory_mib": 8192},
+			},
+		})
+		if err != nil || len(ops) != 1 || ops[0].TargetName != "ghost-vm-01" {
+			t.Fatalf("%q: expected unnamed ghost-vm-01 with curly quotes to pass, got ops=%+v err=%v", prompt, ops, err)
+		}
+		tx, err := CompileDeterministicWithContext(input, "test")
+		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].TargetName != "ghost-vm-01" {
+			t.Fatalf("%q: expected deterministic compile to succeed, got tx=%+v err=%v", prompt, tx, err)
+		}
+	}
+}
+
+func extractFirstNICIP(spec map[string]any) string {
+	switch nics := spec["nics"].(type) {
+	case []map[string]any:
+		if len(nics) > 0 {
+			if ip, ok := nics[0]["ip_address"].(string); ok {
+				return ip
+			}
+		}
+	case []any:
+		if len(nics) > 0 {
+			if m, ok := nics[0].(map[string]any); ok {
+				if ip, ok := m["ip_address"].(string); ok {
+					return ip
+				}
+			}
+		}
+	}
+	return ""
+}
