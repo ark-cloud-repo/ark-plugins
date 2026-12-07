@@ -846,6 +846,12 @@ func TestGeminiClientRejectsInsertedAndSemicolonDisjunctions(t *testing.T) {
 		`Create VM "vm-a" (alternatively, create VM "vm-b")`,
 		`Create VM "vm-a" [or create VM "vm-b"]`,
 		`Create VM "vm-a" （또는 VM "vm-b" 생성）`,
+		`Create VM "vm-a" {or create VM "vm-b"}`,
+		`Create VM "vm-a" —or create VM "vm-b"`,
+		`Create VM "vm-a".or create VM "vm-b"`,
+		`Create VM "vm-a" | create VM "vm-b"`,
+		`Create VM "vm-a" /create VM "vm-b"`,
+		`Create VM "vm-a" {또는 VM "vm-b" 생성}`,
 	} {
 		srv := newMockGeminiEnvelopeServer(twoVM, "gemini-3.5-flash-lite-001")
 		tx, err := compileWithGemini(context.Background(), CompileInput{
@@ -878,5 +884,24 @@ func TestGeminiClientRejectsInsertedAndSemicolonDisjunctions(t *testing.T) {
 	srvSpecCtrl.Close()
 	if errSpecCtrl != nil || len(txSpecCtrl.Operations) != 1 || txSpecCtrl.Operations[0].TargetName != "vm-a" {
 		t.Fatalf("expected valid parenthetical spec control to pass compileWithGemini for vm-a, got tx=%+v err=%v", txSpecCtrl, errSpecCtrl)
+	}
+
+	oneVMOrName := []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-or-01", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}},
+	}
+	srvNameCtrl := newMockGeminiEnvelopeServer(oneVMOrName, "gemini-3.5-flash-lite-001")
+	txNameCtrl, errNameCtrl := compileWithGemini(context.Background(), CompileInput{
+		Prompt:        `Create VM vm-or-01`,
+		TenantID:      "prod-core",
+		TenantContext: tctxRef,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                srvNameCtrl.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	})
+	srvNameCtrl.Close()
+	if errNameCtrl != nil || len(txNameCtrl.Operations) != 1 || txNameCtrl.Operations[0].TargetName != "vm-or-01" {
+		t.Fatalf("expected vm-or-01 control to pass compileWithGemini, got tx=%+v err=%v", txNameCtrl, errNameCtrl)
 	}
 }
