@@ -765,3 +765,76 @@ func TestGeminiClientRejectsCommaDisjunctionAndAcceptsConjunctiveControl(t *test
 		t.Fatalf("expected conjunctive 2-VM create to pass compileWithGemini, got tx=%+v err=%v", txConj, errConj)
 	}
 }
+
+func TestGeminiClientRejectsInsertedAndSemicolonDisjunctions(t *testing.T) {
+	tctxRef := &TenantContext{
+		TenantID:     "prod-core",
+		VPCs:         []VPCContext{{ID: "vpc-core", Name: "vpc-core", CIDRBlock: "10.20.0.0/16"}},
+		Subnets:      []SubnetContext{{ID: "sub-app", Name: "sub-app", VPCID: "vpc-core", CIDRBlock: "10.20.1.0/24", GatewayIP: "10.20.1.1", NextFreeIP: "10.20.1.10"}},
+		StoragePools: []StoragePoolContext{{Name: "local-path"}},
+	}
+
+	twoVM := []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-b", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+	}
+
+	for _, disjPrompt := range []string{
+		`Create VM "vm-a", or instead create VM "vm-b"`,
+		`Create VM "vm-a"; or create VM "vm-b"`,
+		`Create VM "vm-a"; or instead create VM "vm-b"`,
+		`VM "vm-a" 생성, 또는 대신 VM "vm-b" 생성`,
+	} {
+		srv := newMockGeminiEnvelopeServer(twoVM, "gemini-3.5-flash-lite-001")
+		tx, err := compileWithGemini(context.Background(), CompileInput{
+			Prompt:        disjPrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctxRef,
+		}, Config{
+			APIKey:                 "test-key",
+			BaseURL:                srv.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                time.Second,
+		})
+		srv.Close()
+		if err == nil || len(tx.Operations) != 0 {
+			t.Fatalf("%q: expected compileWithGemini to reject 2-VM draft, got tx=%+v err=%v", disjPrompt, tx, err)
+		}
+	}
+
+	srvAnd := newMockGeminiEnvelopeServer(twoVM, "gemini-3.5-flash-lite-001")
+	txAnd, errAnd := compileWithGemini(context.Background(), CompileInput{
+		Prompt:        `Create VM "vm-a" and create VM "vm-b"`,
+		TenantID:      "prod-core",
+		TenantContext: tctxRef,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                srvAnd.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	})
+	srvAnd.Close()
+	if errAnd != nil || len(txAnd.Operations) != 2 ||
+		txAnd.Operations[0].TargetName != "vm-a" || txAnd.Operations[1].TargetName != "vm-b" {
+		t.Fatalf("expected conjunctive control to pass compileWithGemini, got tx=%+v err=%v", txAnd, errAnd)
+	}
+
+	oneVMB := []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-b", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+	}
+	srvInstead := newMockGeminiEnvelopeServer(oneVMB, "gemini-3.5-flash-lite-001")
+	txInstead, errInstead := compileWithGemini(context.Background(), CompileInput{
+		Prompt:        `Do not create VM "vm-a"; instead create VM "vm-b"`,
+		TenantID:      "prod-core",
+		TenantContext: tctxRef,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                srvInstead.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	})
+	srvInstead.Close()
+	if errInstead != nil || len(txInstead.Operations) != 1 || txInstead.Operations[0].TargetName != "vm-b" {
+		t.Fatalf("expected negated-then-instead control to create vm-b, got tx=%+v err=%v", txInstead, errInstead)
+	}
+}
