@@ -354,9 +354,93 @@ func replaceAllRegexIndexFunc(re *regexp.Regexp, s string, fn func(start int, fu
 	return b.String()
 }
 
-func clauseBoundCreateKinds(core string, tctx *TenantContext) map[string]bool {
-	bound := make(map[string]bool)
-	scan := strings.ToLower(maskNamedAndContextResourceNouns(core, tctx))
+func maskQuotedSpans(s string) string {
+	return reQuotedSpan.ReplaceAllStringFunc(s, func(m string) string {
+		return strings.Repeat(" ", len(m))
+	})
+}
+
+func isInsideQuotedRange(ranges [][]int, start, end int) bool {
+	for _, r := range ranges {
+		if len(r) == 2 && start >= r[0] && end <= r[1] {
+			return true
+		}
+	}
+	return false
+}
+
+type createRequiredTarget struct {
+	kind   string
+	target string
+}
+
+func collectRequiredExplicitCreateTargets(prompt string, tctx *TenantContext, extraSubnets []string) []createRequiredTarget {
+	if strings.TrimSpace(prompt) == "" {
+		return nil
+	}
+	clauses := splitClausesWithContext(prompt, tctx)
+	if len(clauses) == 0 {
+		return nil
+	}
+	extraProhibited := collectPromptProhibitedMatchers(prompt, nil, tctx)
+	seen := make(map[string]bool)
+	var out []createRequiredTarget
+	for _, c := range clauses {
+		aff, ok := sanitizeAffirmativeClause(c, tctx)
+		if !ok || detectActionWithContext(aff, tctx) != ActionCreate {
+			continue
+		}
+		base := stripCreateReferenceAndModifierPhrases(aff, "", tctx, extraSubnets, extraProhibited)
+		if strings.TrimSpace(base) == "" {
+			continue
+		}
+		kinds := orderedClauseBoundCreateKinds(base, tctx)
+		if len(kinds) == 0 {
+			detKind, _, _ := detectExplicitKind(base, tctx)
+			if detKind != "" {
+				kinds = []string{detKind}
+			}
+		}
+		for _, kind := range kinds {
+			if isKindGloballyProhibitedForCreate(prompt, kind, tctx) {
+				continue
+			}
+			core := stripCreateReferenceAndModifierPhrases(aff, kind, tctx, extraSubnets, extraProhibited)
+			if strings.TrimSpace(core) == "" {
+				continue
+			}
+			if !hasPositiveCreateIntent(core, aff, tctx) || !clauseSupportsCreateKindBound(core, kind, tctx) {
+				continue
+			}
+			explicitNames, ambiguous := extractCreateDirectTargetNames(core, kind, tctx, extraSubnets)
+			if ambiguous || len(explicitNames) == 0 {
+				continue
+			}
+			for _, name := range explicitNames {
+				if isCreateTargetExplicitlyProhibited(prompt, kind, []string{name}, tctx) {
+					continue
+				}
+				key := kind + "|" + name
+				if !seen[key] {
+					seen[key] = true
+					out = append(out, createRequiredTarget{kind: kind, target: name})
+				}
+			}
+		}
+	}
+	return out
+}
+
+func orderedClauseBoundCreateKinds(core string, tctx *TenantContext) []string {
+	seen := make(map[string]bool)
+	var ordered []string
+	addKind := func(k string) {
+		if k != "" && !seen[k] {
+			seen[k] = true
+			ordered = append(ordered, k)
+		}
+	}
+	scan := strings.ToLower(maskQuotedSpans(maskNamedAndContextResourceNouns(core, tctx)))
 	for _, m := range reCreateVerbClauseEN.FindAllStringSubmatch(scan, -1) {
 		if len(m) < 2 {
 			continue
@@ -368,14 +452,17 @@ func clauseBoundCreateKinds(core string, tctx *TenantContext) map[string]bool {
 		if loc := rePrepBoundaryKO.FindStringIndex(obj); loc != nil {
 			obj = obj[:loc[0]]
 		}
-		for _, km := range reCreateKindNoun.FindAllString(obj, -1) {
-			if parsed, exp, wl := parseKindNoun(km); exp || wl {
-				bound[parsed] = true
+		for _, loc := range reCreateKindNoun.FindAllStringIndex(obj, -1) {
+			if !isStandaloneKindMatch(obj, loc[0], loc[1]) {
+				continue
+			}
+			if parsed, exp, wl := parseKindNoun(obj[loc[0]:loc[1]]); exp || wl {
+				addKind(parsed)
 			}
 		}
 	}
-	if len(bound) > 0 {
-		return bound
+	if len(ordered) > 0 {
+		return ordered
 	}
 	headObj := scan
 	if loc := rePrepBoundaryEN.FindStringIndex(headObj); loc != nil {
@@ -384,10 +471,22 @@ func clauseBoundCreateKinds(core string, tctx *TenantContext) map[string]bool {
 	if loc := rePrepBoundaryKO.FindStringIndex(headObj); loc != nil {
 		headObj = headObj[:loc[0]]
 	}
-	for _, km := range reCreateKindNoun.FindAllString(headObj, -1) {
-		if parsed, exp, wl := parseKindNoun(km); exp || wl {
-			bound[parsed] = true
+	for _, loc := range reCreateKindNoun.FindAllStringIndex(headObj, -1) {
+		if !isStandaloneKindMatch(headObj, loc[0], loc[1]) {
+			continue
 		}
+		if parsed, exp, wl := parseKindNoun(headObj[loc[0]:loc[1]]); exp || wl {
+			addKind(parsed)
+		}
+	}
+	return ordered
+}
+
+func clauseBoundCreateKinds(core string, tctx *TenantContext) map[string]bool {
+	ordered := orderedClauseBoundCreateKinds(core, tctx)
+	bound := make(map[string]bool, len(ordered))
+	for _, k := range ordered {
+		bound[k] = true
 	}
 	return bound
 }
@@ -529,7 +628,7 @@ func isStandaloneKindMatch(s string, start, end int) bool {
 
 func extractExplicitKindsInSegment(seg string, tctx *TenantContext) map[string]bool {
 	kinds := make(map[string]bool)
-	scan := strings.ToLower(maskNamedAndContextResourceNouns(seg, tctx))
+	scan := strings.ToLower(maskQuotedSpans(maskNamedAndContextResourceNouns(seg, tctx)))
 	for _, loc := range reCreateKindNoun.FindAllStringIndex(scan, -1) {
 		if !isStandaloneKindMatch(scan, loc[0], loc[1]) {
 			continue
@@ -650,10 +749,7 @@ func isGenericPreKindModifier(tok string) bool {
 func normalizeCreateNameCandidate(raw string, explicitSlot bool) (string, bool, bool) {
 	inner, quoted := unquoteCreateToken(raw)
 	if quoted {
-		if inner == "" || !reDNS1123Name.MatchString(inner) || isDisallowedCreateTargetToken(inner) {
-			return "", false, true
-		}
-		if _, exp, wl := parseKindNoun(inner); exp || wl {
+		if inner == "" || !reDNS1123Name.MatchString(inner) {
 			return "", false, true
 		}
 		return inner, true, false
@@ -964,7 +1060,7 @@ func sanitizeCreateNameScan(core, kind string, tctx *TenantContext, extraSubnets
 }
 
 func closestPrecedingKindInPrefix(prefix string, tctx *TenantContext) string {
-	low := strings.ToLower(maskNamedAndContextResourceNouns(prefix, tctx))
+	low := strings.ToLower(maskQuotedSpans(maskNamedAndContextResourceNouns(prefix, tctx)))
 	matches := reCreateKindNoun.FindAllStringIndex(low, -1)
 	for i := len(matches) - 1; i >= 0; i-- {
 		loc := matches[i]
@@ -992,6 +1088,7 @@ func adjacentKindForKORa(scan string, start, end int, tctx *TenantContext) strin
 
 func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extraSubnets []string) ([]string, bool) {
 	scan := sanitizeCreateNameScan(core, kind, tctx, extraSubnets)
+	qRanges := reQuotedSpan.FindAllStringIndex(scan, -1)
 	segKinds := extractExplicitKindsInSegment(scan, tctx)
 	var out []string
 	var allSpans []createTargetSpan
@@ -1022,7 +1119,7 @@ func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extr
 	}
 
 	for _, loc := range reCreateNamed.FindAllStringSubmatchIndex(scan, -1) {
-		if len(loc) < 4 {
+		if len(loc) < 4 || isInsideQuotedRange(qRanges, loc[0], loc[0]+1) {
 			continue
 		}
 		if strings.HasSuffix(strings.TrimSpace(strings.ToLower(scan[:loc[0]])), "same") {
@@ -1044,7 +1141,7 @@ func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extr
 		}
 	}
 	for _, loc := range reNamedKO.FindAllStringSubmatchIndex(scan, -1) {
-		if len(loc) < 4 {
+		if len(loc) < 4 || isInsideQuotedRange(qRanges, loc[0], loc[0]+1) {
 			continue
 		}
 		adjKind := adjacentKindForKORa(scan, loc[0], loc[1], tctx)
@@ -1070,7 +1167,7 @@ func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extr
 
 	otherKindClaims := make(map[string]bool)
 	for _, loc := range reCreateKindNoun.FindAllStringIndex(scan, -1) {
-		if !isStandaloneKindMatch(scan, loc[0], loc[1]) {
+		if isInsideQuotedRange(qRanges, loc[0], loc[1]) || !isStandaloneKindMatch(scan, loc[0], loc[1]) {
 			continue
 		}
 		nounKind, exp, wl := parseKindNoun(scan[loc[0]:loc[1]])
@@ -1144,7 +1241,7 @@ func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extr
 	}
 
 	for _, loc := range reQuotedBeforeKind.FindAllStringSubmatchIndex(scan, -1) {
-		if len(loc) < 6 {
+		if len(loc) < 6 || isInsideQuotedRange(qRanges, loc[4], loc[5]) {
 			continue
 		}
 		nounKind, exp, wl := parseKindNoun(scan[loc[4]:loc[5]])
@@ -1175,7 +1272,7 @@ func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extr
 
 	koreanOrder := hasHangul(scan)
 	for _, loc := range reIDBeforeKind.FindAllStringSubmatchIndex(scan, -1) {
-		if len(loc) < 6 {
+		if len(loc) < 6 || isInsideQuotedRange(qRanges, loc[2], loc[3]) || isInsideQuotedRange(qRanges, loc[4], loc[5]) {
 			continue
 		}
 		nounKind, exp, wl := parseKindNoun(scan[loc[4]:loc[5]])
@@ -1209,7 +1306,7 @@ func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extr
 
 	if len(out) == 0 && !ambiguous {
 		for _, loc := range reCreateVerbDirectEN.FindAllStringSubmatchIndex(scan, -1) {
-			if len(loc) < 4 {
+			if len(loc) < 4 || isInsideQuotedRange(qRanges, loc[0], loc[0]+1) {
 				continue
 			}
 			raw := scan[loc[2]:loc[3]]
@@ -1238,7 +1335,7 @@ func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extr
 			}
 		}
 		for _, loc := range reCreateVerbDirectKO.FindAllStringSubmatchIndex(scan, -1) {
-			if len(loc) < 4 {
+			if len(loc) < 4 || isInsideQuotedRange(qRanges, loc[0], loc[0]+1) {
 				continue
 			}
 			raw := scan[loc[2]:loc[3]]

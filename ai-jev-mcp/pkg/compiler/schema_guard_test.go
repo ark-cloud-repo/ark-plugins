@@ -1564,7 +1564,7 @@ func TestSchemaGuardRejectsReferenceAndCrossKindProhibitedCreates(t *testing.T) 
 		t.Fatalf("expected CREATE VM vm-new to pass on unprohibited reference prompt, got ops=%+v err=%v", ops, err)
 	}
 
-		if ops, err := ValidateDecisionOutput(CompileInput{
+	if ops, err := ValidateDecisionOutput(CompileInput{
 		Prompt:        "Allocate floating ip for vm-web",
 		TenantID:      "prod-core",
 		TenantContext: tctx,
@@ -1938,6 +1938,126 @@ func TestValidateAndCompileCreateDisjunctionMultiTargetAndCurlyQuotes(t *testing
 		tx, err := CompileDeterministicWithContext(input, "test")
 		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].TargetName != "ghost-vm-01" {
 			t.Fatalf("%q: expected deterministic compile to succeed, got tx=%+v err=%v", prompt, tx, err)
+		}
+	}
+
+	quotedKindWordCases := []struct {
+		prompt string
+		want   string
+	}{
+		{prompt: `Create VM "volume"`, want: "volume"},
+		{prompt: `Create VM named “volume”`, want: "volume"},
+		{prompt: `Create VM "vm"`, want: "vm"},
+		{prompt: `Create "volume" VM`, want: "volume"},
+		{prompt: `"volume" VM 생성`, want: "volume"},
+	}
+	for _, tc := range quotedKindWordCases {
+		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVirtualMachine,
+				TargetName: "vm-rogue",
+				Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+			},
+		}); err == nil {
+			t.Fatalf("%q: expected guard rejection for wrong CREATE VM target vm-rogue", tc.prompt)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVolume,
+				TargetName: tc.want,
+				Spec:       map[string]any{"size_gib": 20},
+			},
+		}); err == nil {
+			t.Fatalf("%q: expected guard rejection for wrong kind VOLUME %s", tc.prompt, tc.want)
+		}
+		if ops, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVirtualMachine,
+				TargetName: tc.want,
+				Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+			},
+		}); err != nil || len(ops) != 1 || ops[0].Kind != KindVirtualMachine || ops[0].TargetName != tc.want {
+			t.Fatalf("%q: expected CREATE VM %s to pass, got ops=%+v err=%v", tc.prompt, tc.want, ops, err)
+		}
+		tx, err := CompileDeterministicWithContext(input, "test")
+		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].Kind != KindVirtualMachine || tx.Operations[0].TargetName != tc.want {
+			t.Fatalf("%q: expected deterministic CREATE VM %s, got tx=%+v err=%v", tc.prompt, tc.want, tx, err)
+		}
+	}
+
+	for _, partial := range []string{"vm-a", "vm-b"} {
+		for _, prompt := range multiPrompts {
+			input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+			if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+				{
+					Action:     ActionCreate,
+					Kind:       KindVirtualMachine,
+					TargetName: partial,
+					Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+				},
+			}); err == nil {
+				t.Fatalf("%q: expected partial 1-op candidate %s to be rejected", prompt, partial)
+			}
+		}
+	}
+
+	mixedCases := []struct {
+		prompt string
+		vmName string
+		vol    string
+	}{
+		{prompt: `Create VM "vm-a" and volume "vol-b"`, vmName: "vm-a", vol: "vol-b"},
+		{prompt: `Create VM "volume" and volume "vol-b"`, vmName: "volume", vol: "vol-b"},
+	}
+	for _, tc := range mixedCases {
+		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
+		tx, err := CompileDeterministicWithContext(input, "test")
+		if err != nil || len(tx.Operations) != 2 {
+			t.Fatalf("%q: expected 2 operations for mixed-kind CREATE, got tx=%+v err=%v", tc.prompt, tx, err)
+		}
+		if tx.Operations[0].Kind != KindVirtualMachine || tx.Operations[0].TargetName != tc.vmName ||
+			tx.Operations[1].Kind != KindVolume || tx.Operations[1].TargetName != tc.vol {
+			t.Fatalf("%q: unexpected mixed-kind operations: %+v", tc.prompt, tx.Operations)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVirtualMachine,
+				TargetName: tc.vmName,
+				Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+			},
+		}); err == nil {
+			t.Fatalf("%q: expected partial VM-only draft to be rejected", tc.prompt)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVolume,
+				TargetName: tc.vol,
+				Spec:       map[string]any{"size_gib": 20},
+			},
+		}); err == nil {
+			t.Fatalf("%q: expected partial Volume-only draft to be rejected", tc.prompt)
+		}
+		if ops, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				Action:     ActionCreate,
+				Kind:       KindVirtualMachine,
+				TargetName: tc.vmName,
+				Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+			},
+			{
+				Action:     ActionCreate,
+				Kind:       KindVolume,
+				TargetName: tc.vol,
+				Spec:       map[string]any{"size_gib": 20},
+			},
+		}); err != nil || len(ops) != 2 {
+			t.Fatalf("%q: expected complete 2-op mixed-kind draft to pass, got ops=%+v err=%v", tc.prompt, ops, err)
 		}
 	}
 }
