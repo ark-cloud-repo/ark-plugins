@@ -17,15 +17,132 @@ var (
 	reLeadingCreateVerbEN  = regexp.MustCompile(`(?i)^\s*(create|provision|launch|deploy|add|make|spin\s+up|boot|allocate|request|issue)\b`)
 	reTrailingCreateVerbKO = regexp.MustCompile(`(?:생성|만들|추가|배포|구축|설치|할당|발급)[^,;]*$`)
 	reCreateSplitCoord     = regexp.MustCompile(`(?i)(?:,\s*and\s+|\s+and\s+|\s+및\s+|\s+하고\s+|,\s+|(?:와|과|랑)\s+)`)
-	rePromptAltDisjunction = regexp.MustCompile(`(?i)(?:^|[\s,;:])(?:or|nor|alternatively|otherwise|또는|혹은|아니면)(?:[\s,;.:!?]|$)|(?:^|\s)/(?:\s|$)|(?:하거나|이거나)(?:[\s,;.:!?]|$)`)
+	rePromptAltDisjunction = regexp.MustCompile(`(?i)(?:^|[\s,;:\(\[（])(?:or|nor|alternatively|otherwise|또는|혹은|아니면)(?:[\s,;.:!?\)\]）]|$)|(?:^|[\s\(\[（])/(?:[\s\)\]）]|$)|(?:하거나|이거나)(?:[\s,;.:!?\)\]）]|$)`)
+	reNumericSpecAltPrompt = regexp.MustCompile(`(?i)\b\d+(?:\.\d+)?\s*(?:or|/|또는|혹은)\s*\d+(?:\.\d+)?(?:\s*(?:(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|g|m|ghz|mhz)\b|(?:코어|기가|메가)))?`)
+	reUnitSpecAlt          = regexp.MustCompile(`(?i)\b\d+(?:\.\d+)?\s*(?:(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|g|m|ghz|mhz)\b|(?:코어|기가|메가))(?:\s+(?:ram|mem|memory|disk|storage|메모리|디스크)\b)?(?:\s*(?:or|/|또는|혹은)\s*\d+(?:\.\d+)?\s*(?:(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|g|m|ghz|mhz)\b|(?:코어|기가|메가))(?:\s+(?:ram|mem|memory|disk|storage|메모리|디스크)\b)?)+`)
+	reDelimitedGroup       = regexp.MustCompile(`\([^()\n]*\)|\[[^\[\]\n]*\]|（[^（）\n]*）`)
+	reLeadingDisjGroup     = regexp.MustCompile(`(?i)^\s*(?:or|nor|alternatively|otherwise|또는|혹은|아니면)(?:[\s,;.:!?]|$)`)
+	reLeadingNegatedGroup  = regexp.MustCompile(`(?i)^\s*(?:not|never|neither|no|without|except|excluding|instead\s+of|rather\s+than|do\s+not|don't|dont|keep|preserve|retain|leave)\b`)
 )
+
+func stripDelimitedOuter(span string) string {
+	switch {
+	case strings.HasPrefix(span, "(") && strings.HasSuffix(span, ")"):
+		return span[1 : len(span)-1]
+	case strings.HasPrefix(span, "[") && strings.HasSuffix(span, "]"):
+		return span[1 : len(span)-1]
+	case strings.HasPrefix(span, "（") && strings.HasSuffix(span, "）"):
+		return strings.TrimSuffix(strings.TrimPrefix(span, "（"), "）")
+	default:
+		return span
+	}
+}
+
+func extractAffirmativeGroupText(inner string, tctx *TenantContext) string {
+	trimmed := strings.TrimSpace(inner)
+	if trimmed == "" {
+		return ""
+	}
+	var kept []string
+	protected := splitKoreanProtectiveOutsideDelimiters(trimmed)
+	for _, rl := range strings.Split(protected, "\n") {
+		line := strings.TrimSpace(rl)
+		if line == "" {
+			continue
+		}
+		for _, p := range splitByHardSeparatorsWithScope(line, tctx) {
+			for _, sub := range splitCommaIfActionClausesWithContext(p, tctx) {
+				piece := strings.TrimSpace(sub)
+				if piece == "" {
+					continue
+				}
+				if reLeadingDisjGroup.MatchString(piece) {
+					kept = append(kept, piece)
+					continue
+				}
+				if reLeadingNegatedGroup.MatchString(piece) {
+					continue
+				}
+				aff, ok := sanitizeAffirmativeClause(piece, tctx)
+				if !ok || strings.TrimSpace(aff) == "" {
+					continue
+				}
+				if reLeadingNegatedGroup.MatchString(aff) {
+					continue
+				}
+				kept = append(kept, aff)
+			}
+		}
+	}
+	return strings.Join(kept, " ")
+}
+
+func stripPurelyProhibitedDelimitedGroups(text string, tctx *TenantContext) string {
+	cur := text
+	for i := 0; i < 8; i++ {
+		if !reDelimitedGroup.MatchString(cur) {
+			break
+		}
+		changed := false
+		next := reDelimitedGroup.ReplaceAllStringFunc(cur, func(span string) string {
+			inner := stripDelimitedOuter(span)
+			if strings.Count(inner, "\"")%2 != 0 || strings.Count(inner, "'")%2 != 0 {
+				return span
+			}
+			if strings.TrimSpace(extractAffirmativeGroupText(inner, tctx)) == "" {
+				changed = true
+				return " "
+			}
+			return span
+		})
+		if !changed || next == cur {
+			break
+		}
+		cur = next
+	}
+	return strings.TrimSpace(cur)
+}
+
+func unwrapAffirmativeDelimitedGroups(masked string, tctx *TenantContext) string {
+	cur := masked
+	for i := 0; i < 8; i++ {
+		if !reDelimitedGroup.MatchString(cur) {
+			break
+		}
+		next := reDelimitedGroup.ReplaceAllStringFunc(cur, func(span string) string {
+			inner := stripDelimitedOuter(span)
+			affInner := extractAffirmativeGroupText(inner, tctx)
+			if strings.TrimSpace(affInner) == "" {
+				return " "
+			}
+			return " " + affInner + " "
+		})
+		if next == cur {
+			break
+		}
+		cur = next
+	}
+	return cur
+}
+
+func sanitizeClauseForDisjunction(clause string, tctx *TenantContext) (string, bool) {
+	cur := stripPurelyProhibitedDelimitedGroups(clause, tctx)
+	cur = stripTrailingSubordinateNegatedOrKeep(cur, tctx)
+	if strings.TrimSpace(cur) == "" || isClauseNegatedOrProtective(cur, tctx) {
+		return "", false
+	}
+	if stripped := stripNegatedAndKeepPhrases(cur); stripped == "" {
+		return "", false
+	}
+	return strings.TrimSpace(cur), true
+}
 
 func hasAmbiguousPromptDisjunction(prompt string, tctx *TenantContext) bool {
 	if strings.TrimSpace(prompt) == "" {
 		return false
 	}
 	normalized := normalizePromptText(prompt)
-	src := stripNegatedParentheticals(normalized, tctx)
+	src := stripPurelyProhibitedDelimitedGroups(normalized, tctx)
 	for _, block := range joinListAndScopedLines(src, tctx) {
 		protected := splitKoreanProtectiveOutsideDelimiters(block)
 		for _, rl := range strings.Split(protected, "\n") {
@@ -40,7 +157,7 @@ func hasAmbiguousPromptDisjunction(prompt string, tctx *TenantContext) bool {
 					if trimmed == "" {
 						continue
 					}
-					aff, ok := sanitizeAffirmativeClause(trimmed, tctx)
+					aff, ok := sanitizeClauseForDisjunction(trimmed, tctx)
 					if !ok {
 						continue
 					}
@@ -60,13 +177,11 @@ func hasAffirmativeUnitDisjunction(aff string, tctx *TenantContext) bool {
 	}
 	cleaned := stripNegatedAndKeepPhrases(aff)
 	masked := maskCreateKindScanWithFill(cleaned, tctx, '#')
-	masked = reNumericSpecAlt.ReplaceAllString(masked, " ")
-	for _, loc := range rePromptAltDisjunction.FindAllStringIndex(masked, -1) {
-		if len(loc) == 2 && parenDepthBefore(masked, loc[0]) == 0 {
-			return true
-		}
-	}
-	return false
+	masked = unwrapAffirmativeDelimitedGroups(masked, tctx)
+	masked = stripNegatedAndKeepPhrases(masked)
+	masked = reUnitSpecAlt.ReplaceAllString(masked, " ")
+	masked = reNumericSpecAltPrompt.ReplaceAllString(masked, " ")
+	return rePromptAltDisjunction.MatchString(masked)
 }
 
 func validateCreateCandidate(
@@ -163,9 +278,41 @@ func validateCreateCandidate(
 
 func forEachProhibitedPromptSegment(prompt string, tctx *TenantContext, fn func(seg string) bool) bool {
 	normalized := normalizePromptText(prompt)
-	for _, span := range reParenSpan.FindAllString(normalized, -1) {
-		inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(span, "("), ")"))
-		if inner != "" && isSegmentProhibited(inner, tctx) && fn(inner) {
+	curGroups := normalized
+	for i := 0; i < 8; i++ {
+		if !reDelimitedGroup.MatchString(curGroups) {
+			break
+		}
+		var stop bool
+		curGroups = reDelimitedGroup.ReplaceAllStringFunc(curGroups, func(span string) string {
+			if stop {
+				return " "
+			}
+			inner := strings.TrimSpace(stripDelimitedOuter(span))
+			if inner != "" {
+				protected := splitKoreanProtectiveOutsideDelimiters(inner)
+				for _, rl := range strings.Split(protected, "\n") {
+					line := strings.TrimSpace(rl)
+					if line == "" {
+						continue
+					}
+					for _, p := range splitByHardSeparatorsWithScope(line, tctx) {
+						for _, sub := range splitCommaIfActionClausesWithContext(p, tctx) {
+							piece := strings.TrimSpace(sub)
+							if piece == "" || reLeadingDisjGroup.MatchString(piece) {
+								continue
+							}
+							if (isSegmentProhibited(piece, tctx) || reLeadingNegatedGroup.MatchString(piece)) && fn(piece) {
+								stop = true
+								return " "
+							}
+						}
+					}
+				}
+			}
+			return " "
+		})
+		if stop {
 			return true
 		}
 	}
@@ -304,7 +451,7 @@ func collectPromptProhibitedMatchers(prompt string, candidateMatchers []string, 
 }
 
 func stripCreateReferenceAndModifierPhrases(aff, candidateKind string, tctx *TenantContext, extraSubnets, prohibitedMatchers []string) string {
-	cur := stripNegatedAndKeepPhrases(stripDestinationSubnetPhrases(stripReferenceWorkloadPhrases(aff), tctx, extraSubnets))
+	cur := stripNegatedAndKeepPhrases(stripDestinationSubnetPhrases(stripReferenceWorkloadPhrases(stripPurelyProhibitedDelimitedGroups(aff, tctx)), tctx, extraSubnets))
 	cur = reCreateExplicitRefEN.ReplaceAllString(cur, " ")
 	cur = replaceAllStringSubmatchFunc(reCreateFromRefEN, cur, func(full string, subs []string) string {
 		if strings.Contains(full, ":") {
