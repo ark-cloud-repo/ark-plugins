@@ -288,23 +288,6 @@ func compileClauseOpsWithContext(
 }
 
 
-func unquoteCreateToken(raw string) (string, bool) {
-	s := strings.TrimSpace(raw)
-	switch {
-	case len(s) >= 2 && strings.HasPrefix(s, `"`) && strings.HasSuffix(s, `"`):
-		return strings.ToLower(strings.TrimSpace(s[1 : len(s)-1])), true
-	case len(s) >= 2 && strings.HasPrefix(s, `'`) && strings.HasSuffix(s, `'`):
-		return strings.ToLower(strings.TrimSpace(s[1 : len(s)-1])), true
-	case len(s) >= 2 && strings.HasPrefix(s, "`") && strings.HasSuffix(s, "`"):
-		return strings.ToLower(strings.TrimSpace(s[1 : len(s)-1])), true
-	case strings.HasPrefix(s, "“") && strings.HasSuffix(s, "”") && len(s) > len("“”"):
-		return strings.ToLower(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(s, "“"), "”"))), true
-	case strings.HasPrefix(s, "‘") && strings.HasSuffix(s, "’") && len(s) > len("‘’"):
-		return strings.ToLower(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(s, "‘"), "’"))), true
-	}
-	return strings.ToLower(s), false
-}
-
 func detectTargetName(clause, kind string, index int) string {
 	for _, loc := range reNamed.FindAllStringSubmatchIndex(clause, -1) {
 		if len(loc) < 4 {
