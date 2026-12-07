@@ -1225,3 +1225,108 @@ func TestCompileWithContextRejectsCommaDisjunctionAndAcceptsConjunctiveControl(t
 		t.Fatalf("expected conjunctive 2-VM deterministic fallback pass, got tx=%+v err=%v", txConjFallback, errConjFallback)
 	}
 }
+
+func TestCompileWithContextRejectsInsertedAndSemicolonDisjunctionsBothEngines(t *testing.T) {
+	refTctx := &TenantContext{
+		TenantID:     "prod-core",
+		VPCs:         []VPCContext{{ID: "vpc-core", Name: "vpc-core", CIDRBlock: "10.20.0.0/16"}},
+		Subnets:      []SubnetContext{{ID: "sub-app", Name: "sub-app", VPCID: "vpc-core", CIDRBlock: "10.20.1.0/24", GatewayIP: "10.20.1.1", NextFreeIP: "10.20.1.10"}},
+		StoragePools: []StoragePoolContext{{Name: "local-path"}},
+	}
+
+	twoVM := []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-b", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+	}
+
+	for _, disjPrompt := range []string{
+		`Create VM "vm-a", or instead create VM "vm-b"`,
+		`Create VM "vm-a"; or create VM "vm-b"`,
+	} {
+		srvDisj := newMockGeminiEnvelopeServer(twoVM, "gemini-3.5-flash-lite-001")
+		txDisjMock, errDisjMock := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        disjPrompt,
+			TenantID:      "prod-core",
+			TenantContext: refTctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srvDisj.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srvDisj.Close()
+		if errDisjMock == nil || len(txDisjMock.Operations) != 0 {
+			t.Fatalf("%q: expected CompileWithContext (Gemini path) to fail closed, got tx=%+v err=%v", disjPrompt, txDisjMock, errDisjMock)
+		}
+
+		if txDisjFallback, errDisjFallback := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        disjPrompt,
+			TenantID:      "prod-core",
+			TenantContext: refTctx,
+		}, Config{}); errDisjFallback == nil || len(txDisjFallback.Operations) != 0 {
+			t.Fatalf("%q: expected CompileWithContext (deterministic fallback) to fail closed, got tx=%+v err=%v", disjPrompt, txDisjFallback, errDisjFallback)
+		}
+	}
+
+	andPrompt := `Create VM "vm-a" and create VM "vm-b"`
+	srvAnd := newMockGeminiEnvelopeServer(twoVM, "gemini-3.5-flash-lite-001")
+	txAndMock, errAndMock := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        andPrompt,
+		TenantID:      "prod-core",
+		TenantContext: refTctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvAnd.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvAnd.Close()
+	if errAndMock != nil || txAndMock.EngineSource != EngineSourceGemini || len(txAndMock.Operations) != 2 ||
+		txAndMock.Operations[0].TargetName != "vm-a" || txAndMock.Operations[1].TargetName != "vm-b" {
+		t.Fatalf("expected conjunctive 2-VM Gemini E2E pass, got tx=%+v err=%v", txAndMock, errAndMock)
+	}
+
+	txAndFallback, errAndFallback := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        andPrompt,
+		TenantID:      "prod-core",
+		TenantContext: refTctx,
+	}, Config{})
+	if errAndFallback != nil || txAndFallback.EngineSource != EngineSourceDeterministicFallback || len(txAndFallback.Operations) != 2 ||
+		txAndFallback.Operations[0].TargetName != "vm-a" || txAndFallback.Operations[1].TargetName != "vm-b" {
+		t.Fatalf("expected conjunctive 2-VM deterministic fallback pass, got tx=%+v err=%v", txAndFallback, errAndFallback)
+	}
+
+	insteadPrompt := `Do not create VM "vm-a"; instead create VM "vm-b"`
+	oneVMB := []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-b", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+	}
+	srvInstead := newMockGeminiEnvelopeServer(oneVMB, "gemini-3.5-flash-lite-001")
+	txInsteadMock, errInsteadMock := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        insteadPrompt,
+		TenantID:      "prod-core",
+		TenantContext: refTctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvInstead.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvInstead.Close()
+	if errInsteadMock != nil || txInsteadMock.EngineSource != EngineSourceGemini || len(txInsteadMock.Operations) != 1 ||
+		txInsteadMock.Operations[0].TargetName != "vm-b" {
+		t.Fatalf("expected negated-then-instead Gemini E2E pass for vm-b, got tx=%+v err=%v", txInsteadMock, errInsteadMock)
+	}
+
+	txInsteadFallback, errInsteadFallback := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        insteadPrompt,
+		TenantID:      "prod-core",
+		TenantContext: refTctx,
+	}, Config{})
+	if errInsteadFallback != nil || txInsteadFallback.EngineSource != EngineSourceDeterministicFallback || len(txInsteadFallback.Operations) != 1 ||
+		txInsteadFallback.Operations[0].TargetName != "vm-b" {
+		t.Fatalf("expected negated-then-instead deterministic fallback pass for vm-b, got tx=%+v err=%v", txInsteadFallback, errInsteadFallback)
+	}
+}
