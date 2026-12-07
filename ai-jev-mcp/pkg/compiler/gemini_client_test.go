@@ -837,4 +837,46 @@ func TestGeminiClientRejectsInsertedAndSemicolonDisjunctions(t *testing.T) {
 	if errInstead != nil || len(txInstead.Operations) != 1 || txInstead.Operations[0].TargetName != "vm-b" {
 		t.Fatalf("expected negated-then-instead control to create vm-b, got tx=%+v err=%v", txInstead, errInstead)
 	}
+
+	oneVMA := []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 4, "memory_mib": 8192}},
+	}
+	for _, parenDisj := range []string{
+		`Create VM "vm-a" (or create VM "vm-b")`,
+		`Create VM "vm-a" (alternatively, create VM "vm-b")`,
+		`Create VM "vm-a" [or create VM "vm-b"]`,
+		`Create VM "vm-a" （또는 VM "vm-b" 생성）`,
+	} {
+		srv := newMockGeminiEnvelopeServer(twoVM, "gemini-3.5-flash-lite-001")
+		tx, err := compileWithGemini(context.Background(), CompileInput{
+			Prompt:        parenDisj,
+			TenantID:      "prod-core",
+			TenantContext: tctxRef,
+		}, Config{
+			APIKey:                 "test-key",
+			BaseURL:                srv.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                time.Second,
+		})
+		srv.Close()
+		if err == nil || len(tx.Operations) != 0 {
+			t.Fatalf("%q: expected compileWithGemini to reject parenthetical disjunction 2-VM draft, got tx=%+v err=%v", parenDisj, tx, err)
+		}
+	}
+
+	srvSpecCtrl := newMockGeminiEnvelopeServer(oneVMA, "gemini-3.5-flash-lite-001")
+	txSpecCtrl, errSpecCtrl := compileWithGemini(context.Background(), CompileInput{
+		Prompt:        `Create VM "vm-a" (4 vCPU / 8 GiB RAM)`,
+		TenantID:      "prod-core",
+		TenantContext: tctxRef,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                srvSpecCtrl.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	})
+	srvSpecCtrl.Close()
+	if errSpecCtrl != nil || len(txSpecCtrl.Operations) != 1 || txSpecCtrl.Operations[0].TargetName != "vm-a" {
+		t.Fatalf("expected valid parenthetical spec control to pass compileWithGemini for vm-a, got tx=%+v err=%v", txSpecCtrl, errSpecCtrl)
+	}
 }

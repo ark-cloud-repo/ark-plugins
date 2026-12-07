@@ -1329,4 +1329,68 @@ func TestCompileWithContextRejectsInsertedAndSemicolonDisjunctionsBothEngines(t 
 		txInsteadFallback.Operations[0].TargetName != "vm-b" {
 		t.Fatalf("expected negated-then-instead deterministic fallback pass for vm-b, got tx=%+v err=%v", txInsteadFallback, errInsteadFallback)
 	}
+
+	for _, parenDisj := range []string{
+		`Create VM "vm-a" (or create VM "vm-b")`,
+		`Create VM "vm-a" (alternatively, create VM "vm-b")`,
+		`Create VM "vm-a" [or create VM "vm-b"]`,
+		`Create VM "vm-a" （또는 VM "vm-b" 생성）`,
+	} {
+		srvParen := newMockGeminiEnvelopeServer(twoVM, "gemini-3.5-flash-lite-001")
+		txParenMock, errParenMock := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        parenDisj,
+			TenantID:      "prod-core",
+			TenantContext: refTctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srvParen.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srvParen.Close()
+		if errParenMock == nil || len(txParenMock.Operations) != 0 {
+			t.Fatalf("%q: expected CompileWithContext (Gemini path) to fail closed on parenthetical disjunction, got tx=%+v err=%v", parenDisj, txParenMock, errParenMock)
+		}
+
+		if txParenFallback, errParenFallback := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        parenDisj,
+			TenantID:      "prod-core",
+			TenantContext: refTctx,
+		}, Config{}); errParenFallback == nil || len(txParenFallback.Operations) != 0 {
+			t.Fatalf("%q: expected CompileWithContext (deterministic fallback) to fail closed on parenthetical disjunction, got tx=%+v err=%v", parenDisj, txParenFallback, errParenFallback)
+		}
+	}
+
+	oneVMA := []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 4, "memory_mib": 8192}},
+	}
+	specCtrlPrompt := `Create VM "vm-a" (4 vCPU / 8 GiB / 50 GiB)`
+	srvSpecCtrl := newMockGeminiEnvelopeServer(oneVMA, "gemini-3.5-flash-lite-001")
+	txSpecMock, errSpecMock := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        specCtrlPrompt,
+		TenantID:      "prod-core",
+		TenantContext: refTctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvSpecCtrl.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvSpecCtrl.Close()
+	if errSpecMock != nil || txSpecMock.EngineSource != EngineSourceGemini || len(txSpecMock.Operations) != 1 ||
+		txSpecMock.Operations[0].TargetName != "vm-a" {
+		t.Fatalf("expected valid parenthetical spec control Gemini E2E pass for vm-a, got tx=%+v err=%v", txSpecMock, errSpecMock)
+	}
+
+	txSpecFallback, errSpecFallback := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        specCtrlPrompt,
+		TenantID:      "prod-core",
+		TenantContext: refTctx,
+	}, Config{})
+	if errSpecFallback != nil || txSpecFallback.EngineSource != EngineSourceDeterministicFallback || len(txSpecFallback.Operations) != 1 ||
+		txSpecFallback.Operations[0].TargetName != "vm-a" {
+		t.Fatalf("expected valid parenthetical spec control deterministic fallback pass for vm-a, got tx=%+v err=%v", txSpecFallback, errSpecFallback)
+	}
 }
