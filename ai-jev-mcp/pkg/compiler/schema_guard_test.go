@@ -1789,4 +1789,36 @@ func TestSchemaGuardDirectCreateTargetBindingAndKindScopedProhibitions(t *testin
 	}); err != nil || len(ops) != 1 || ops[0].TargetName != "ghost-vm-01" {
 		t.Fatalf("expected unnamed CREATE VM ghost-vm-01 with quoted image/subnet to pass, got ops=%+v err=%v", ops, err)
 	}
+
+	multiInput := CompileInput{
+		Prompt:        `Create VM "vm-a", "vm-b"`,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}
+	if _, err := ValidateDecisionOutput(multiInput, []TransactionOperation{
+		{
+			Action:     ActionCreate,
+			Kind:       KindVirtualMachine,
+			TargetName: "vm-rogue",
+			Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+		},
+	}); err == nil {
+		t.Fatal(`expected multi-target CREATE VM "vm-a", "vm-b" to reject vm-rogue`)
+	}
+	if ops, err := ValidateDecisionOutput(multiInput, []TransactionOperation{
+		{
+			Action:     ActionCreate,
+			Kind:       KindVirtualMachine,
+			TargetName: "vm-a",
+			Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+		},
+		{
+			Action:     ActionCreate,
+			Kind:       KindVirtualMachine,
+			TargetName: "vm-b",
+			Spec:       map[string]any{"vcpu": 2, "memory_mib": 2048},
+		},
+	}); err != nil || len(ops) != 2 {
+		t.Fatalf(`expected multi-target CREATE VM "vm-a", "vm-b" to accept both targets, got ops=%+v err=%v`, ops, err)
+	}
 }
