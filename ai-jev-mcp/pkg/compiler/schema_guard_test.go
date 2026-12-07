@@ -2399,7 +2399,8 @@ func TestSchemaGuardAndDeterministicRejectCommaDisjunctions(t *testing.T) {
 
 	for _, negCtrlPrompt := range []string{
 		`Create VM "vm-a" and volume "vol-b"; do not create VM "vm-c" or VM "vm-d"`,
-		`Create VM "vm-a" and volume "vol-b" without creating VM "vm-c" or VM "vm-d"`,
+		`Create VM "vm-a" and volume "vol-b", do not create VM "vm-c" or VM "vm-d"`,
+		`Create VM "vm-a" and volume "vol-b"; VM "vm-c" 또는 VM "vm-d" 생성 금지`,
 	} {
 		txNegCtrl, errNegCtrl := CompileDeterministicWithContext(CompileInput{
 			Prompt:        negCtrlPrompt,
