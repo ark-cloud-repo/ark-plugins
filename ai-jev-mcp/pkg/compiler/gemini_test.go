@@ -908,4 +908,66 @@ func TestPublicCompileWithContextRejectsIndentedBlockquoteQuotedAndCreateProhibi
 	if errBadName == nil {
 		t.Fatalf(`expected public CompileWithContext error for ambiguous "bad name", got tx=%+v`, txBadName)
 	}
+
+	for _, cand := range []string{"vm-a", "vm-b"} {
+		srvDisj := newMockGeminiEnvelopeServer([]map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": cand, "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+		}, "gemini-3.5-flash-lite-001")
+		txDisj, errDisj := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        `Create VM "vm-a" or VM "vm-b"`,
+			TenantID:      "prod-core",
+			TenantContext: refTctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srvDisj.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srvDisj.Close()
+		if errDisj == nil || len(txDisj.Operations) != 0 {
+			t.Fatalf("expected public CompileWithContext fail-closed error for repeated-kind disjunction candidate %s, got tx=%+v err=%v", cand, txDisj, errDisj)
+		}
+	}
+
+	srvBadMulti := newMockGeminiEnvelopeServer([]map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-rogue", "spec": map[string]any{"vcpu": 2, "memory_mib": 2048}},
+	}, "gemini-3.5-flash-lite-001")
+	txMultiFallback, errMulti := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        `Create VM "vm-a", "vm-b"`,
+		TenantID:      "prod-core",
+		TenantContext: refTctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvBadMulti.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvBadMulti.Close()
+	if errMulti != nil || txMultiFallback.EngineSource != EngineSourceDeterministicFallback || len(txMultiFallback.Operations) != 2 {
+		t.Fatalf("expected 2-op deterministic fallback for multi-target create, got tx=%+v err=%v", txMultiFallback, errMulti)
+	}
+	if txMultiFallback.Operations[0].TargetName != "vm-a" || txMultiFallback.Operations[1].TargetName != "vm-b" {
+		t.Fatalf("unexpected multi-target names: %+v", txMultiFallback.Operations)
+	}
+
+	srvCurlyOK := newMockGeminiEnvelopeServer([]map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "ghost-vm-01", "spec": map[string]any{"vcpu": 4, "memory_mib": 4096, "image_ref": "ubuntu:24.04"}},
+	}, "gemini-3.5-flash-lite-001")
+	txCurlyOK, errCurlyOK := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        `Create a 4 vcpu VM with image “ubuntu:24.04” in subnet “sub-app”`,
+		TenantID:      "prod-core",
+		TenantContext: refTctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvCurlyOK.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvCurlyOK.Close()
+	if errCurlyOK != nil || txCurlyOK.EngineSource != EngineSourceGemini || len(txCurlyOK.Operations) != 1 || txCurlyOK.Operations[0].TargetName != "ghost-vm-01" {
+		t.Fatalf("expected Gemini unnamed VM acceptance with curly quotes, got tx=%+v err=%v", txCurlyOK, errCurlyOK)
+	}
 }
