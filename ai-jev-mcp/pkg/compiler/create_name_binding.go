@@ -10,34 +10,38 @@ import (
 const quotedTokenPattern = `(?:"[^"\n]*"|'[^'\n]*'|` + "`[^`\n]*`" + `|“[^”\n]*”|‘[^’\n]*’)`
 
 var (
-	reCreateExplicitRefEN = regexp.MustCompile(`(?i)\b(?:cloned\s+from|copied\s+from|derived\s+from|modeled\s+(?:on|after)|based\s+on|referencing|referring\s+to|with\s+reference\s+to|using\s+(?:the\s+)?(?:reference|template|baseline|sample))\s+(?:the\s+)?(?:(?:existing|reference|template|source|sample)\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance|vpc|subnet|volume|disk)\s+)?[a-z0-9][a-z0-9_-]*(?:'s)?(?:\s+(?:vm|virtual\s*machine|pod|workload|instance|config|spec|template|baseline))?\b`)
-	reCreateFromRefEN     = regexp.MustCompile(`(?i)\b(?:from|after)\s+(?:the\s+)?(?:(?:existing|reference|template|source|sample)\s+)?(?:(vm|virtual\s*machine|pod|workload|instance|vpc|subnet|volume|disk)\s+)?([a-z0-9][a-z0-9_-]*)(?::[^\s,;]+)?(?:\s+(?:template|baseline|spec|config))?`)
-	reCreatePurposeEN     = regexp.MustCompile(`(?i)\b(?:for|to\s+host|to\s+serve|hosting|serving|supporting|used\s+(?:by|for)|intended\s+for|dedicated\s+to|attached\s+to|assigned\s+to)\s+(?:the\s+)?(?:(?:existing|reference|template|source|sample|target|new)\s+)?(?:(vm|virtual\s*machine|pod|workload|instance|vpc|subnet|volume|disk)\s+)?([a-z0-9][a-z0-9_-]*)(?:'s)?(?:\s+(?:vm|virtual\s*machine|pod|workload|instance))?\b`)
-	reCreateRefKO         = regexp.MustCompile(`(?i)(?:참고(?:할|용)?|기존)\s+(?:(?:vm|가상머신|파드|워크로드|인스턴스|vpc|서브넷|볼륨|디스크)\s+)?([a-z0-9][a-z0-9_-]*)`)
-	reCreateModKO         = regexp.MustCompile(`(?i)(?:(?:기존|참고|템플릿|샘플)\s+)?(?:(vm|가상머신|파드|워크로드|인스턴스|vpc|서브넷|볼륨|디스크)\s+)?([a-z0-9][a-z0-9_-]*)(?:\s*(?:vm|가상머신|파드|워크로드|인스턴스))?(?:\s*(?:을|를))?\s*(위한|전용|용|참고(?:해|해서|하여|한|용)?|기반(?:으로)?|따라|복제(?:해|해서|하여)?|모방(?:해|해서|하여)?|대신|말고|제외(?:하고)?)(?:\s|$|[.,;])`)
-	reCreateStandModKO    = regexp.MustCompile(`(?i)(?:^|\s)(?:vm|가상머신|파드|워크로드|인스턴스|서브넷|볼륨|디스크)(?:\s*(?:을|를))?\s*(?:위한|전용|용)(?:\s|$|[.,;])`)
-	reCreateVerbClauseEN  = regexp.MustCompile(`(?i)\b(?:create|provision|launch|deploy|add|make|spin\s+up|boot|allocate|request|issue|new)\b([^.;]*)`)
-	reCreateKindNoun      = regexp.MustCompile(`(?i)\b(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|workload|pod|container|function|subnet|vpc|volume|disk|pvc|storage)\b|(공인\s*ip|플로팅(?:\s*ip)?|가상머신|인스턴스|워크로드|파드|컨테이너|서브넷|볼륨|디스크)`)
-	rePrepBoundaryEN      = regexp.MustCompile(`(?i)\b(?:in|on|at|to|from|for|with|using|under|before|after|like|referencing|referring|based|modeled|cloned|copied|hosting|serving|supporting|intended|dedicated|attached|assigned|except|without)\b`)
-	rePrepBoundaryKO      = regexp.MustCompile(`(?:참고|기반|복제|모방|제외|대신|말고|위한|전용|(?:\s|[a-z0-9_-])용(?:\s|$|[.,;]))`)
-	reCreateNamed         = regexp.MustCompile(`(?i)(?:\b(?:named|called)\s*(?:as\s+)?|\bname\s*(?:[:=]\s*|(?:is|as)\s+|\s+))(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)`)
-	reProhibObjKind       = regexp.MustCompile(`(?i)\b(?:vpc|subnet|volume|disk|pvc|storage|floating[\s-]+ip|fip|pod|container|function|vm|virtual[\s-]+machine|instance|workload)\s+(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)|(?:vpc|서브넷|볼륨|디스크|공인\s*ip|플로팅|파드|컨테이너|vm|가상머신|인스턴스|워크로드)\s+(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)|(` + quotedTokenPattern + `|[a-z0-9][a-z0-9_-]*)\s*(?:은|는|을|를|도)\s*(?:생성|만들|추가|배포|삭제|제거|건드리|변경|수정)`)
-	reNamedKO             = regexp.MustCompile(`이름(?:이|은|을|를)?\s*(?:[:=]\s*)?(` + quotedTokenPattern + `|[^\s,;]+)`)
-	reNamedKORa           = regexp.MustCompile(`(?i)(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)\s*(?:이)?(?:라는|이란)(?:\s+이름(?:의)?)?`)
-	reQuotedBeforeKind    = regexp.MustCompile(`(?i)(?:^|[\s,(])(` + quotedTokenPattern + `)(?:의|인|(?:이)?(?:라는|이란))?\s+(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage|공인\s*ip|플로팅(?:\s*ip)?|가상머신|인스턴스|워크로드|파드|컨테이너|서브넷|볼륨|디스크)(?:[\s.,;)'"]|으로|에서|은|는|을|를|이|가|와|과|랑|만|도|로|에|하나|$)`)
-	reIDBeforeKind        = regexp.MustCompile(`(?i)(?:^|[\s,(])([a-z0-9][a-z0-9._-]*)(?:의|인|라는|이란)?\s+(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage|공인\s*ip|플로팅(?:\s*ip)?|가상머신|인스턴스|워크로드|파드|컨테이너|서브넷|볼륨|디스크)(?:[\s.,;)'"]|으로|에서|은|는|을|를|이|가|와|과|랑|만|도|로|에|하나|$)`)
-	reCreateVerbDirectEN  = regexp.MustCompile(`(?i)\b(?:create|provision|launch|deploy|add|make|spin\s+up|boot|allocate|request|issue|new)\s+(?:(?:new|single|another)\s+)?(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)(?:\s|$|[.,;])`)
-	reCreateVerbDirectKO  = regexp.MustCompile(`(?i)(?:^|\s)(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)(?:을|를|은|는|이|가)?\s+(?:하나\s+)?(?:생성|만들|추가|배포|구축|설치|할당|발급)`)
-	reCreateQualifierKV   = regexp.MustCompile(`(?i)(?:\b(?:image|image_ref|node|node_name|pool|storage_pool|gpu|gpu_profile|cidr|cidr_block|gateway|gateway_ip|vlan|vlan_id|mtu|access_mode|subnet_id|vpc_id|ip|ip_address)|(?:이미지|노드))\s*(?:=|:|\s)\s*(?:` + quotedTokenPattern + `|[a-z0-9][a-z0-9._:/-]*)`)
-	reCreateSpecUnitToken = regexp.MustCompile(`(?i)^\d+(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|g|m|ghz|mhz)?$`)
-	reQuotedNetRefEN      = regexp.MustCompile(`(?i)\b(?:in|on|into|under|to)\s+(?:the\s+)?(?:subnet|vpc)\s+` + quotedTokenPattern)
-	reQuotedNetRefKO      = regexp.MustCompile(`(?i)(?:(?:서브넷|vpc|subnet)\s+` + quotedTokenPattern + `|` + quotedTokenPattern + `\s*(?:서브넷|vpc|subnet))(?:에서|으로|안에|안|에|로)`)
-	reQuotedSpan          = regexp.MustCompile(quotedTokenPattern)
-	reExplicitNameCueEN   = regexp.MustCompile(`(?i)\b(?:named|called)\b|\bname\s*(?:[:=]|(?:is|as)\b)`)
-	reExplicitNameCueKO   = regexp.MustCompile(`이름(?:이|은|을|를)?|이라는|라는|이란`)
-	reUnquotedImageOrPath = regexp.MustCompile(`(?i)^(?:[a-z0-9][a-z0-9._/-]*:[a-z0-9._-]+|[a-z0-9][a-z0-9._-]*/[a-z0-9._/-]+)$`)
-	reDisjunctiveBetween  = regexp.MustCompile(`(?i)(?:^|\s)(?:or|또는|혹은|아니면)(?:\s|$)|(?:^|\s)/(?:\s|$)`)
-	reNumericSpecAlt      = regexp.MustCompile(`(?i)\b\d+(?:\.\d+)?\s*(?:or|/)\s*\d+(?:\s*(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|g|m|ghz|mhz))?\b`)
+	reCreateExplicitRefEN  = regexp.MustCompile(`(?i)\b(?:cloned\s+from|copied\s+from|derived\s+from|modeled\s+(?:on|after)|based\s+on|referencing|referring\s+to|with\s+reference\s+to|using\s+(?:the\s+)?(?:reference|template|baseline|sample))\s+(?:the\s+)?(?:(?:existing|reference|template|source|sample)\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance|vpc|subnet|volume|disk)\s+)?[a-z0-9][a-z0-9_-]*(?:'s)?(?:\s+(?:vm|virtual\s*machine|pod|workload|instance|config|spec|template|baseline))?\b`)
+	reCreateFromRefEN      = regexp.MustCompile(`(?i)\b(?:from|after)\s+(?:the\s+)?(?:(?:existing|reference|template|source|sample)\s+)?(?:(vm|virtual\s*machine|pod|workload|instance|vpc|subnet|volume|disk)\s+)?([a-z0-9][a-z0-9_-]*)(?::[^\s,;]+)?(?:\s+(?:template|baseline|spec|config))?`)
+	reCreatePurposeEN      = regexp.MustCompile(`(?i)\b(?:for|to\s+host|to\s+serve|hosting|serving|supporting|used\s+(?:by|for)|intended\s+for|dedicated\s+to|attached\s+to|assigned\s+to)\s+(?:the\s+)?(?:(?:existing|reference|template|source|sample|target|new)\s+)?(?:(vm|virtual\s*machine|pod|workload|instance|vpc|subnet|volume|disk)\s+)?([a-z0-9][a-z0-9_-]*)(?:'s)?(?:\s+(?:vm|virtual\s*machine|pod|workload|instance))?\b`)
+	reCreateRefKO          = regexp.MustCompile(`(?i)(?:참고(?:할|용)?|기존)\s+(?:(?:vm|가상머신|파드|워크로드|인스턴스|vpc|서브넷|볼륨|디스크)\s+)?([a-z0-9][a-z0-9_-]*)`)
+	reCreateModKO          = regexp.MustCompile(`(?i)(?:(?:기존|참고|템플릿|샘플)\s+)?(?:(vm|가상머신|파드|워크로드|인스턴스|vpc|서브넷|볼륨|디스크)\s+)?([a-z0-9][a-z0-9_-]*)(?:\s*(?:vm|가상머신|파드|워크로드|인스턴스))?(?:\s*(?:을|를))?\s*(위한|전용|용|참고(?:해|해서|하여|한|용)?|기반(?:으로)?|따라|복제(?:해|해서|하여)?|모방(?:해|해서|하여)?|대신|말고|제외(?:하고)?)(?:\s|$|[.,;])`)
+	reCreateStandModKO     = regexp.MustCompile(`(?i)(?:^|\s)(?:vm|가상머신|파드|워크로드|인스턴스|서브넷|볼륨|디스크)(?:\s*(?:을|를))?\s*(?:위한|전용|용)(?:\s|$|[.,;])`)
+	reCreateVerbClauseEN   = regexp.MustCompile(`(?i)\b(?:create|provision|launch|deploy|add|make|spin\s+up|boot|allocate|request|issue|new)\b([^.;]*)`)
+	reCreateKindNoun       = regexp.MustCompile(`(?i)\b(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|workload|pod|container|function|subnet|vpc|volume|disk|pvc|storage)\b|(공인\s*ip|플로팅(?:\s*ip)?|가상머신|인스턴스|워크로드|파드|컨테이너|서브넷|볼륨|디스크)`)
+	rePrepBoundaryEN       = regexp.MustCompile(`(?i)\b(?:in|on|at|to|from|for|with|using|under|before|after|like|referencing|referring|based|modeled|cloned|copied|hosting|serving|supporting|intended|dedicated|attached|assigned|except|without)\b`)
+	rePrepBoundaryKO       = regexp.MustCompile(`(?:참고|기반|복제|모방|제외|대신|말고|위한|전용|(?:\s|[a-z0-9_-])용(?:\s|$|[.,;]))`)
+	reCreateNamed          = regexp.MustCompile(`(?i)(?:\b(?:named|called)\s*(?:as\s+)?|\bname\s*(?:[:=]\s*|(?:is|as)\s+|\s+))(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)`)
+	reProhibObjKind        = regexp.MustCompile(`(?i)\b(?:vpc|subnet|volume|disk|pvc|storage|floating[\s-]+ip|fip|pod|container|function|vm|virtual[\s-]+machine|instance|workload)\s+(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)|(?:vpc|서브넷|볼륨|디스크|공인\s*ip|플로팅|파드|컨테이너|vm|가상머신|인스턴스|워크로드)\s+(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)|(` + quotedTokenPattern + `|[a-z0-9][a-z0-9_-]*)\s*(?:은|는|을|를|도)\s*(?:생성|만들|추가|배포|삭제|제거|건드리|변경|수정)`)
+	reNamedKO              = regexp.MustCompile(`이름(?:이|은|을|를)?\s*(?:[:=]\s*)?(` + quotedTokenPattern + `|[^\s,;]+)`)
+	reNamedKORa            = regexp.MustCompile(`(?i)(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)\s*(?:이)?(?:라는|이란)(?:\s+이름(?:의)?)?`)
+	reQuotedBeforeKind     = regexp.MustCompile(`(?i)(?:^|[\s,(])(` + quotedTokenPattern + `)(?:의|인|(?:이)?(?:라는|이란))?\s+(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage|공인\s*ip|플로팅(?:\s*ip)?|가상머신|인스턴스|워크로드|파드|컨테이너|서브넷|볼륨|디스크)(?:[\s.,;)'"]|으로|에서|은|는|을|를|이|가|와|과|랑|만|도|로|에|하나|$)`)
+	reIDBeforeKind         = regexp.MustCompile(`(?i)(?:^|[\s,(])([a-z0-9][a-z0-9._-]*)(?:의|인|라는|이란)?\s+(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage|공인\s*ip|플로팅(?:\s*ip)?|가상머신|인스턴스|워크로드|파드|컨테이너|서브넷|볼륨|디스크)(?:[\s.,;)'"]|으로|에서|은|는|을|를|이|가|와|과|랑|만|도|로|에|하나|$)`)
+	reCreateVerbDirectEN   = regexp.MustCompile(`(?i)\b(?:create|provision|launch|deploy|add|make|spin\s+up|boot|allocate|request|issue|new)\s+(?:(?:new|single|another)\s+)?(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)(?:\s|$|[.,;])`)
+	reCreateVerbDirectKO   = regexp.MustCompile(`(?i)(?:^|\s)(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)(?:을|를|은|는|이|가)?\s+(?:하나\s+)?(?:생성|만들|추가|배포|구축|설치|할당|발급)`)
+	reCreateQualifierKV    = regexp.MustCompile(`(?i)(?:\b(?:image|image_ref|node|node_name|pool|storage_pool|gpu|gpu_profile|cidr|cidr_block|gateway|gateway_ip|vlan|vlan_id|mtu|access_mode|subnet_id|vpc_id|ip|ip_address)|(?:이미지|노드))\s*(?:=|:|\s)\s*(?:` + quotedTokenPattern + `|[a-z0-9][a-z0-9._:/-]*)`)
+	reCreateSpecUnitToken  = regexp.MustCompile(`(?i)^\d+(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|g|m|ghz|mhz)?$`)
+	reQuotedNetRefEN       = regexp.MustCompile(`(?i)\b(?:in|on|into|under|to)\s+(?:the\s+)?(?:subnet|vpc)\s+` + quotedTokenPattern)
+	reQuotedNetRefKO       = regexp.MustCompile(`(?i)(?:(?:서브넷|vpc|subnet)\s+` + quotedTokenPattern + `|` + quotedTokenPattern + `\s*(?:서브넷|vpc|subnet))(?:에서|으로|안에|안|에|로)`)
+	reQuotedSpan           = regexp.MustCompile(quotedTokenPattern)
+	reExplicitNameCueEN    = regexp.MustCompile(`(?i)\b(?:named|called)\b|\bname\s*(?:[:=]|(?:is|as)\b)`)
+	reExplicitNameCueKO    = regexp.MustCompile(`이름(?:이|은|을|를)?|이라는|라는|이란`)
+	reUnquotedImageOrPath  = regexp.MustCompile(`(?i)^(?:[a-z0-9][a-z0-9._/-]*:[a-z0-9._-]+|[a-z0-9][a-z0-9._-]*/[a-z0-9._/-]+)$`)
+	reDisjunctiveBetween   = regexp.MustCompile(`(?i)(?:^|\s)(?:or|또는|혹은|아니면)(?:\s|$)|(?:^|\s)/(?:\s|$)`)
+	reNumericSpecAlt       = regexp.MustCompile(`(?i)\b\d+(?:\.\d+)?\s*(?:or|/)\s*\d+(?:\s*(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|g|m|ghz|mhz))?\b`)
+	reLeadingCreateVerbEN  = regexp.MustCompile(`(?i)^\s*(create|provision|launch|deploy|add|make|spin\s+up|boot|allocate|request|issue)\b`)
+	reTrailingCreateVerbKO = regexp.MustCompile(`(?:생성|만들|추가|배포|구축|설치|할당|발급)[^,;]*$`)
+	reCreateSplitCoord     = regexp.MustCompile(`(?i)(?:,\s*and\s+|\s+and\s+|\s+및\s+|\s+하고\s+|,\s+|(?:와|과|랑)\s+)`)
+	reCreateSpecConflict   = regexp.MustCompile(`(?i)\b\d+\s*(?:v?cpu|cores?|gb|gib|mb|mib|g)\b|\b\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?\b`)
 )
 
 type createTargetSpan struct {
@@ -100,40 +104,45 @@ func validateCreateCandidate(
 		if detectActionWithContext(aff, tctx) != ActionCreate {
 			continue
 		}
-		core := stripCreateReferenceAndModifierPhrases(aff, kind, tctx, extraSubnets, extraProhibited)
-		if strings.TrimSpace(core) == "" {
-			continue
-		}
-		if !hasPositiveCreateIntent(core, aff, tctx) {
-			continue
-		}
-		if !clauseSupportsCreateKindBound(core, kind, tctx) {
-			continue
-		}
-		explicitNames, ambiguousName := extractCreateDirectTargetNames(core, kind, tctx, extraSubnets)
-		if ambiguousName {
-			continue
-		}
-		if len(explicitNames) > 0 {
-			matched := matchesAnyTargetName(explicitNames, matchers)
-			if !matched && kind == KindFloatingIP {
-				matched = clauseMentionsAnyMatcher(core, matchers)
+		for _, seg := range expandCreateClauseSegments(aff, tctx) {
+			core := stripCreateReferenceAndModifierPhrases(seg, kind, tctx, extraSubnets, extraProhibited)
+			if strings.TrimSpace(core) == "" {
+				continue
 			}
-			if matched {
-				hasMatchingClause = true
-				targetExplicitlyAffirmed = true
-			} else if kind != KindFloatingIP && clauseMentionsAnyMatcher(aff, matchers) {
+			if !hasPositiveCreateIntent(core, seg, tctx) {
+				continue
+			}
+			if !clauseSupportsCreateKindBound(core, kind, tctx) {
+				continue
+			}
+			if len(orderedClauseBoundCreateKinds(core, tctx)) > 1 && hasMixedKindSpecConflict(core) {
+				continue
+			}
+			explicitNames, ambiguousName := extractCreateDirectTargetNames(core, kind, tctx, extraSubnets)
+			if ambiguousName {
+				continue
+			}
+			if len(explicitNames) > 0 {
+				matched := matchesAnyTargetName(explicitNames, matchers)
+				if !matched && kind == KindFloatingIP {
+					matched = clauseMentionsAnyMatcher(core, matchers)
+				}
+				if matched {
+					hasMatchingClause = true
+					targetExplicitlyAffirmed = true
+				} else if kind != KindFloatingIP && clauseMentionsAnyMatcher(seg, matchers) {
+					mentionedOnlyInStrippedRef = true
+				}
+				continue
+			}
+			if kind != KindFloatingIP && clauseMentionsAnyMatcher(seg, matchers) && !clauseMentionsAnyMatcher(core, matchers) {
 				mentionedOnlyInStrippedRef = true
+				continue
 			}
-			continue
-		}
-		if kind != KindFloatingIP && clauseMentionsAnyMatcher(aff, matchers) && !clauseMentionsAnyMatcher(core, matchers) {
-			mentionedOnlyInStrippedRef = true
-			continue
-		}
-		hasMatchingClause = true
-		if clauseMentionsAnyMatcher(core, matchers) {
-			targetExplicitlyAffirmed = true
+			hasMatchingClause = true
+			if clauseMentionsAnyMatcher(core, matchers) {
+				targetExplicitlyAffirmed = true
+			}
 		}
 	}
 	if !hasMatchingClause {
@@ -374,6 +383,172 @@ type createRequiredTarget struct {
 	target string
 }
 
+func maskCreateKindScanWithFill(text string, tctx *TenantContext, fill byte) string {
+	fillStr := func(n int) string {
+		return strings.Repeat(string(fill), n)
+	}
+	cur := replaceAllRegexIndexFunc(reCreateNamed, text, func(start int, full string, _ []string) string {
+		if strings.HasSuffix(strings.TrimSpace(strings.ToLower(text[:start])), "same") {
+			return full
+		}
+		return fillStr(len(full))
+	})
+	cur = reNamedKO.ReplaceAllStringFunc(cur, func(m string) string {
+		return fillStr(len(m))
+	})
+	cur = reNamedKORa.ReplaceAllStringFunc(cur, func(m string) string {
+		return fillStr(len(m))
+	})
+	cur = reQuotedSpan.ReplaceAllStringFunc(cur, func(m string) string {
+		return fillStr(len(m))
+	})
+	if tctx == nil {
+		return cur
+	}
+	seen := make(map[string]bool)
+	maskIdent := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		low := strings.ToLower(trimmed)
+		if low == "" || seen[low] || !isCompoundIdentifier(trimmed) {
+			return
+		}
+		seen[low] = true
+		reTok := regexp.MustCompile(`(?i)` + regexp.QuoteMeta(trimmed))
+		cur = replaceAllRegexIndexFunc(reTok, cur, func(start int, full string, _ []string) string {
+			end := start + len(full)
+			if (start > 0 && isIdentCharByte(cur[start-1])) || (end < len(cur) && isIdentCharByte(cur[end])) {
+				return full
+			}
+			return fillStr(len(full))
+		})
+	}
+	for _, w := range tctx.Workloads {
+		maskIdent(w.Name)
+		maskIdent(w.ID)
+	}
+	for _, s := range tctx.Subnets {
+		maskIdent(s.Name)
+		maskIdent(s.ID)
+	}
+	for _, v := range tctx.VPCs {
+		maskIdent(v.Name)
+		maskIdent(v.ID)
+	}
+	for _, vol := range tctx.Volumes {
+		maskIdent(vol.Name)
+		maskIdent(vol.ID)
+	}
+	return cur
+}
+
+func maskCreateKindScan(text string, tctx *TenantContext) string {
+	return maskCreateKindScanWithFill(text, tctx, ' ')
+}
+
+func isIdentCharByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || isIdentJoinerByte(b)
+}
+
+func hasMixedKindSpecConflict(core string) bool {
+	return reCreateSpecConflict.MatchString(maskCreateKindScan(core, nil))
+}
+
+func parenDepthBefore(s string, idx int) int {
+	depth := 0
+	for i := 0; i < idx && i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	return depth
+}
+
+func expandCreateClauseSegments(aff string, tctx *TenantContext) []string {
+	trimmedAff := strings.TrimSpace(aff)
+	if trimmedAff == "" || detectActionWithContext(trimmedAff, tctx) != ActionCreate {
+		return []string{aff}
+	}
+	masked := maskCreateKindScanWithFill(aff, tctx, '#')
+	rawMatches := reCreateSplitCoord.FindAllStringIndex(masked, -1)
+	var splitLocs [][]int
+	for _, loc := range rawMatches {
+		if len(loc) == 2 && parenDepthBefore(masked, loc[0]) == 0 {
+			splitLocs = append(splitLocs, loc)
+		}
+	}
+	if len(splitLocs) == 0 {
+		return []string{aff}
+	}
+
+	enVerb := ""
+	if m := reLeadingCreateVerbEN.FindStringSubmatch(aff); len(m) >= 2 {
+		enVerb = strings.TrimSpace(m[1])
+	}
+	koVerb := ""
+	if enVerb == "" {
+		koVerb = strings.TrimSpace(reTrailingCreateVerbKO.FindString(aff))
+	}
+	withVerb := func(raw string) string {
+		s := strings.TrimSpace(raw)
+		if s == "" || hasCreateAction(s, tctx) {
+			return s
+		}
+		if enVerb != "" {
+			return enVerb + " " + s
+		}
+		if koVerb != "" {
+			return s + " " + koVerb
+		}
+		return s
+	}
+
+	pieces := make([]string, 0, len(splitLocs)+1)
+	seps := make([]string, 0, len(splitLocs))
+	last := 0
+	for _, loc := range splitLocs {
+		pieces = append(pieces, aff[last:loc[0]])
+		seps = append(seps, aff[loc[0]:loc[1]])
+		last = loc[1]
+	}
+	pieces = append(pieces, aff[last:])
+
+	out := make([]string, 0, len(pieces))
+	cur := pieces[0]
+	for i := 1; i < len(pieces); i++ {
+		p := strings.TrimSpace(pieces[i])
+		canSplit := false
+		if p != "" && !isSegmentProhibited(p, tctx) && !hasDeleteAction(p, tctx) && !hasUpdateAction(p, tctx) {
+			curCand := withVerb(cur)
+			pieceCand := withVerb(p)
+			curKinds := orderedClauseBoundCreateKinds(curCand, tctx)
+			pieceKinds := orderedClauseBoundCreateKinds(pieceCand, tctx)
+			if len(curKinds) >= 1 && len(pieceKinds) >= 1 {
+				canSplit = true
+			}
+		}
+		if canSplit {
+			if finalized := withVerb(cur); finalized != "" {
+				out = append(out, finalized)
+			}
+			cur = pieces[i]
+		} else {
+			cur = cur + seps[i-1] + pieces[i]
+		}
+	}
+	if finalized := withVerb(cur); finalized != "" {
+		out = append(out, finalized)
+	}
+	if len(out) <= 1 {
+		return []string{aff}
+	}
+	return out
+}
+
 func collectRequiredExplicitCreateTargets(prompt string, tctx *TenantContext, extraSubnets []string) []createRequiredTarget {
 	if strings.TrimSpace(prompt) == "" {
 		return nil
@@ -390,40 +565,42 @@ func collectRequiredExplicitCreateTargets(prompt string, tctx *TenantContext, ex
 		if !ok || detectActionWithContext(aff, tctx) != ActionCreate {
 			continue
 		}
-		base := stripCreateReferenceAndModifierPhrases(aff, "", tctx, extraSubnets, extraProhibited)
-		if strings.TrimSpace(base) == "" {
-			continue
-		}
-		kinds := orderedClauseBoundCreateKinds(base, tctx)
-		if len(kinds) == 0 {
-			detKind, _, _ := detectExplicitKind(base, tctx)
-			if detKind != "" {
-				kinds = []string{detKind}
-			}
-		}
-		for _, kind := range kinds {
-			if isKindGloballyProhibitedForCreate(prompt, kind, tctx) {
+		for _, seg := range expandCreateClauseSegments(aff, tctx) {
+			base := stripCreateReferenceAndModifierPhrases(seg, "", tctx, extraSubnets, extraProhibited)
+			if strings.TrimSpace(base) == "" {
 				continue
 			}
-			core := stripCreateReferenceAndModifierPhrases(aff, kind, tctx, extraSubnets, extraProhibited)
-			if strings.TrimSpace(core) == "" {
-				continue
+			kinds := orderedClauseBoundCreateKinds(base, tctx)
+			if len(kinds) == 0 {
+				detKind, _, _ := detectExplicitKind(base, tctx)
+				if detKind != "" {
+					kinds = []string{detKind}
+				}
 			}
-			if !hasPositiveCreateIntent(core, aff, tctx) || !clauseSupportsCreateKindBound(core, kind, tctx) {
-				continue
-			}
-			explicitNames, ambiguous := extractCreateDirectTargetNames(core, kind, tctx, extraSubnets)
-			if ambiguous || len(explicitNames) == 0 {
-				continue
-			}
-			for _, name := range explicitNames {
-				if isCreateTargetExplicitlyProhibited(prompt, kind, []string{name}, tctx) {
+			for _, kind := range kinds {
+				if isKindGloballyProhibitedForCreate(prompt, kind, tctx) {
 					continue
 				}
-				key := kind + "|" + name
-				if !seen[key] {
-					seen[key] = true
-					out = append(out, createRequiredTarget{kind: kind, target: name})
+				core := stripCreateReferenceAndModifierPhrases(seg, kind, tctx, extraSubnets, extraProhibited)
+				if strings.TrimSpace(core) == "" {
+					continue
+				}
+				if !hasPositiveCreateIntent(core, seg, tctx) || !clauseSupportsCreateKindBound(core, kind, tctx) {
+					continue
+				}
+				explicitNames, ambiguous := extractCreateDirectTargetNames(core, kind, tctx, extraSubnets)
+				if ambiguous || len(explicitNames) == 0 {
+					continue
+				}
+				for _, name := range explicitNames {
+					if isCreateTargetExplicitlyProhibited(prompt, kind, []string{name}, tctx) {
+						continue
+					}
+					key := kind + "|" + name
+					if !seen[key] {
+						seen[key] = true
+						out = append(out, createRequiredTarget{kind: kind, target: name})
+					}
 				}
 			}
 		}
@@ -440,7 +617,7 @@ func orderedClauseBoundCreateKinds(core string, tctx *TenantContext) []string {
 			ordered = append(ordered, k)
 		}
 	}
-	scan := strings.ToLower(maskQuotedSpans(maskNamedAndContextResourceNouns(core, tctx)))
+	scan := strings.ToLower(maskCreateKindScan(core, tctx))
 	for _, m := range reCreateVerbClauseEN.FindAllStringSubmatch(scan, -1) {
 		if len(m) < 2 {
 			continue
@@ -628,7 +805,7 @@ func isStandaloneKindMatch(s string, start, end int) bool {
 
 func extractExplicitKindsInSegment(seg string, tctx *TenantContext) map[string]bool {
 	kinds := make(map[string]bool)
-	scan := strings.ToLower(maskQuotedSpans(maskNamedAndContextResourceNouns(seg, tctx)))
+	scan := strings.ToLower(maskCreateKindScan(seg, tctx))
 	for _, loc := range reCreateKindNoun.FindAllStringIndex(scan, -1) {
 		if !isStandaloneKindMatch(scan, loc[0], loc[1]) {
 			continue
@@ -1060,7 +1237,7 @@ func sanitizeCreateNameScan(core, kind string, tctx *TenantContext, extraSubnets
 }
 
 func closestPrecedingKindInPrefix(prefix string, tctx *TenantContext) string {
-	low := strings.ToLower(maskQuotedSpans(maskNamedAndContextResourceNouns(prefix, tctx)))
+	low := strings.ToLower(maskCreateKindScan(prefix, tctx))
 	matches := reCreateKindNoun.FindAllStringIndex(low, -1)
 	for i := len(matches) - 1; i >= 0; i-- {
 		loc := matches[i]
@@ -1118,6 +1295,7 @@ func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extr
 		}
 	}
 
+	otherKindClaims := make(map[string]bool)
 	for _, loc := range reCreateNamed.FindAllStringSubmatchIndex(scan, -1) {
 		if len(loc) < 4 || isInsideQuotedRange(qRanges, loc[0], loc[0]+1) {
 			continue
@@ -1134,6 +1312,7 @@ func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extr
 		} else if precKind != "" {
 			if tok, ok, _ := normalizeCreateNameCandidate(scan[loc[2]:loc[3]], true); ok {
 				addSpan(precKind, tok, loc[2], loc[3])
+				otherKindClaims[tok] = true
 			}
 			if hasAmbiguousAlternationAfter(scan[loc[1]:]) {
 				ambiguous = true
@@ -1150,6 +1329,14 @@ func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extr
 			if hasAmbiguousAlternationAfter(scan[loc[1]:]) || hasAmbiguousAlternationBefore(scan[:loc[0]]) {
 				ambiguous = true
 			}
+		} else if adjKind != "" {
+			if tok, ok, _ := normalizeCreateNameCandidate(scan[loc[2]:loc[3]], true); ok {
+				addSpan(adjKind, tok, loc[2], loc[3])
+				otherKindClaims[tok] = true
+			}
+			if hasAmbiguousAlternationAfter(scan[loc[1]:]) {
+				ambiguous = true
+			}
 		}
 	}
 	for _, loc := range reNamedKORa.FindAllStringSubmatchIndex(scan, -1) {
@@ -1162,10 +1349,17 @@ func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extr
 			if hasAmbiguousAlternationAfter(scan[loc[1]:]) || hasAmbiguousAlternationBefore(scan[:loc[0]]) {
 				ambiguous = true
 			}
+		} else if adjKind != "" {
+			if tok, ok, _ := normalizeCreateNameCandidate(scan[loc[2]:loc[3]], true); ok {
+				addSpan(adjKind, tok, loc[2], loc[3])
+				otherKindClaims[tok] = true
+			}
+			if hasAmbiguousAlternationAfter(scan[loc[1]:]) {
+				ambiguous = true
+			}
 		}
 	}
 
-	otherKindClaims := make(map[string]bool)
 	for _, loc := range reCreateKindNoun.FindAllStringIndex(scan, -1) {
 		if isInsideQuotedRange(qRanges, loc[0], loc[1]) || !isStandaloneKindMatch(scan, loc[0], loc[1]) {
 			continue

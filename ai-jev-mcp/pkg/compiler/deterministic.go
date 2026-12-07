@@ -9,7 +9,7 @@ import (
 )
 
 var (
-	reNamed   = regexp.MustCompile(`(?i)(?:\b(?:named|called)\s*(?:as\s+)?|\bname\s*(?:[:=]\s*|(?:is|as)\s+|\s+))(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)`)
+	reNamed   = regexp.MustCompile(`(?i)(?:\b(?:named|called)(?: as)? |\bname(?:[:=] ?| (?:is|as) | ))(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)`)
 	reTarget  = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|vpc|subnet|volume|disk|floating\s*ip|fip)\s*(?:[:=]\s*)?(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)`)
 	reCIDR    = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3}/\d{1,2})\b`)
 	reVCPU    = regexp.MustCompile(`(?i)\b(\d+)\s*(?:vcpu|cpu|cores?)\b`)
@@ -107,6 +107,21 @@ func compileClauseOpsWithContext(
 	refs *batchRefs,
 	usedIPs map[string]bool,
 ) ([]TransactionOperation, error) {
+	if detectActionWithContext(clause, tctx) == ActionCreate {
+		if segs := expandCreateClauseSegments(clause, tctx); len(segs) > 1 {
+			ops := make([]TransactionOperation, 0, len(segs))
+			nextIdx := startIndex
+			for _, seg := range segs {
+				segOps, err := compileClauseOpsWithContext(nextIdx, seg, tenant, tctx, refs, usedIPs)
+				if err != nil {
+					return nil, err
+				}
+				ops = append(ops, segOps...)
+				nextIdx += len(segOps)
+			}
+			return ops, nil
+		}
+	}
 	stripped, vpcRef, subnetRef := extractExplicitRefs(clause)
 	if subnetRef == "" {
 		stripped, subnetRef = extractImplicitSubnetRef(stripped, tctx, refs)
@@ -197,7 +212,13 @@ func compileClauseOpsWithContext(
 				planned = append(planned, plannedTarget{kind: k, target: detectTargetName(sanitizedTargetClause, k, startIndex)})
 			}
 		} else {
-			for _, k := range boundKinds {
+			if hasMixedKindSpecConflict(cleanedClause) {
+				return nil, fmt.Errorf("ambiguous spec scope across multiple resource kinds in create clause")
+			}
+			hasExplicitAny := false
+			hasMissingAny := false
+			perKind := make([][]plannedTarget, len(boundKinds))
+			for idx, k := range boundKinds {
 				kindClause := cleanedClause
 				if sc := stripCreateReferenceAndModifierPhrases(stripped, k, tctx, extraClauseSubnets, nil); sc != "" {
 					kindClause = sc
@@ -207,9 +228,20 @@ func compileClauseOpsWithContext(
 					return nil, fmt.Errorf("ambiguous create target name in prompt")
 				}
 				if len(explicitNames) > 0 {
+					hasExplicitAny = true
 					for _, n := range explicitNames {
-						planned = append(planned, plannedTarget{kind: k, target: n})
+						perKind[idx] = append(perKind[idx], plannedTarget{kind: k, target: n})
 					}
+				} else {
+					hasMissingAny = true
+				}
+			}
+			if hasExplicitAny && hasMissingAny {
+				return nil, fmt.Errorf("ambiguous target binding across multiple resource kinds in create clause")
+			}
+			for idx, k := range boundKinds {
+				if len(perKind[idx]) > 0 {
+					planned = append(planned, perKind[idx]...)
 				} else {
 					planned = append(planned, plannedTarget{kind: k, target: ghostTargetName(k, startIndex+len(planned))})
 				}
@@ -326,7 +358,7 @@ func compileClauseOpsWithContext(
 }
 
 func detectTargetName(clause, kind string, index int) string {
-	for _, loc := range reNamed.FindAllStringSubmatchIndex(clause, -1) {
+	for _, loc := range reCreateNamed.FindAllStringSubmatchIndex(clause, -1) {
 		if len(loc) < 4 {
 			continue
 		}
@@ -375,6 +407,28 @@ func ghostTargetName(kind string, index int) string {
 	return fmt.Sprintf("ghost-%s-%02d", prefix, index)
 }
 
+func extractWorkloadMemoryGiB(clause string) (int, bool) {
+	for _, loc := range reMemGiB.FindAllStringSubmatchIndex(clause, -1) {
+		if len(loc) < 4 || loc[2] < 0 || loc[3] <= loc[2] {
+			continue
+		}
+		matchedLow := strings.ToLower(clause[loc[0]:loc[1]])
+		if !strings.Contains(matchedLow, "ram") && !strings.Contains(matchedLow, "mem") {
+			after := strings.TrimSpace(clause[loc[1]:])
+			if fields := strings.Fields(after); len(fields) > 0 {
+				nextWord := trimCreateTokenSuffix(fields[0])
+				if parsed, exp, _ := parseKindNoun(nextWord); exp && parsed == KindVolume {
+					continue
+				}
+			}
+		}
+		if n, err := strconv.Atoi(clause[loc[2]:loc[3]]); err == nil && n > 0 {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
 func buildContextSpec(
 	clause string,
 	fullLower string,
@@ -410,10 +464,8 @@ func buildContextSpec(
 				vcpu = n
 			}
 		}
-		if m := reMemGiB.FindStringSubmatch(clause); len(m) == 2 {
-			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
-				memMiB = n * 1024
-			}
+		if memGiB, ok := extractWorkloadMemoryGiB(clause); ok {
+			memMiB = memGiB * 1024
 		}
 		spec["vcpu"] = vcpu
 		spec["memory_mib"] = memMiB
