@@ -316,7 +316,7 @@ func forEachProhibitedPromptSegment(prompt string, tctx *TenantContext, fn func(
 			return true
 		}
 	}
-	for _, block := range joinListAndScopedLines(normalized, tctx) {
+	for _, block := range joinListAndScopedLines(stripPurelyProhibitedDelimitedGroups(normalized, tctx), tctx) {
 		for _, hard := range splitHardClauses(block, tctx) {
 			subs := splitCommaIfActionClausesWithContext(hard, tctx)
 			if len(subs) <= 1 {
