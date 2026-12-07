@@ -673,11 +673,28 @@ func stripCreateProhibitionModifiers(seg, candidateKind string, tctx *TenantCont
 	return strings.Join(strings.Fields(cur), " ")
 }
 
+func isIdentJoinerByte(b byte) bool {
+	return b == '-' || b == '_' || b == '.'
+}
+
+func isStandaloneKindMatch(s string, start, end int) bool {
+	if start > 0 && isIdentJoinerByte(s[start-1]) {
+		return false
+	}
+	if end < len(s) && isIdentJoinerByte(s[end]) {
+		return false
+	}
+	return true
+}
+
 func extractExplicitKindsInSegment(seg string, tctx *TenantContext) map[string]bool {
 	kinds := make(map[string]bool)
 	scan := strings.ToLower(maskNamedAndContextResourceNouns(seg, tctx))
-	for _, km := range reCreateKindNoun.FindAllString(scan, -1) {
-		if parsed, exp, wl := parseKindNoun(km); exp || wl {
+	for _, loc := range reCreateKindNoun.FindAllStringIndex(scan, -1) {
+		if !isStandaloneKindMatch(scan, loc[0], loc[1]) {
+			continue
+		}
+		if parsed, exp, wl := parseKindNoun(scan[loc[0]:loc[1]]); exp || wl {
 			kinds[parsed] = true
 		}
 	}
@@ -950,12 +967,15 @@ func sanitizeCreateNameScan(core, kind string, tctx *TenantContext, extraSubnets
 
 func closestPrecedingKindInPrefix(prefix string, tctx *TenantContext) string {
 	low := strings.ToLower(maskNamedAndContextResourceNouns(prefix, tctx))
-	matches := reCreateKindNoun.FindAllString(low, -1)
-	if len(matches) == 0 {
-		return ""
-	}
-	if parsed, exp, wl := parseKindNoun(matches[len(matches)-1]); exp || wl {
-		return parsed
+	matches := reCreateKindNoun.FindAllStringIndex(low, -1)
+	for i := len(matches) - 1; i >= 0; i-- {
+		loc := matches[i]
+		if !isStandaloneKindMatch(low, loc[0], loc[1]) {
+			continue
+		}
+		if parsed, exp, wl := parseKindNoun(low[loc[0]:loc[1]]); exp || wl {
+			return parsed
+		}
 	}
 	return ""
 }
@@ -963,7 +983,7 @@ func closestPrecedingKindInPrefix(prefix string, tctx *TenantContext) string {
 func adjacentKindForKORa(scan string, start, end int, tctx *TenantContext) string {
 	after := strings.ToLower(strings.TrimSpace(scan[end:]))
 	if after != "" {
-		if loc := reCreateKindNoun.FindStringIndex(after); loc != nil && loc[0] == 0 {
+		if loc := reCreateKindNoun.FindStringIndex(after); loc != nil && loc[0] == 0 && isStandaloneKindMatch(after, loc[0], loc[1]) {
 			if parsed, exp, wl := parseKindNoun(after[loc[0]:loc[1]]); exp || wl {
 				return parsed
 			}
@@ -1032,6 +1052,9 @@ func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extr
 
 	otherKindClaims := make(map[string]bool)
 	for _, loc := range reCreateKindNoun.FindAllStringIndex(scan, -1) {
+		if !isStandaloneKindMatch(scan, loc[0], loc[1]) {
+			continue
+		}
 		nounKind, exp, wl := parseKindNoun(scan[loc[0]:loc[1]])
 		if !exp && !wl {
 			continue
