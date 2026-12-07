@@ -13,6 +13,9 @@ func ValidateDecisionOutput(input CompileInput, ops []TransactionOperation) ([]T
 	if len(ops) > maxOperationsPerBlueprint {
 		return nil, fmt.Errorf("decision exceeds max %d operations", maxOperationsPerBlueprint)
 	}
+	if strings.TrimSpace(input.Prompt) != "" && hasAmbiguousPromptDisjunction(input.Prompt, input.TenantContext) {
+		return nil, fmt.Errorf("prompt contains ambiguous disjunctive choices; specify exact target operations")
+	}
 
 	var batchNetworks []string
 	for _, op := range ops {

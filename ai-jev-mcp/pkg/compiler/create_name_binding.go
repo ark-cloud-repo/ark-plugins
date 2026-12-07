@@ -17,7 +17,57 @@ var (
 	reLeadingCreateVerbEN  = regexp.MustCompile(`(?i)^\s*(create|provision|launch|deploy|add|make|spin\s+up|boot|allocate|request|issue)\b`)
 	reTrailingCreateVerbKO = regexp.MustCompile(`(?:생성|만들|추가|배포|구축|설치|할당|발급)[^,;]*$`)
 	reCreateSplitCoord     = regexp.MustCompile(`(?i)(?:,\s*and\s+|\s+and\s+|\s+및\s+|\s+하고\s+|,\s+|(?:와|과|랑)\s+)`)
+	rePromptAltDisjunction = regexp.MustCompile(`(?i)(?:^|[\s,;:])(?:or|nor|alternatively|otherwise|또는|혹은|아니면)(?:[\s,;.:!?]|$)|(?:^|\s)/(?:\s|$)|(?:하거나|이거나)(?:[\s,;.:!?]|$)`)
 )
+
+func hasAmbiguousPromptDisjunction(prompt string, tctx *TenantContext) bool {
+	if strings.TrimSpace(prompt) == "" {
+		return false
+	}
+	normalized := normalizePromptText(prompt)
+	src := stripNegatedParentheticals(normalized, tctx)
+	for _, block := range joinListAndScopedLines(src, tctx) {
+		protected := splitKoreanProtectiveOutsideDelimiters(block)
+		for _, rl := range strings.Split(protected, "\n") {
+			trimmedLine := strings.TrimSpace(rl)
+			if trimmedLine == "" {
+				continue
+			}
+			for _, p := range splitByHardSeparatorsWithScope(trimmedLine, tctx) {
+				for _, sub := range splitCommaIfActionClausesWithContext(p, tctx) {
+					trimmed, _ := stripLeadingListMarker(sub)
+					trimmed = strings.TrimSpace(trimmed)
+					if trimmed == "" {
+						continue
+					}
+					aff, ok := sanitizeAffirmativeClause(trimmed, tctx)
+					if !ok {
+						continue
+					}
+					if hasAffirmativeUnitDisjunction(aff, tctx) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func hasAffirmativeUnitDisjunction(aff string, tctx *TenantContext) bool {
+	if hasCreateClauseDisjunction(aff, tctx) {
+		return true
+	}
+	cleaned := stripNegatedAndKeepPhrases(aff)
+	masked := maskCreateKindScanWithFill(cleaned, tctx, '#')
+	masked = reNumericSpecAlt.ReplaceAllString(masked, " ")
+	for _, loc := range rePromptAltDisjunction.FindAllStringIndex(masked, -1) {
+		if len(loc) == 2 && parenDepthBefore(masked, loc[0]) == 0 {
+			return true
+		}
+	}
+	return false
+}
 
 func validateCreateCandidate(
 	kind string,
@@ -29,6 +79,9 @@ func validateCreateCandidate(
 ) error {
 	if strings.TrimSpace(prompt) == "" {
 		return nil
+	}
+	if hasAmbiguousPromptDisjunction(prompt, tctx) {
+		return fmt.Errorf("create %s %q is ambiguous due to disjunctive prompt choices", kind, target)
 	}
 	clauses := splitClausesWithContext(prompt, tctx)
 	if len(clauses) == 0 {
@@ -387,6 +440,9 @@ func expandCreateClauseSegments(aff string, tctx *TenantContext) []string {
 
 func collectRequiredExplicitCreateTargets(prompt string, tctx *TenantContext, extraSubnets []string) []createRequiredTarget {
 	if strings.TrimSpace(prompt) == "" {
+		return nil
+	}
+	if hasAmbiguousPromptDisjunction(prompt, tctx) {
 		return nil
 	}
 	clauses := splitClausesWithContext(prompt, tctx)
