@@ -1335,6 +1335,12 @@ func TestCompileWithContextRejectsInsertedAndSemicolonDisjunctionsBothEngines(t 
 		`Create VM "vm-a" (alternatively, create VM "vm-b")`,
 		`Create VM "vm-a" [or create VM "vm-b"]`,
 		`Create VM "vm-a" （또는 VM "vm-b" 생성）`,
+		`Create VM "vm-a" {or create VM "vm-b"}`,
+		`Create VM "vm-a" —or create VM "vm-b"`,
+		`Create VM "vm-a".or create VM "vm-b"`,
+		`Create VM "vm-a" | create VM "vm-b"`,
+		`Create VM "vm-a" /create VM "vm-b"`,
+		`Create VM "vm-a" {또는 VM "vm-b" 생성}`,
 	} {
 		srvParen := newMockGeminiEnvelopeServer(twoVM, "gemini-3.5-flash-lite-001")
 		txParenMock, errParenMock := CompileWithContext(context.Background(), CompileInput{
@@ -1392,5 +1398,36 @@ func TestCompileWithContextRejectsInsertedAndSemicolonDisjunctionsBothEngines(t 
 	if errSpecFallback != nil || txSpecFallback.EngineSource != EngineSourceDeterministicFallback || len(txSpecFallback.Operations) != 1 ||
 		txSpecFallback.Operations[0].TargetName != "vm-a" {
 		t.Fatalf("expected valid parenthetical spec control deterministic fallback pass for vm-a, got tx=%+v err=%v", txSpecFallback, errSpecFallback)
+	}
+
+	oneVMOrName := []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-or-01", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}},
+	}
+	srvNameCtrl := newMockGeminiEnvelopeServer(oneVMOrName, "gemini-3.5-flash-lite-001")
+	txNameMock, errNameMock := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        `Create VM vm-or-01`,
+		TenantID:      "prod-core",
+		TenantContext: refTctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvNameCtrl.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvNameCtrl.Close()
+	if errNameMock != nil || txNameMock.EngineSource != EngineSourceGemini || len(txNameMock.Operations) != 1 ||
+		txNameMock.Operations[0].TargetName != "vm-or-01" {
+		t.Fatalf("expected vm-or-01 control Gemini E2E pass, got tx=%+v err=%v", txNameMock, errNameMock)
+	}
+
+	txNameFallback, errNameFallback := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        `Create VM vm-or-01`,
+		TenantID:      "prod-core",
+		TenantContext: refTctx,
+	}, Config{})
+	if errNameFallback != nil || txNameFallback.EngineSource != EngineSourceDeterministicFallback || len(txNameFallback.Operations) != 1 ||
+		txNameFallback.Operations[0].TargetName != "vm-or-01" {
+		t.Fatalf("expected vm-or-01 control deterministic fallback pass, got tx=%+v err=%v", txNameFallback, errNameFallback)
 	}
 }
