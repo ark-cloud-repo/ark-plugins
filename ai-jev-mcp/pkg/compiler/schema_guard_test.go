@@ -2641,3 +2641,126 @@ func TestPromptLevelDisjunctionWithInsertedAndHardSeparatorsRejected(t *testing.
 		t.Fatalf("expected numeric spec alternation control to pass, got tx=%+v err=%v", txNum, errNum)
 	}
 }
+
+func TestParentheticalAndBracketedDisjunctionRejectionWithSpecAndQuotedControls(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs:     []VPCContext{{ID: "vpc-core", Name: "vpc-core", CIDRBlock: "10.20.0.0/16"}},
+		Subnets:  []SubnetContext{{ID: "sub-app", Name: "sub-app", VPCID: "vpc-core", CIDRBlock: "10.20.1.0/24", GatewayIP: "10.20.1.1", NextFreeIP: "10.20.1.10"}},
+	}
+	twoVMOps := []TransactionOperation{
+		{
+			OperationID: "op-a",
+			Action:      ActionCreate,
+			Kind:        KindVirtualMachine,
+			TargetName:  "vm-a",
+			Spec:        map[string]any{"vcpu": 2, "memory_mib": 4096},
+		},
+		{
+			OperationID: "op-b",
+			Action:      ActionCreate,
+			Kind:        KindVirtualMachine,
+			TargetName:  "vm-b",
+			Spec:        map[string]any{"vcpu": 2, "memory_mib": 4096},
+		},
+	}
+
+	disjunctivePrompts := []string{
+		`Create VM "vm-a" (or create VM "vm-b")`,
+		`Create VM "vm-a" (alternatively, create VM "vm-b")`,
+		`Create VM "vm-a" (or instead create VM "vm-b")`,
+		`Create VM "vm-a" (otherwise create VM "vm-b")`,
+		`Create VM "vm-a" [or create VM "vm-b"]`,
+		`Create VM "vm-a" ((or create VM "vm-b"))`,
+		`Create VM "vm-a" （또는 VM "vm-b" 생성）`,
+		`Create VM "vm-a" (or create VM "vm-b", do not touch VM "vm-c")`,
+		`Create VM "vm-a" (do not touch VM "vm-c"; or create VM "vm-b")`,
+		`Create VM "vm-a" (or do not create anything)`,
+	}
+	for _, prompt := range disjunctivePrompts {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		for _, target := range []string{"vm-a", "vm-b"} {
+			if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+				{
+					OperationID: "op-single",
+					Action:      ActionCreate,
+					Kind:        KindVirtualMachine,
+					TargetName:  target,
+					Spec:        map[string]any{"vcpu": 2, "memory_mib": 4096},
+				},
+			}); err == nil {
+				t.Fatalf("%q: expected ValidateDecisionOutput to reject 1-VM draft %s", prompt, target)
+			}
+		}
+		if _, err := ValidateDecisionOutput(input, twoVMOps); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject 2-VM draft", prompt)
+		}
+		if tx, err := CompileDeterministicWithContext(input, "test"); err == nil {
+			t.Fatalf("%q: expected CompileDeterministicWithContext to fail closed, got tx=%+v", prompt, tx)
+		}
+	}
+
+	validSingleControls := []struct {
+		prompt string
+		target string
+	}{
+		{`Create VM "vm-a" (2 or 4 vCPU)`, "vm-a"},
+		{`Create VM "vm-a" (2 vCPU or 4 vCPU)`, "vm-a"},
+		{`Create VM "vm-a" (4 vCPU / 8 GiB / 50 GiB)`, "vm-a"},
+		{`Create VM "vm-a" (4 vCPU / 8 GiB RAM)`, "vm-a"},
+		{`Create VM "vm-a" (2코어 또는 4코어)`, "vm-a"},
+		{`Create VM "vm-a" (image="ubuntu:or-24.04")`, "vm-a"},
+		{`Create VM "vm-a" (node="node-alternatively-01")`, "vm-a"},
+		{`Create VM (named "or-vm")`, "or-vm"},
+	}
+	for _, tc := range validSingleControls {
+		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
+		tx, err := CompileDeterministicWithContext(input, "test")
+		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].TargetName != tc.target {
+			t.Fatalf("%q: expected deterministic compile for %q, got tx=%+v err=%v", tc.prompt, tc.target, tx, err)
+		}
+		validated, errVal := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				OperationID: "op-ctrl",
+				Action:      ActionCreate,
+				Kind:        KindVirtualMachine,
+				TargetName:  tc.target,
+				Spec:        map[string]any{"vcpu": 4, "memory_mib": 8192},
+			},
+		})
+		if errVal != nil || len(validated) != 1 || validated[0].TargetName != tc.target {
+			t.Fatalf("%q: expected ValidateDecisionOutput control %q to pass, got %+v err=%v", tc.prompt, tc.target, validated, errVal)
+		}
+	}
+
+	prohibitedGroupControls := []string{
+		`Create VM "vm-a" (do not create VM "vm-c" or VM "vm-d")`,
+		`Create VM "vm-a" [do not create VM "vm-c" or VM "vm-d"]`,
+		`Create VM "vm-a" (not VM "vm-c" or VM "vm-d")`,
+		`Create VM "vm-a" (VM "vm-c" 또는 VM "vm-d" 생성 금지)`,
+	}
+	for _, prompt := range prohibitedGroupControls {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		tx, err := CompileDeterministicWithContext(input, "test")
+		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].TargetName != "vm-a" {
+			t.Fatalf("%q: expected deterministic compile for vm-a only, got tx=%+v err=%v", prompt, tx, err)
+		}
+		validated, errVal := ValidateDecisionOutput(input, []TransactionOperation{twoVMOps[0]})
+		if errVal != nil || len(validated) != 1 {
+			t.Fatalf("%q: expected vm-a accepted, got %+v err=%v", prompt, validated, errVal)
+		}
+		for _, prohib := range []string{"vm-c", "vm-d"} {
+			if _, errProhib := ValidateDecisionOutput(input, []TransactionOperation{
+				{
+					OperationID: "op-prohib",
+					Action:      ActionCreate,
+					Kind:        KindVirtualMachine,
+					TargetName:  prohib,
+					Spec:        map[string]any{"vcpu": 2, "memory_mib": 4096},
+				},
+			}); errProhib == nil {
+				t.Fatalf("%q: expected prohibited %s rejected", prompt, prohib)
+			}
+		}
+	}
+}
