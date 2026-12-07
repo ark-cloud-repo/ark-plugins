@@ -2221,3 +2221,220 @@ func extractFirstNICIP(spec map[string]any) string {
 	}
 	return ""
 }
+
+func TestSchemaGuardAndDeterministicRejectCommaDisjunctions(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID:     "prod-core",
+		VPCs:         []VPCContext{{ID: "vpc-core", Name: "vpc-core", CIDRBlock: "10.20.0.0/16"}},
+		Subnets:      []SubnetContext{{ID: "sub-app", Name: "sub-app", VPCID: "vpc-core", CIDRBlock: "10.20.1.0/24", GatewayIP: "10.20.1.1", NextFreeIP: "10.20.1.10"}},
+		StoragePools: []StoragePoolContext{{Name: "local-path"}},
+	}
+
+	primary := `Create VM "vm-a", or create VM "vm-b"`
+	if segs := expandCreateClauseSegments(primary, tctx); len(segs) != 1 {
+		t.Fatalf("expected comma-disjunctive clause to stay unsplit, got %d segments: %#v", len(segs), segs)
+	}
+	if reqs := collectRequiredExplicitCreateTargets(primary, tctx, nil); len(reqs) != 0 {
+		t.Fatalf("expected 0 required create targets for comma-disjunctive choice, got %+v", reqs)
+	}
+	if err := validateCreateCandidate(KindVirtualMachine, "vm-a", map[string]any{"name": "vm-a"}, tctx, primary, nil); err == nil {
+		t.Fatalf("expected validateCreateCandidate to reject vm-a for %q", primary)
+	}
+	if err := validateCreateCandidate(KindVirtualMachine, "vm-b", map[string]any{"name": "vm-b"}, tctx, primary, nil); err == nil {
+		t.Fatalf("expected validateCreateCandidate to reject vm-b for %q", primary)
+	}
+	twoVMOps := []TransactionOperation{
+		{
+			OperationID: "op-1",
+			Action:      ActionCreate,
+			Kind:        KindVirtualMachine,
+			TargetName:  "vm-a",
+			Spec:        map[string]any{"vcpu": 2, "memory_mib": 4096},
+		},
+		{
+			OperationID: "op-2",
+			Action:      ActionCreate,
+			Kind:        KindVirtualMachine,
+			TargetName:  "vm-b",
+			Spec:        map[string]any{"vcpu": 2, "memory_mib": 4096},
+		},
+	}
+	if _, err := ValidateDecisionOutput(CompileInput{Prompt: primary, TenantID: "prod-core", TenantContext: tctx}, twoVMOps); err == nil {
+		t.Fatalf("expected ValidateDecisionOutput to reject 2-VM draft for %q", primary)
+	}
+	for _, singleTarget := range []string{"vm-a", "vm-b"} {
+		if _, err := ValidateDecisionOutput(CompileInput{Prompt: primary, TenantID: "prod-core", TenantContext: tctx}, []TransactionOperation{
+			{
+				OperationID: "op-1",
+				Action:      ActionCreate,
+				Kind:        KindVirtualMachine,
+				TargetName:  singleTarget,
+				Spec:        map[string]any{"vcpu": 2, "memory_mib": 4096},
+			},
+		}); err == nil {
+			t.Fatalf("expected ValidateDecisionOutput to reject single-VM draft %q for %q", singleTarget, primary)
+		}
+	}
+	if tx, err := CompileDeterministicWithContext(CompileInput{Prompt: primary, TenantID: "prod-core", TenantContext: tctx}, "test"); err == nil {
+		t.Fatalf("expected CompileDeterministicWithContext to fail closed for %q, got tx=%+v", primary, tx)
+	}
+
+	variants := []struct {
+		prompt string
+		ops    []TransactionOperation
+	}{
+		{
+			prompt: `Create VM "vm-a", or VM "vm-b"`,
+			ops:    twoVMOps,
+		},
+		{
+			prompt: `Create VM "vm-a", VM "vm-b", or create VM "vm-c"`,
+			ops: []TransactionOperation{
+				twoVMOps[0],
+				twoVMOps[1],
+				{OperationID: "op-3", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "vm-c", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096}},
+			},
+		},
+		{
+			prompt: `Create VM "vm-a" and volume "vol-b", or create VM "vm-c"`,
+			ops: []TransactionOperation{
+				twoVMOps[0],
+				{OperationID: "op-2", Action: ActionCreate, Kind: KindVolume, TargetName: "vol-b", Spec: map[string]any{"size_gib": 20}},
+				{OperationID: "op-3", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "vm-c", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096}},
+			},
+		},
+		{
+			prompt: `Create VM "vm-a", or create volume "vol-b"`,
+			ops: []TransactionOperation{
+				twoVMOps[0],
+				{OperationID: "op-2", Action: ActionCreate, Kind: KindVolume, TargetName: "vol-b", Spec: map[string]any{"size_gib": 20}},
+			},
+		},
+		{
+			prompt: `Create VM "vm-a", or a 50 GiB volume "vol-b"`,
+			ops: []TransactionOperation{
+				twoVMOps[0],
+				{OperationID: "op-2", Action: ActionCreate, Kind: KindVolume, TargetName: "vol-b", Spec: map[string]any{"size_gib": 50}},
+			},
+		},
+		{
+			prompt: `Create VM named "vm-a", or volume named "vol-b"`,
+			ops: []TransactionOperation{
+				twoVMOps[0],
+				{OperationID: "op-2", Action: ActionCreate, Kind: KindVolume, TargetName: "vol-b", Spec: map[string]any{"size_gib": 20}},
+			},
+		},
+		{
+			prompt: `Create VM "vm-a", 또는 create VM "vm-b"`,
+			ops:    twoVMOps,
+		},
+		{
+			prompt: `VM "vm-a", 혹은 VM "vm-b" 생성`,
+			ops:    twoVMOps,
+		},
+		{
+			prompt: `VM "vm-a", 아니면 볼륨 "vol-b" 생성`,
+			ops: []TransactionOperation{
+				twoVMOps[0],
+				{OperationID: "op-2", Action: ActionCreate, Kind: KindVolume, TargetName: "vol-b", Spec: map[string]any{"size_gib": 20}},
+			},
+		},
+		{
+			prompt: `Create VM "vm-a", or create a volume`,
+			ops:    twoVMOps[:1],
+		},
+	}
+
+	for _, tc := range variants {
+		if _, err := ValidateDecisionOutput(CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}, tc.ops); err == nil {
+			t.Fatalf("expected ValidateDecisionOutput to reject %q", tc.prompt)
+		}
+		if tx, err := CompileDeterministicWithContext(CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}, "test"); err == nil {
+			t.Fatalf("expected CompileDeterministicWithContext to fail closed for %q, got tx=%+v", tc.prompt, tx)
+		}
+	}
+
+	txConj, errConj := CompileDeterministicWithContext(CompileInput{
+		Prompt:        `Create VM "vm-a", and create VM "vm-b"`,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, "test")
+	if errConj != nil || len(txConj.Operations) != 2 ||
+		txConj.Operations[0].Kind != KindVirtualMachine || txConj.Operations[0].TargetName != "vm-a" ||
+		txConj.Operations[1].Kind != KindVirtualMachine || txConj.Operations[1].TargetName != "vm-b" {
+		t.Fatalf("expected conjunctive 2-VM create to pass, got tx=%+v err=%v", txConj, errConj)
+	}
+
+	txNamedMixed, errNamedMixed := CompileDeterministicWithContext(CompileInput{
+		Prompt:        `Create VM named "vm-a" and volume named "vol-b"`,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, "test")
+	if errNamedMixed != nil || len(txNamedMixed.Operations) != 2 ||
+		txNamedMixed.Operations[0].Kind != KindVirtualMachine || txNamedMixed.Operations[0].TargetName != "vm-a" ||
+		txNamedMixed.Operations[1].Kind != KindVolume || txNamedMixed.Operations[1].TargetName != "vol-b" {
+		t.Fatalf("expected conjunctive named VM+volume create to pass, got tx=%+v err=%v", txNamedMixed, errNamedMixed)
+	}
+
+	txSpecIso, errSpecIso := CompileDeterministicWithContext(CompileInput{
+		Prompt:        `Create VM "vm-a" and a 50 GiB volume "vol-b"`,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, "test")
+	if errSpecIso != nil || len(txSpecIso.Operations) != 2 ||
+		txSpecIso.Operations[0].Kind != KindVirtualMachine || txSpecIso.Operations[0].TargetName != "vm-a" || txSpecIso.Operations[0].Spec["memory_mib"] != 4096 ||
+		txSpecIso.Operations[1].Kind != KindVolume || txSpecIso.Operations[1].TargetName != "vol-b" || txSpecIso.Operations[1].Spec["size_gib"] != 50 {
+		t.Fatalf("expected conjunctive spec-isolated VM+volume create to pass, got tx=%+v err=%v", txSpecIso, errSpecIso)
+	}
+
+	txNumSpecAlt, errNumSpecAlt := CompileDeterministicWithContext(CompileInput{
+		Prompt:        `Create a 2 or 4 vcpu VM named "vm-a"`,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, "test")
+	if errNumSpecAlt != nil || len(txNumSpecAlt.Operations) != 1 ||
+		txNumSpecAlt.Operations[0].Kind != KindVirtualMachine || txNumSpecAlt.Operations[0].TargetName != "vm-a" {
+		t.Fatalf("expected numeric spec alternation prompt control to pass, got tx=%+v err=%v", txNumSpecAlt, errNumSpecAlt)
+	}
+
+	for _, negCtrlPrompt := range []string{
+		`Create VM "vm-a" and volume "vol-b"; do not create VM "vm-c" or VM "vm-d"`,
+		`Create VM "vm-a" and volume "vol-b"; VM "vm-c" 또는 VM "vm-d" 생성 금지`,
+	} {
+		txNegCtrl, errNegCtrl := CompileDeterministicWithContext(CompileInput{
+			Prompt:        negCtrlPrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if errNegCtrl != nil || len(txNegCtrl.Operations) != 2 ||
+			txNegCtrl.Operations[0].Kind != KindVirtualMachine || txNegCtrl.Operations[0].TargetName != "vm-a" ||
+			txNegCtrl.Operations[1].Kind != KindVolume || txNegCtrl.Operations[1].TargetName != "vol-b" {
+			t.Fatalf("%q: expected control with negated trailing list to pass, got tx=%+v err=%v", negCtrlPrompt, txNegCtrl, errNegCtrl)
+		}
+		for _, prohibVM := range []string{"vm-c", "vm-d"} {
+			if _, errProhib := ValidateDecisionOutput(CompileInput{
+				Prompt:        negCtrlPrompt,
+				TenantID:      "prod-core",
+				TenantContext: tctx,
+			}, []TransactionOperation{
+				{
+					OperationID: "op-prohib",
+					Action:      ActionCreate,
+					Kind:        KindVirtualMachine,
+					TargetName:  prohibVM,
+					Spec:        map[string]any{"vcpu": 2, "memory_mib": 2048},
+				},
+			}); errProhib == nil {
+				t.Fatalf("%q: expected prohibited target %s to be rejected by ValidateDecisionOutput", negCtrlPrompt, prohibVM)
+			}
+		}
+	}
+	txNegSingle, errNegSingle := CompileDeterministicWithContext(CompileInput{
+		Prompt:        `Create VM "vm-a", do not create VM "vm-c" or VM "vm-d"`,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, "test")
+	if errNegSingle != nil || len(txNegSingle.Operations) != 1 || txNegSingle.Operations[0].TargetName != "vm-a" {
+		t.Fatalf("expected comma-separated single-target negated control to pass, got tx=%+v err=%v", txNegSingle, errNegSingle)
+	}
+}
