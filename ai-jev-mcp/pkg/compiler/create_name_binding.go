@@ -383,20 +383,25 @@ type createRequiredTarget struct {
 	target string
 }
 
-func maskCreateKindScan(text string, tctx *TenantContext) string {
+func maskCreateKindScanWithFill(text string, tctx *TenantContext, fill byte) string {
+	fillStr := func(n int) string {
+		return strings.Repeat(string(fill), n)
+	}
 	cur := replaceAllRegexIndexFunc(reCreateNamed, text, func(start int, full string, _ []string) string {
 		if strings.HasSuffix(strings.TrimSpace(strings.ToLower(text[:start])), "same") {
 			return full
 		}
-		return strings.Repeat(" ", len(full))
+		return fillStr(len(full))
 	})
 	cur = reNamedKO.ReplaceAllStringFunc(cur, func(m string) string {
-		return strings.Repeat(" ", len(m))
+		return fillStr(len(m))
 	})
 	cur = reNamedKORa.ReplaceAllStringFunc(cur, func(m string) string {
-		return strings.Repeat(" ", len(m))
+		return fillStr(len(m))
 	})
-	cur = maskQuotedSpans(cur)
+	cur = reQuotedSpan.ReplaceAllStringFunc(cur, func(m string) string {
+		return fillStr(len(m))
+	})
 	if tctx == nil {
 		return cur
 	}
@@ -414,7 +419,7 @@ func maskCreateKindScan(text string, tctx *TenantContext) string {
 			if (start > 0 && isIdentCharByte(cur[start-1])) || (end < len(cur) && isIdentCharByte(cur[end])) {
 				return full
 			}
-			return strings.Repeat(" ", len(full))
+			return fillStr(len(full))
 		})
 	}
 	for _, w := range tctx.Workloads {
@@ -434,6 +439,10 @@ func maskCreateKindScan(text string, tctx *TenantContext) string {
 		maskIdent(vol.ID)
 	}
 	return cur
+}
+
+func maskCreateKindScan(text string, tctx *TenantContext) string {
+	return maskCreateKindScanWithFill(text, tctx, ' ')
 }
 
 func isIdentCharByte(b byte) bool {
@@ -464,7 +473,7 @@ func expandCreateClauseSegments(aff string, tctx *TenantContext) []string {
 	if trimmedAff == "" || detectActionWithContext(trimmedAff, tctx) != ActionCreate {
 		return []string{aff}
 	}
-	masked := maskCreateKindScan(aff, tctx)
+	masked := maskCreateKindScanWithFill(aff, tctx, '#')
 	rawMatches := reCreateSplitCoord.FindAllStringIndex(masked, -1)
 	var splitLocs [][]int
 	for _, loc := range rawMatches {
