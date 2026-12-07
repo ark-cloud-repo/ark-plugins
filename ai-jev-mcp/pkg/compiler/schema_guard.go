@@ -68,6 +68,26 @@ func ValidateDecisionOutput(input CompileInput, ops []TransactionOperation) ([]T
 		})
 	}
 
+	if strings.TrimSpace(input.Prompt) != "" {
+		required := collectRequiredExplicitCreateTargets(input.Prompt, input.TenantContext, batchNetworks)
+		for _, req := range required {
+			matched := false
+			for _, op := range validated {
+				if op.Action != ActionCreate || op.Kind != req.kind {
+					continue
+				}
+				matchers := collectCreateTargetMatchers(op.Kind, op.TargetName, op.Spec)
+				if matchesAnyTargetName([]string{req.target}, matchers) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return nil, fmt.Errorf("decision omitted explicitly requested create %s %q from prompt", req.kind, req.target)
+			}
+		}
+	}
+
 	return validated, nil
 }
 
