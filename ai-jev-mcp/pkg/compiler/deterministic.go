@@ -182,7 +182,8 @@ func compileClauseOpsWithContext(
 		if len(explicitNames) > 0 {
 			targets = explicitNames
 		} else {
-			targets = []string{detectTargetName(cleanedClause, kind, startIndex)}
+			sanitizedTargetClause := sanitizeCreateNameScan(cleanedClause, kind, tctx, extraClauseSubnets)
+			targets = []string{detectTargetName(sanitizedTargetClause, kind, startIndex)}
 		}
 	} else {
 		target := detectTargetName(cleanedClause, kind, startIndex)
@@ -324,7 +325,10 @@ func detectTargetName(clause, kind string, index int) string {
 		}
 	}
 	for _, match := range reKorTarget.FindAllString(strings.ToLower(clause), -1) {
-		if isStopToken(match) || isSpecToken(match) {
+		if isStopToken(match) || isSpecToken(match) || isDisallowedCreateTargetToken(match) || isGenericPreKindModifier(match) {
+			continue
+		}
+		if _, kExp, kWl := parseKindNoun(match); kExp || kWl {
 			continue
 		}
 		if reDNS1123Name.MatchString(match) {
