@@ -19,6 +19,12 @@ var (
 	rePrepBoundaryEN      = regexp.MustCompile(`(?i)\b(?:in|on|at|to|from|for|with|using|under|before|after|like|referencing|referring|based|modeled|cloned|copied|hosting|serving|supporting|intended|dedicated|attached|assigned|except|without)\b`)
 	rePrepBoundaryKO      = regexp.MustCompile(`(?:참고|기반|복제|모방|제외|대신|말고|위한|전용|(?:\s|[a-z0-9_-])용(?:\s|$|[.,;]))`)
 	reProhibObjKind       = regexp.MustCompile(`(?i)\b(?:vpc|subnet|volume|disk|pvc|storage|floating[\s-]+ip|fip|pod|container|function|vm|virtual[\s-]+machine|instance|workload)\s+([a-z0-9][a-z0-9_-]*)\b|(?:vpc|서브넷|볼륨|디스크|공인\s*ip|플로팅|파드|컨테이너|vm|가상머신|인스턴스|워크로드)\s+([a-z0-9][a-z0-9_-]*)|([a-z0-9][a-z0-9_-]*)\s*(?:은|는|을|를|도)\s*(?:생성|만들|추가|배포|삭제|제거|건드리|변경|수정)`)
+	reNamedKO             = regexp.MustCompile(`이름(?:이|은|을|를)?\s+([a-z0-9][a-z0-9._-]*)`)
+	reIDBeforeKind        = regexp.MustCompile(`(?i)(?:^|[\s,(])([a-z0-9][a-z0-9._-]*)(?:의)?\s+(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage|공인\s*ip|플로팅(?:\s*ip)?|가상머신|인스턴스|워크로드|파드|컨테이너|서브넷|볼륨|디스크)(?:[\s.,;)'"]|은|는|을|를|이|가|와|과|랑|만|도|하나|$)`)
+	reCreateVerbDirectEN  = regexp.MustCompile(`(?i)\b(?:create|provision|launch|deploy|add|make|spin\s+up|boot|allocate|request|issue|new)\s+(?:(?:new|single|another)\s+)?([a-z0-9][a-z0-9._-]*)(?:\s|$|[.,;])`)
+	reCreateVerbDirectKO  = regexp.MustCompile(`(?i)(?:^|\s)([a-z0-9][a-z0-9._-]*)(?:을|를|은|는|이|가)?\s+(?:하나\s+)?(?:생성|만들|추가|배포|구축|설치|할당|발급)`)
+	reCreateQualifierKV   = regexp.MustCompile(`(?i)\b(?:image|image_ref|node|node_name|pool|storage_pool|gpu|gpu_profile|cidr|cidr_block|gateway|gateway_ip|vlan|vlan_id|mtu|access_mode|subnet_id|vpc_id|ip|ip_address)\s*(?:=|:|\s)\s*[a-z0-9][a-z0-9._:/-]*`)
+	reCreateSpecUnitToken = regexp.MustCompile(`(?i)^\d+(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|g|m|ghz|mhz)?$`)
 )
 
 func ValidateDecisionOutput(input CompileInput, ops []TransactionOperation) ([]TransactionOperation, error) {
@@ -226,13 +232,13 @@ func validateCreateCandidate(
 		return fmt.Errorf("create %s %q is not confirmed by any affirmative create intent in prompt", kind, target)
 	}
 	matchers := collectCreateTargetMatchers(kind, target, raw)
-	if isCreateTargetExplicitlyProhibited(prompt, matchers, tctx) {
+	if isCreateTargetExplicitlyProhibited(prompt, kind, matchers, tctx) {
 		return fmt.Errorf("create %s %q is prohibited in prompt", kind, target)
 	}
 	if isKindGloballyProhibitedForCreate(prompt, kind, tctx) {
 		return fmt.Errorf("create %s %q is prohibited in prompt", kind, target)
 	}
-	prohibited := isTargetProhibitedInPrompt(prompt, matchers, tctx)
+	prohibited := isTargetProhibitedInPrompt(prompt, kind, matchers, tctx)
 	extraProhibited := collectPromptProhibitedMatchers(prompt, matchers, tctx)
 
 	hasMatchingClause := false
@@ -256,11 +262,27 @@ func validateCreateCandidate(
 		if !clauseSupportsCreateKindBound(core, kind, tctx) {
 			continue
 		}
+		explicitNames := extractCreateDirectTargetNames(core, kind, tctx, extraSubnets)
+		if len(explicitNames) > 0 {
+			matched := matchesAnyTargetName(explicitNames, matchers)
+			if !matched && kind == KindFloatingIP {
+				matched = clauseMentionsAnyMatcher(core, matchers)
+			}
+			if matched {
+				hasMatchingClause = true
+				targetExplicitlyAffirmed = true
+			} else if kind != KindFloatingIP && clauseMentionsAnyMatcher(aff, matchers) {
+				mentionedOnlyInStrippedRef = true
+			}
+			continue
+		}
+		if kind != KindFloatingIP && clauseMentionsAnyMatcher(aff, matchers) && !clauseMentionsAnyMatcher(core, matchers) {
+			mentionedOnlyInStrippedRef = true
+			continue
+		}
 		hasMatchingClause = true
 		if clauseMentionsAnyMatcher(core, matchers) {
 			targetExplicitlyAffirmed = true
-		} else if kind != KindFloatingIP && clauseMentionsAnyMatcher(aff, matchers) {
-			mentionedOnlyInStrippedRef = true
 		}
 	}
 	if !hasMatchingClause {
@@ -309,18 +331,23 @@ func segmentProhibitsCreate(seg string, tctx *TenantContext) bool {
 	return !hasDeleteAction(seg, tctx) && !hasUpdateAction(seg, tctx)
 }
 
-func isCreateTargetExplicitlyProhibited(prompt string, matchers []string, tctx *TenantContext) bool {
+func isCreateTargetExplicitlyProhibited(prompt, kind string, matchers []string, tctx *TenantContext) bool {
 	if len(matchers) == 0 {
 		return false
 	}
 	return forEachProhibitedPromptSegment(prompt, tctx, func(seg string) bool {
-		return segmentProhibitsCreate(seg, tctx) && clauseMentionsAnyMatcher(seg, matchers)
+		return segmentProhibitsCreate(seg, tctx) && prohibitedSegmentAppliesToCreateCandidate(seg, kind, matchers, tctx)
 	})
 }
 
 func segmentMentionsExplicitResourceID(seg string, tctx *TenantContext) bool {
-	if reResourceNounID.MatchString(seg) || reNamed.MatchString(seg) {
+	if reResourceNounID.MatchString(seg) || reNamed.MatchString(seg) || reNamedKO.MatchString(seg) {
 		return true
+	}
+	for _, m := range reIDBeforeKind.FindAllStringSubmatch(seg, -1) {
+		if len(m) >= 2 && hasExplicitIdentifierMarker(m[1]) && !isDisallowedCreateTargetToken(m[1]) {
+			return true
+		}
 	}
 	if tctx != nil {
 		for _, w := range tctx.Workloads {
@@ -588,13 +615,300 @@ func isSegmentProhibited(seg string, tctx *TenantContext) bool {
 		hasTrailingClauseFinalProhibition(seg, tctx)
 }
 
-func isTargetProhibitedInPrompt(prompt string, matchers []string, tctx *TenantContext) bool {
+func isTargetProhibitedInPrompt(prompt, kind string, matchers []string, tctx *TenantContext) bool {
 	if len(matchers) == 0 {
 		return false
 	}
 	return forEachProhibitedPromptSegment(prompt, tctx, func(seg string) bool {
-		return clauseMentionsAnyMatcher(seg, matchers)
+		return prohibitedSegmentAppliesToCreateCandidate(seg, kind, matchers, tctx)
 	})
+}
+
+func stripCreateProhibitionModifiers(seg, candidateKind string, tctx *TenantContext) string {
+	cur := reCreateExplicitRefEN.ReplaceAllString(seg, " ")
+	cur = replaceAllStringSubmatchFunc(reCreateFromRefEN, cur, func(full string, subs []string) string {
+		if strings.Contains(full, ":") {
+			return full
+		}
+		tok := strings.ToLower(strings.TrimSpace(subs[2]))
+		if subs[1] != "" || (tctx != nil && len(matchingResourceKinds(tctx, tok)) > 0) {
+			return " "
+		}
+		return full
+	})
+	if candidateKind != KindFloatingIP {
+		cur = replaceAllRegexIndexFunc(reCreatePurposeEN, cur, func(start int, full string, subs []string) string {
+			tok := strings.ToLower(strings.TrimSpace(subs[2]))
+			prefixHasExplicitRes := reResourceNounID.MatchString(cur[:start]) || reNamed.MatchString(cur[:start])
+			if subs[1] != "" || (tctx != nil && len(matchingResourceKinds(tctx, tok)) > 0) || (prefixHasExplicitRes && !isStopToken(tok) && !isSpecToken(tok)) {
+				return " "
+			}
+			return full
+		})
+	}
+	cur = reCreateRefKO.ReplaceAllString(cur, " ")
+	cur = replaceAllStringSubmatchFunc(reCreateModKO, cur, func(full string, subs []string) string {
+		tok := strings.ToLower(strings.TrimSpace(subs[2]))
+		mod := subs[3]
+		isPurePurpose := mod == "위한" || mod == "전용" || mod == "용"
+		if isPurePurpose && candidateKind == KindFloatingIP {
+			return full
+		}
+		if !isPurePurpose || subs[1] != "" || (tctx != nil && len(matchingResourceKinds(tctx, tok)) > 0) || reResourceNounID.MatchString(cur) {
+			return " "
+		}
+		return full
+	})
+	return strings.Join(strings.Fields(cur), " ")
+}
+
+func extractExplicitKindsInSegment(seg string, tctx *TenantContext) map[string]bool {
+	kinds := make(map[string]bool)
+	scan := strings.ToLower(maskNamedAndContextResourceNouns(seg, tctx))
+	for _, km := range reCreateKindNoun.FindAllString(scan, -1) {
+		if parsed, exp, wl := parseKindNoun(km); exp || wl {
+			kinds[parsed] = true
+		}
+	}
+	return kinds
+}
+
+func prohibitedSegmentAppliesToCreateCandidate(seg, kind string, matchers []string, tctx *TenantContext) bool {
+	segCore := stripCreateProhibitionModifiers(seg, kind, tctx)
+	if !clauseMentionsAnyMatcher(segCore, matchers) {
+		return false
+	}
+	segKinds := extractExplicitKindsInSegment(segCore, tctx)
+	if len(segKinds) == 0 {
+		return true
+	}
+	if !segKinds[kind] {
+		return false
+	}
+	if len(segKinds) == 1 {
+		return true
+	}
+	kindTargets := extractCreateDirectTargetNames(segCore, kind, tctx, nil)
+	if matchesAnyTargetName(kindTargets, matchers) {
+		return true
+	}
+	if len(kindTargets) > 0 {
+		for otherKind := range segKinds {
+			if otherKind == kind {
+				continue
+			}
+			otherTargets := extractCreateDirectTargetNames(segCore, otherKind, tctx, nil)
+			if matchesAnyTargetName(otherTargets, matchers) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func hasExplicitIdentifierMarker(tok string) bool {
+	return strings.ContainsAny(tok, "-_0123456789")
+}
+
+func isDisallowedCreateTargetToken(tok string) bool {
+	low := strings.ToLower(strings.TrimSpace(tok))
+	if low == "" || isDisallowedDeleteTargetToken(low) || reCreateSpecUnitToken.MatchString(low) {
+		return true
+	}
+	switch low {
+	case "new", "one", "single", "another", "extra", "more", "some", "same", "only",
+		"like", "based", "referencing", "clone", "copy", "example", "template",
+		"하나", "신규", "새", "새로", "같은", "기본", "생성", "만들", "만들어", "해줘", "주세요":
+		return true
+	default:
+		return false
+	}
+}
+
+func trimCreateTokenSuffix(raw string) string {
+	tok := strings.TrimSpace(strings.Trim(raw, `"'`+"`"+`.,;:()[]{}`))
+	low := strings.ToLower(tok)
+	for _, suf := range []string{"'s", "이란", "라는", "으로", "에서", "을", "를", "은", "는", "이", "가", "와", "과", "랑", "만", "도", "의", "로", "에"} {
+		if strings.HasSuffix(low, suf) && len(low) > len(suf) {
+			return low[:len(low)-len(suf)]
+		}
+	}
+	return low
+}
+
+func sanitizeCreateNameScan(core, kind string, tctx *TenantContext, extraSubnets []string) string {
+	scan := reCreateQualifierKV.ReplaceAllString(core, " ")
+	scan = reIP.ReplaceAllString(scan, " ")
+	fields := strings.Fields(scan)
+	for i, f := range fields {
+		if strings.Contains(f, ":") || strings.Contains(f, "/") {
+			fields[i] = " "
+		}
+	}
+	scan = strings.Join(fields, " ")
+	if kind != KindSubnet && kind != KindVPC {
+		scan = stripDestinationSubnetPhrases(scan, tctx, extraSubnets)
+	}
+	return scan
+}
+
+func closestPrecedingKindInPrefix(prefix string, tctx *TenantContext) string {
+	low := strings.ToLower(maskNamedAndContextResourceNouns(prefix, tctx))
+	matches := reCreateKindNoun.FindAllString(low, -1)
+	if len(matches) == 0 {
+		return ""
+	}
+	if parsed, exp, wl := parseKindNoun(matches[len(matches)-1]); exp || wl {
+		return parsed
+	}
+	return ""
+}
+
+func extractCreateDirectTargetNames(core, kind string, tctx *TenantContext, extraSubnets []string) []string {
+	scan := sanitizeCreateNameScan(core, kind, tctx, extraSubnets)
+	segKinds := extractExplicitKindsInSegment(scan, tctx)
+	var out []string
+	seen := make(map[string]bool)
+	addName := func(raw string) {
+		tok := trimCreateTokenSuffix(raw)
+		if tok == "" || isDisallowedCreateTargetToken(tok) || !reDNS1123Name.MatchString(tok) {
+			return
+		}
+		if _, exp, wl := parseKindNoun(tok); exp || wl {
+			return
+		}
+		if !seen[tok] {
+			seen[tok] = true
+			out = append(out, tok)
+		}
+	}
+
+	for _, loc := range reNamed.FindAllStringSubmatchIndex(scan, -1) {
+		if len(loc) < 4 {
+			continue
+		}
+		precKind := closestPrecedingKindInPrefix(scan[:loc[0]], tctx)
+		if precKind == kind || (precKind == "" && len(segKinds) <= 1) {
+			addName(scan[loc[2]:loc[3]])
+		}
+	}
+	for _, loc := range reNamedKO.FindAllStringSubmatchIndex(scan, -1) {
+		if len(loc) < 4 {
+			continue
+		}
+		precKind := closestPrecedingKindInPrefix(scan[:loc[0]], tctx)
+		if precKind == kind || (precKind == "" && len(segKinds) <= 1) {
+			addName(scan[loc[2]:loc[3]])
+		}
+	}
+
+	otherKindClaims := make(map[string]bool)
+	for _, loc := range reCreateKindNoun.FindAllStringIndex(scan, -1) {
+		nounKind, exp, wl := parseKindNoun(scan[loc[0]:loc[1]])
+		if !exp && !wl {
+			continue
+		}
+		after := strings.TrimLeft(scan[loc[1]:], " \t:")
+		tokIdx := 0
+		for len(after) > 0 {
+			if tokIdx > 0 {
+				trimmed := strings.TrimSpace(after)
+				switch {
+				case strings.HasPrefix(trimmed, ","):
+					after = strings.TrimSpace(trimmed[1:])
+				case strings.HasPrefix(strings.ToLower(trimmed), "and "):
+					after = strings.TrimSpace(trimmed[4:])
+				case strings.HasPrefix(trimmed, "및 "):
+					after = strings.TrimSpace(trimmed[len("및 "):])
+				default:
+					after = ""
+				}
+				if after == "" {
+					break
+				}
+			}
+			wordEnd := strings.IndexAny(after, " \t,;.")
+			var word string
+			if wordEnd < 0 {
+				word = after
+				after = ""
+			} else {
+				word = after[:wordEnd]
+				after = after[wordEnd:]
+			}
+			tok := trimCreateTokenSuffix(word)
+			if tok == "" || isDisallowedCreateTargetToken(tok) || !reDNS1123Name.MatchString(tok) {
+				break
+			}
+			if _, kExp, kWl := parseKindNoun(tok); kExp || kWl {
+				break
+			}
+			if nounKind == kind {
+				addName(tok)
+			} else {
+				otherKindClaims[tok] = true
+			}
+			tokIdx++
+		}
+	}
+
+	for _, m := range reIDBeforeKind.FindAllStringSubmatch(scan, -1) {
+		if len(m) < 3 {
+			continue
+		}
+		tok := trimCreateTokenSuffix(m[1])
+		nounKind, exp, wl := parseKindNoun(m[2])
+		if (!exp && !wl) || !hasExplicitIdentifierMarker(tok) || isDisallowedCreateTargetToken(tok) {
+			continue
+		}
+		if nounKind == kind {
+			addName(tok)
+		} else {
+			otherKindClaims[tok] = true
+		}
+	}
+
+	if len(out) == 0 {
+		for _, loc := range reCreateVerbDirectEN.FindAllStringSubmatchIndex(scan, -1) {
+			if len(loc) < 4 {
+				continue
+			}
+			tok := trimCreateTokenSuffix(scan[loc[2]:loc[3]])
+			rest := strings.TrimSpace(scan[loc[3]:])
+			if rest != "" {
+				if firstRest := strings.Fields(rest); len(firstRest) > 0 {
+					if _, kExp, kWl := parseKindNoun(trimCreateTokenSuffix(firstRest[0])); kExp || kWl {
+						continue
+					}
+				}
+			}
+			if !otherKindClaims[tok] {
+				addName(tok)
+			}
+		}
+		for _, loc := range reCreateVerbDirectKO.FindAllStringSubmatchIndex(scan, -1) {
+			if len(loc) < 4 {
+				continue
+			}
+			tok := trimCreateTokenSuffix(scan[loc[2]:loc[3]])
+			if !otherKindClaims[tok] {
+				addName(tok)
+			}
+		}
+	}
+
+	return out
+}
+
+func matchesAnyTargetName(names, matchers []string) bool {
+	for _, n := range names {
+		for _, m := range matchers {
+			if strings.EqualFold(strings.TrimSpace(n), strings.TrimSpace(m)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func validateDeleteCandidate(
