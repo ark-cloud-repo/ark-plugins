@@ -410,7 +410,6 @@ func ghostTargetName(kind string, index int) string {
 	return fmt.Sprintf("ghost-%s-%02d", prefix, index)
 }
 
-
 func buildContextSpec(
 	clause string,
 	fullLower string,
