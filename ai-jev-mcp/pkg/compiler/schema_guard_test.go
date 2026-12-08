@@ -1784,7 +1784,7 @@ func TestSchemaGuardDirectCreateTargetBindingAndKindScopedProhibitions(t *testin
 			Action:     ActionCreate,
 			Kind:       KindVirtualMachine,
 			TargetName: "ghost-vm-01",
-			Spec:       map[string]any{"vcpu": 4, "memory_mib": 8192},
+			Spec:       map[string]any{"vcpu": 4, "memory_mib": 8192, "image_ref": "ubuntu:24.04"},
 		},
 	}); err != nil || len(ops) != 1 || ops[0].TargetName != "ghost-vm-01" {
 		t.Fatalf("expected unnamed CREATE VM ghost-vm-01 with quoted image/subnet to pass, got ops=%+v err=%v", ops, err)
@@ -1929,7 +1929,7 @@ func TestValidateAndCompileCreateDisjunctionMultiTargetAndCurlyQuotes(t *testing
 				Action:     ActionCreate,
 				Kind:       KindVirtualMachine,
 				TargetName: "ghost-vm-01",
-				Spec:       map[string]any{"vcpu": 4, "memory_mib": 8192},
+				Spec:       map[string]any{"vcpu": 4, "memory_mib": 8192, "image_ref": "ubuntu:24.04"},
 			},
 		})
 		if err != nil || len(ops) != 1 || ops[0].TargetName != "ghost-vm-01" {
@@ -2725,23 +2725,24 @@ func TestParentheticalAndBracketedDisjunctionRejectionWithSpecAndQuotedControls(
 	}
 
 	validSingleControls := []struct {
-		prompt string
-		target string
+		prompt   string
+		target   string
+		imageRef string
 	}{
-		{`Create VM "vm-a" (2 or 4 vCPU)`, "vm-a"},
-		{`Create VM "vm-a" (2 vCPU or 4 vCPU)`, "vm-a"},
-		{`Create VM "vm-a" (4 vCPU / 8 GiB / 50 GiB)`, "vm-a"},
-		{`Create VM "vm-a" (4 vCPU / 8 GiB RAM)`, "vm-a"},
-		{`Create VM "vm-a" (2코어 또는 4코어)`, "vm-a"},
-		{`Create VM "vm-a" (image="ubuntu:or-24.04")`, "vm-a"},
-		{`Create VM "vm-a" (node="node-alternatively-01")`, "vm-a"},
-		{`Create VM (named "or-vm")`, "or-vm"},
-		{`Create VM vm-or-01`, "vm-or-01"},
-		{`Create VM or-vm`, "or-vm"},
-		{`Create VM "vm-a" with image ghcr.io/ark/ubuntu:24.04`, "vm-a"},
-		{`Create VM "vm-a" with image ghcr.io/or/ubuntu:24.04`, "vm-a"},
-		{`Create VM "vm-a" with image ghcr.io/or/ubuntu`, "vm-a"},
-		{`Create VM "vm-a" with image ark/or:24.04`, "vm-a"},
+		{`Create VM "vm-a" (2 or 4 vCPU)`, "vm-a", ""},
+		{`Create VM "vm-a" (2 vCPU or 4 vCPU)`, "vm-a", ""},
+		{`Create VM "vm-a" (4 vCPU / 8 GiB / 50 GiB)`, "vm-a", ""},
+		{`Create VM "vm-a" (4 vCPU / 8 GiB RAM)`, "vm-a", ""},
+		{`Create VM "vm-a" (2코어 또는 4코어)`, "vm-a", ""},
+		{`Create VM "vm-a" (image="ubuntu:or-24.04")`, "vm-a", "ubuntu:or-24.04"},
+		{`Create VM "vm-a" (node="node-alternatively-01")`, "vm-a", ""},
+		{`Create VM (named "or-vm")`, "or-vm", ""},
+		{`Create VM vm-or-01`, "vm-or-01", ""},
+		{`Create VM or-vm`, "or-vm", ""},
+		{`Create VM "vm-a" with image ghcr.io/ark/ubuntu:24.04`, "vm-a", "ghcr.io/ark/ubuntu:24.04"},
+		{`Create VM "vm-a" with image ghcr.io/or/ubuntu:24.04`, "vm-a", "ghcr.io/or/ubuntu:24.04"},
+		{`Create VM "vm-a" with image ghcr.io/or/ubuntu`, "vm-a", "ghcr.io/or/ubuntu"},
+		{`Create VM "vm-a" with image ark/or:24.04`, "vm-a", "ark/or:24.04"},
 	}
 	for _, tc := range validSingleControls {
 		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
@@ -2749,13 +2750,17 @@ func TestParentheticalAndBracketedDisjunctionRejectionWithSpecAndQuotedControls(
 		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].TargetName != tc.target {
 			t.Fatalf("%q: expected deterministic compile for %q, got tx=%+v err=%v", tc.prompt, tc.target, tx, err)
 		}
+		ctrlSpec := map[string]any{"vcpu": 4, "memory_mib": 8192}
+		if tc.imageRef != "" {
+			ctrlSpec["image_ref"] = tc.imageRef
+		}
 		validated, errVal := ValidateDecisionOutput(input, []TransactionOperation{
 			{
 				OperationID: "op-ctrl",
 				Action:      ActionCreate,
 				Kind:        KindVirtualMachine,
 				TargetName:  tc.target,
-				Spec:        map[string]any{"vcpu": 4, "memory_mib": 8192},
+				Spec:        ctrlSpec,
 			},
 		})
 		if errVal != nil || len(validated) != 1 || validated[0].TargetName != tc.target {
@@ -2839,18 +2844,23 @@ func TestParentheticalAndBracketedDisjunctionRejectionWithSpecAndQuotedControls(
 	}
 
 	untaggedImageAndPrefixedControls := []struct {
-		prompt string
-		target string
+		prompt   string
+		target   string
+		imageRef string
 	}{
-		{`Create VM "vm-a" with image bitnami/nginx`, "vm-a"},
-		{`Create VM "vm-a" with image library/ubuntu`, "vm-a"},
-		{`Create VM "vm-a" (image=bitnami/nginx)`, "vm-a"},
-		{`Create VM "vm-a" (image_ref: library/ubuntu)`, "vm-a"},
-		{`bitnami/nginx 이미지로 VM "vm-a" 생성`, "vm-a"},
-		{`Create VM "vm-a" with image bitnami/or`, "vm-a"},
-		{`Create VM "vm-a" with 2 or 4 vCPU / 8 GiB RAM`, "vm-a"},
-		{`Create VM "vm-a" (vcpu 2 or 4)`, "vm-a"},
-		{`Create VM "vm-a" (vcpu=2/4)`, "vm-a"},
+		{`Create VM "vm-a" with image bitnami/nginx`, "vm-a", "bitnami/nginx"},
+		{`Create VM "vm-a" with image library/ubuntu`, "vm-a", "library/ubuntu"},
+		{`Create VM "vm-a" (image=bitnami/nginx)`, "vm-a", "bitnami/nginx"},
+		{`Create VM "vm-a" (image_ref: library/ubuntu)`, "vm-a", "library/ubuntu"},
+		{`bitnami/nginx 이미지로 VM "vm-a" 생성`, "vm-a", "bitnami/nginx"},
+		{`Create VM "vm-a" with image bitnami/or`, "vm-a", "bitnami/or"},
+		{`Create VM "vm-a" with 2 or 4 vCPU / 8 GiB RAM`, "vm-a", ""},
+		{`Create VM "vm-a" (vcpu 2 or 4)`, "vm-a", ""},
+		{`Create VM "vm-a" (vcpu=2/4)`, "vm-a", ""},
+		{`Create VM "vm-a" with image first.example/second`, "vm-a", "first.example/second"},
+		{`Create VM "vm-a" with image ghcr.io/acme/image:latest`, "vm-a", "ghcr.io/acme/image:latest"},
+		{`Create VM image`, "image", ""},
+		{`Create VM "image"`, "image", ""},
 	}
 	for _, tc := range untaggedImageAndPrefixedControls {
 		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
@@ -2858,17 +2868,90 @@ func TestParentheticalAndBracketedDisjunctionRejectionWithSpecAndQuotedControls(
 		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].TargetName != tc.target {
 			t.Fatalf("%q: expected deterministic compile for %q, got tx=%+v err=%v", tc.prompt, tc.target, tx, err)
 		}
+		if tc.imageRef != "" && tx.Operations[0].Spec["image_ref"] != tc.imageRef {
+			t.Fatalf("%q: expected deterministic image_ref %q, got %+v", tc.prompt, tc.imageRef, tx.Operations[0].Spec)
+		}
+		if tc.target == "image" && tx.Operations[0].Spec["image_ref"] != "ubuntu-24.04-cloudimg" {
+			t.Fatalf("%q: expected default image_ref for VM named image, got %+v", tc.prompt, tx.Operations[0].Spec)
+		}
+		ctrlSpec := map[string]any{"vcpu": 4, "memory_mib": 8192}
+		if tc.imageRef != "" {
+			ctrlSpec["image_ref"] = tc.imageRef
+		}
 		validated, errVal := ValidateDecisionOutput(input, []TransactionOperation{
 			{
 				OperationID: "op-untagged-ctrl",
 				Action:      ActionCreate,
 				Kind:        KindVirtualMachine,
 				TargetName:  tc.target,
-				Spec:        map[string]any{"vcpu": 4, "memory_mib": 8192},
+				Spec:        ctrlSpec,
 			},
 		})
 		if errVal != nil || len(validated) != 1 || validated[0].TargetName != tc.target {
 			t.Fatalf("%q: expected ValidateDecisionOutput control %q to pass, got %+v err=%v", tc.prompt, tc.target, validated, errVal)
 		}
+		if tc.imageRef != "" && validated[0].Spec["image_ref"] != tc.imageRef {
+			t.Fatalf("%q: expected validated image_ref %q, got %+v", tc.prompt, tc.imageRef, validated[0].Spec)
+		}
+		if tc.target == "image" && validated[0].Spec["image_ref"] != "ubuntu-24.04-cloudimg" {
+			t.Fatalf("%q: expected validated default image_ref for VM named image, got %+v", tc.prompt, validated[0].Spec)
+		}
+	}
+
+	unmarkedRegistryTargetDisjunctions := []struct {
+		prompt     string
+		candidates []string
+	}{
+		{`Create VM localhost/second`, []string{"localhost", "second", "ghost-vm-01"}},
+		{`Create VM first.example/second`, []string{"first", "second", "ghost-vm-01"}},
+		{`Create VM localhost:5000/second`, []string{"localhost", "second", "ghost-vm-01"}},
+		{`Create VM first/second:latest`, []string{"first", "second", "ghost-vm-01"}},
+	}
+	for _, tc := range unmarkedRegistryTargetDisjunctions {
+		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
+		for _, cand := range tc.candidates {
+			if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+				{
+					OperationID: "op-reg-disj",
+					Action:      ActionCreate,
+					Kind:        KindVirtualMachine,
+					TargetName:  cand,
+					Spec:        map[string]any{"vcpu": 2, "memory_mib": 4096},
+				},
+			}); err == nil {
+				t.Fatalf("%q: expected ValidateDecisionOutput to reject %q", tc.prompt, cand)
+			}
+		}
+		if tx, err := CompileDeterministicWithContext(input, "test"); err == nil {
+			t.Fatalf("%q: expected CompileDeterministicWithContext to fail closed, got tx=%+v", tc.prompt, tx)
+		}
+	}
+
+	explicitCreateImgInput := CompileInput{
+		Prompt:        `Create VM "vm-a" with image bitnami/nginx`,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}
+	if _, err := ValidateDecisionOutput(explicitCreateImgInput, []TransactionOperation{
+		{
+			OperationID: "op-omit-img",
+			Action:      ActionCreate,
+			Kind:        KindVirtualMachine,
+			TargetName:  "vm-a",
+			Spec:        map[string]any{"vcpu": 2, "memory_mib": 4096},
+		},
+	}); err == nil {
+		t.Fatal("expected ValidateDecisionOutput to reject omitted image_ref when prompt specifies bitnami/nginx")
+	}
+	if _, err := ValidateDecisionOutput(explicitCreateImgInput, []TransactionOperation{
+		{
+			OperationID: "op-wrong-img",
+			Action:      ActionCreate,
+			Kind:        KindVirtualMachine,
+			TargetName:  "vm-a",
+			Spec:        map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"},
+		},
+	}); err == nil {
+		t.Fatal("expected ValidateDecisionOutput to reject mismatched image_ref library/ubuntu when prompt specifies bitnami/nginx")
 	}
 }
