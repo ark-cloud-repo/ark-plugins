@@ -841,6 +841,9 @@ func TestGeminiClientRejectsInsertedAndSemicolonDisjunctions(t *testing.T) {
 	oneVMA := []map[string]any{
 		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 4, "memory_mib": 8192}},
 	}
+	oneVMBClient := []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-b", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}},
+	}
 	for _, parenDisj := range []string{
 		`Create VM "vm-a" (or create VM "vm-b")`,
 		`Create VM "vm-a" (alternatively, create VM "vm-b")`,
@@ -852,21 +855,24 @@ func TestGeminiClientRejectsInsertedAndSemicolonDisjunctions(t *testing.T) {
 		`Create VM "vm-a" | create VM "vm-b"`,
 		`Create VM "vm-a" /create VM "vm-b"`,
 		`Create VM "vm-a" {또는 VM "vm-b" 생성}`,
+		`Create VM vm-a/VM vm-b`,
 	} {
-		srv := newMockGeminiEnvelopeServer(twoVM, "gemini-3.5-flash-lite-001")
-		tx, err := compileWithGemini(context.Background(), CompileInput{
-			Prompt:        parenDisj,
-			TenantID:      "prod-core",
-			TenantContext: tctxRef,
-		}, Config{
-			APIKey:                 "test-key",
-			BaseURL:                srv.URL,
-			AllowLocalTestEndpoint: true,
-			Timeout:                time.Second,
-		})
-		srv.Close()
-		if err == nil || len(tx.Operations) != 0 {
-			t.Fatalf("%q: expected compileWithGemini to reject parenthetical disjunction 2-VM draft, got tx=%+v err=%v", parenDisj, tx, err)
+		for _, mockDraft := range [][]map[string]any{twoVM, oneVMBClient} {
+			srv := newMockGeminiEnvelopeServer(mockDraft, "gemini-3.5-flash-lite-001")
+			tx, err := compileWithGemini(context.Background(), CompileInput{
+				Prompt:        parenDisj,
+				TenantID:      "prod-core",
+				TenantContext: tctxRef,
+			}, Config{
+				APIKey:                 "test-key",
+				BaseURL:                srv.URL,
+				AllowLocalTestEndpoint: true,
+				Timeout:                time.Second,
+			})
+			srv.Close()
+			if err == nil || len(tx.Operations) != 0 {
+				t.Fatalf("%q: expected compileWithGemini to reject disjunctive draft (%d ops), got tx=%+v err=%v", parenDisj, len(mockDraft), tx, err)
+			}
 		}
 	}
 
@@ -903,5 +909,21 @@ func TestGeminiClientRejectsInsertedAndSemicolonDisjunctions(t *testing.T) {
 	srvNameCtrl.Close()
 	if errNameCtrl != nil || len(txNameCtrl.Operations) != 1 || txNameCtrl.Operations[0].TargetName != "vm-or-01" {
 		t.Fatalf("expected vm-or-01 control to pass compileWithGemini, got tx=%+v err=%v", txNameCtrl, errNameCtrl)
+	}
+
+	srvImgCtrl := newMockGeminiEnvelopeServer(oneVMA, "gemini-3.5-flash-lite-001")
+	txImgCtrl, errImgCtrl := compileWithGemini(context.Background(), CompileInput{
+		Prompt:        `Create VM "vm-a" with image ghcr.io/or/ubuntu:24.04`,
+		TenantID:      "prod-core",
+		TenantContext: tctxRef,
+	}, Config{
+		APIKey:                 "test-key",
+		BaseURL:                srvImgCtrl.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                time.Second,
+	})
+	srvImgCtrl.Close()
+	if errImgCtrl != nil || len(txImgCtrl.Operations) != 1 || txImgCtrl.Operations[0].TargetName != "vm-a" {
+		t.Fatalf("expected image with /or/ path segment control to pass compileWithGemini, got tx=%+v err=%v", txImgCtrl, errImgCtrl)
 	}
 }
