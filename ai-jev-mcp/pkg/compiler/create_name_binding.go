@@ -19,13 +19,6 @@ var (
 	reCreateSplitCoord     = regexp.MustCompile(`(?i)(?:,\s*and\s+|\s+and\s+|\s+및\s+|\s+하고\s+|,\s+|(?:와|과|랑)\s+)`)
 )
 
-
-
-
-
-
-
-
 func validateCreateCandidate(
 	kind string,
 	target string,
@@ -347,7 +340,7 @@ func expandCreateClauseSegments(aff string, tctx *TenantContext) []string {
 	if trimmedAff == "" || detectActionWithContext(trimmedAff, tctx) != ActionCreate {
 		return []string{aff}
 	}
-	if hasCreateClauseDisjunction(aff, tctx) {
+	if hasAffirmativeUnitDisjunction(aff, tctx) {
 		return []string{aff}
 	}
 	masked := maskCreateKindScanWithFill(aff, tctx, '#')
