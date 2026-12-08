@@ -6,23 +6,61 @@ import (
 )
 
 var (
-	reNumericSpecAltPrompt = regexp.MustCompile(`(?i)\b\d+(?:\.\d+)?\s*(?:or|/|또는|혹은)\s*\d+(?:\.\d+)?(?:\s*(?:(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|g|m|ghz|mhz)\b|(?:코어|기가|메가)))?`)
-	reUnitSpecAlt          = regexp.MustCompile(`(?i)\b\d+(?:\.\d+)?\s*(?:(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|g|m|ghz|mhz)\b|(?:코어|기가|메가))(?:\s+(?:ram|mem|memory|disk|storage|메모리|디스크)\b)?(?:\s*(?:or|/|또는|혹은)\s*\d+(?:\.\d+)?\s*(?:(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|g|m|ghz|mhz)\b|(?:코어|기가|메가))(?:\s+(?:ram|mem|memory|disk|storage|메모리|디스크)\b)?)+`)
-	reURLToken             = regexp.MustCompile(`(?i)\b(?:https?|oci|docker|s3)://[^\s'"()\[\]{}<>,;]+`)
-	reCIDRToken            = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}\b`)
-	reRegistryImageRef     = regexp.MustCompile(`(?i)(^|[\s=(\[{<,])((?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d{2,5})?|localhost(?::\d{2,5})?|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?:\d{4,5})(?:/[a-z0-9._-]+)+(?::[a-z0-9._-]+|@sha256:[a-f0-9]{16,64})?)`)
-	reTaggedImageRef       = regexp.MustCompile(`(?i)(^|[\s=(\[{<,])([a-z0-9][a-z0-9._-]*(?:/[a-z0-9._-]+)+(?::[a-z0-9._-]+|@sha256:[a-f0-9]{16,64}))`)
-	reUnixMultiSegPath     = regexp.MustCompile(`(?i)(^|[\s=(\[{<,])(/(?:[a-z0-9._-]+/)+[a-z0-9._-]+/?)([\s,;.)\]}>]|$)`)
-	reDelimitedGroup       = regexp.MustCompile(`\([^()\n]*\)|\[[^\[\]\n]*\]|\{[^{}\n]*\}|（[^（）\n]*）|［[^［］\n]*］|｛[^｛｝\n]*｝|【[^【】\n]*】|〈[^〈〉\n]*〉|《[^《》\n]*》`)
-	reLeadingDisjGroup     = regexp.MustCompile(`(?i)^[\s,;.:!?—–\-/|+•·※]*(?:or|nor|alternatively|otherwise|또는|혹은|아니면)(?:[\s,;.:!?—–\-/|+•·※)\]}）］｝】〉》]|$)`)
-	reLeadingNegatedGroup  = regexp.MustCompile(`(?i)^\s*(?:not|never|neither|no|without|except|excluding|instead\s+of|rather\s+than|do\s+not|don't|dont|keep|preserve|retain|leave)\b`)
+	reNumericSpecAltPrompt   = regexp.MustCompile(`(?i)\b\d+(?:\.\d+)?(?:\s*(?:or|/|또는|혹은)\s*\d+(?:\.\d+)?)+(?:\s*(?:(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|ghz|mhz)\b|(?:코어|기가|메가))|[gm]\b)`)
+	rePrefixedNumericSpecAlt = regexp.MustCompile(`(?i)(?:\b(?:v?cpu|cpu|cores?|ram|mem|memory|disk|storage|mtu|vlan(?:_id)?)|(?:코어|메모리|디스크))\s*(?:=|:|\s)\s*\d+(?:\.\d+)?(?:\s*(?:or|/|또는|혹은)\s*\d+(?:\.\d+)?)+(?:\s*(?:(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|ghz|mhz)\b|(?:코어|기가|메가))|[gm]\b)?`)
+	reUnitSpecAlt            = regexp.MustCompile(`(?i)\b(?:\d+(?:\.\d+)?\s*(?:or|/|또는|혹은)\s*)*\d+(?:\.\d+)?\s*(?:(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|g|m|ghz|mhz)\b|(?:코어|기가|메가))(?:\s+(?:ram|mem|memory|disk|storage|메모리|디스크)\b)?(?:\s*(?:or|/|또는|혹은)\s*(?:\d+(?:\.\d+)?\s*(?:or|/|또는|혹은)\s*)*\d+(?:\.\d+)?\s*(?:(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|g|m|ghz|mhz)\b|(?:코어|기가|메가))(?:\s+(?:ram|mem|memory|disk|storage|메모리|디스크)\b)?)+`)
+	reURLToken               = regexp.MustCompile(`(?i)\b(?:https?|oci|docker|s3)://[^\s'"()\[\]{}<>,;]+`)
+	reCIDRToken              = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}\b`)
+	reImageFieldPrefixRef    = regexp.MustCompile(`(?i)((?:\b(?:image|image_ref|image-ref)\s*(?:=|:|\s+(?:is|as)\s+|\s+))|(?:이미지(?:는|은|를|을|가|이)?\s*(?:=|:|\s+)))((?:(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d{2,5})?|localhost(?::\d{2,5})?|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?:\d{4,5})(?:/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)+|[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)+)(?::[a-z0-9_](?:[a-z0-9._-]*[a-z0-9_])?|@sha256:[a-f0-9]{16,64})?)`)
+	reImageFieldSuffixKO     = regexp.MustCompile(`(?i)(^|[\s=(\[{<,])((?:(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d{2,5})?|localhost(?::\d{2,5})?|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?:\d{4,5})(?:/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)+|[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)+)(?::[a-z0-9_](?:[a-z0-9._-]*[a-z0-9_])?|@sha256:[a-f0-9]{16,64})?)(\s*(?:으로|로)?\s*이미지)`)
+	reRegistryImageRef       = regexp.MustCompile(`(?i)(^|[\s=(\[{<,])((?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d{2,5})?|localhost(?::\d{2,5})?|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?:\d{4,5})(?:/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)+(?::[a-z0-9_](?:[a-z0-9._-]*[a-z0-9_])?|@sha256:[a-f0-9]{16,64})?)`)
+	reTaggedImageRef         = regexp.MustCompile(`(?i)(^|[\s=(\[{<,])([a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)+(?::[a-z0-9_](?:[a-z0-9._-]*[a-z0-9_])?|@sha256:[a-f0-9]{16,64}))`)
+	reUnixMultiSegPath       = regexp.MustCompile(`(?i)(^|[\s=(\[{<,])(/(?:[a-z0-9._-]+/)+[a-z0-9._-]+/?)([\s,;.)\]}>]|$)`)
+	reDelimitedGroup         = regexp.MustCompile(`\([^()\n]*\)|\[[^\[\]\n]*\]|\{[^{}\n]*\}|（[^（）\n]*）|［[^［］\n]*］|｛[^｛｝\n]*｝|【[^【】\n]*】|〈[^〈〉\n]*〉|《[^《》\n]*》`)
+	reLeadingDisjGroup       = regexp.MustCompile(`(?i)^[\s,;.:!?—–\-/|+•·※]*(?:or|nor|alternatively|otherwise|또는|혹은|아니면)(?:[\s,;.:!?—–\-/|+•·※)\]}）］｝】〉》]|$)`)
+	reLeadingNegatedGroup    = regexp.MustCompile(`(?i)^\s*(?:not|never|neither|no|without|except|excluding|instead\s+of|rather\s+than|do\s+not|don't|dont|keep|preserve|retain|leave)\b`)
 )
+
+func isImageRefBoundaryByte(b byte) bool {
+	return b != '/' && b != ':' && b != '@' && b != '|'
+}
+
+func hasASCIIAlpha(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+			return true
+		}
+	}
+	return false
+}
+
+func maskImageRefRegex(text string, re *regexp.Regexp, hasSuffix bool, requireAlpha bool) string {
+	return replaceAllRegexIndexFunc(re, text, func(start int, full string, subs []string) string {
+		end := start + len(full)
+		if !hasSuffix && end < len(text) && !isImageRefBoundaryByte(text[end]) {
+			return full
+		}
+		if requireAlpha && len(subs) >= 3 && !hasASCIIAlpha(subs[2]) {
+			return full
+		}
+		if hasSuffix && len(subs) >= 4 {
+			return subs[1] + "#IMG#" + subs[3]
+		}
+		if len(subs) >= 2 {
+			return subs[1] + "#IMG#"
+		}
+		return "#IMG#"
+	})
+}
 
 func maskProtectedSlashTokens(text string) string {
 	cur := reURLToken.ReplaceAllString(text, " #URL# ")
 	cur = reCIDRToken.ReplaceAllString(cur, " #CIDR# ")
-	cur = reRegistryImageRef.ReplaceAllString(cur, "${1}#IMG#")
-	cur = reTaggedImageRef.ReplaceAllString(cur, "${1}#IMG#")
+	cur = maskImageRefRegex(cur, reImageFieldPrefixRef, false, true)
+	cur = maskImageRefRegex(cur, reImageFieldSuffixKO, true, true)
+	cur = maskImageRefRegex(cur, reRegistryImageRef, false, false)
+	cur = maskImageRefRegex(cur, reTaggedImageRef, false, false)
 	for i := 0; i < 4; i++ {
 		next := reUnixMultiSegPath.ReplaceAllString(cur, "${1}#PATH#${3}")
 		if next == cur {
@@ -279,15 +317,13 @@ func hasAmbiguousPromptDisjunction(prompt string, tctx *TenantContext) bool {
 }
 
 func hasAffirmativeUnitDisjunction(aff string, tctx *TenantContext) bool {
-	if hasCreateClauseDisjunction(aff, tctx) {
-		return true
-	}
 	cleaned := stripNegatedAndKeepPhrases(aff)
 	masked := maskCreateKindScanWithFill(cleaned, tctx, '#')
 	masked = unwrapAffirmativeDelimitedGroups(masked, tctx)
 	masked = stripNegatedAndKeepPhrases(masked)
 	masked = reUnitSpecAlt.ReplaceAllString(masked, " ")
+	masked = rePrefixedNumericSpecAlt.ReplaceAllString(masked, " ")
 	masked = reNumericSpecAltPrompt.ReplaceAllString(masked, " ")
 	masked = maskProtectedSlashTokens(masked)
-	return hasStandaloneDisjunction(masked) || hasCreateClauseDisjunction(masked, tctx)
+	return hasStandaloneDisjunction(masked)
 }
