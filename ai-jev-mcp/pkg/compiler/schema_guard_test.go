@@ -2794,4 +2794,81 @@ func TestParentheticalAndBracketedDisjunctionRejectionWithSpecAndQuotedControls(
 			}
 		}
 	}
+
+	numericAndImageDisjunctions := []struct {
+		prompt     string
+		candidates []string
+	}{
+		{`Create VM 10 or 20`, []string{"10", "20", "ghost-vm-01"}},
+		{`Create VM 10/20`, []string{"10", "20", "ghost-vm-01"}},
+		{`Create VM 10 / 20`, []string{"10", "20", "ghost-vm-01"}},
+		{`Create VM 10 또는 20`, []string{"10", "20", "ghost-vm-01"}},
+		{`Create VM "10" or "20"`, []string{"10", "20", "ghost-vm-01"}},
+		{`Create VM 10/20 with 4 vCPU`, []string{"10", "20", "ghost-vm-01"}},
+		{`Create VM "vm-a" with image bitnami/nginx or library/ubuntu`, []string{"vm-a"}},
+		{`Create VM "vm-a" with image bitnami/nginx / library/ubuntu`, []string{"vm-a"}},
+		{`Create VM "vm-a" with image bitnami/nginx|library/ubuntu`, []string{"vm-a"}},
+		{`Create VM "vm-a" with image bitnami/nginx:latest/alpine:latest`, []string{"vm-a"}},
+	}
+	for _, tc := range numericAndImageDisjunctions {
+		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
+		if reqs := collectRequiredExplicitCreateTargets(tc.prompt, tctx, nil); len(reqs) != 0 {
+			t.Fatalf("%q: expected collectRequiredExplicitCreateTargets empty, got %+v", tc.prompt, reqs)
+		}
+		for _, cand := range tc.candidates {
+			if cand == "10" || cand == "20" || cand == "vm-a" {
+				if err := validateCreateCandidate(KindVirtualMachine, cand, nil, tctx, tc.prompt, nil); err == nil {
+					t.Fatalf("%q: expected validateCreateCandidate to reject %q", tc.prompt, cand)
+				}
+			}
+			if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+				{
+					OperationID: "op-num-img-disj",
+					Action:      ActionCreate,
+					Kind:        KindVirtualMachine,
+					TargetName:  cand,
+					Spec:        map[string]any{"vcpu": 2, "memory_mib": 4096},
+				},
+			}); err == nil {
+				t.Fatalf("%q: expected ValidateDecisionOutput to reject candidate %q", tc.prompt, cand)
+			}
+		}
+		if tx, err := CompileDeterministicWithContext(input, "test"); err == nil {
+			t.Fatalf("%q: expected CompileDeterministicWithContext to fail closed, got tx=%+v", tc.prompt, tx)
+		}
+	}
+
+	untaggedImageAndPrefixedControls := []struct {
+		prompt string
+		target string
+	}{
+		{`Create VM "vm-a" with image bitnami/nginx`, "vm-a"},
+		{`Create VM "vm-a" with image library/ubuntu`, "vm-a"},
+		{`Create VM "vm-a" (image=bitnami/nginx)`, "vm-a"},
+		{`Create VM "vm-a" (image_ref: library/ubuntu)`, "vm-a"},
+		{`bitnami/nginx 이미지로 VM "vm-a" 생성`, "vm-a"},
+		{`Create VM "vm-a" with image bitnami/or`, "vm-a"},
+		{`Create VM "vm-a" with 2 or 4 vCPU / 8 GiB RAM`, "vm-a"},
+		{`Create VM "vm-a" (vcpu 2 or 4)`, "vm-a"},
+		{`Create VM "vm-a" (vcpu=2/4)`, "vm-a"},
+	}
+	for _, tc := range untaggedImageAndPrefixedControls {
+		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
+		tx, err := CompileDeterministicWithContext(input, "test")
+		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].TargetName != tc.target {
+			t.Fatalf("%q: expected deterministic compile for %q, got tx=%+v err=%v", tc.prompt, tc.target, tx, err)
+		}
+		validated, errVal := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				OperationID: "op-untagged-ctrl",
+				Action:      ActionCreate,
+				Kind:        KindVirtualMachine,
+				TargetName:  tc.target,
+				Spec:        map[string]any{"vcpu": 4, "memory_mib": 8192},
+			},
+		})
+		if errVal != nil || len(validated) != 1 || validated[0].TargetName != tc.target {
+			t.Fatalf("%q: expected ValidateDecisionOutput control %q to pass, got %+v err=%v", tc.prompt, tc.target, validated, errVal)
+		}
+	}
 }
