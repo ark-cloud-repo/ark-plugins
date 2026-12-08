@@ -1478,8 +1478,14 @@ func TestPublicCompileNumericDisjunctionAndUntaggedImages(t *testing.T) {
 	oneVM10 := []map[string]any{
 		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "10", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}},
 	}
+	oneVM20gb := []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "20gb", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}},
+	}
 	oneVMGhost := []map[string]any{
 		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "ghost-vm-01", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}},
+	}
+	oneVMA := []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}},
 	}
 	for _, tc := range []struct {
 		prompt string
@@ -1487,6 +1493,12 @@ func TestPublicCompileNumericDisjunctionAndUntaggedImages(t *testing.T) {
 	}{
 		{`Create VM 10 or 20`, [][]map[string]any{oneVM10}},
 		{`Create VM 10/20`, [][]map[string]any{oneVM10, oneVMGhost}},
+		{`Create VM 10 or 20gb-test`, [][]map[string]any{oneVM10, oneVMGhost}},
+		{`Create VM 10 or 20gb`, [][]map[string]any{oneVM10, oneVM20gb}},
+		{`Create VM 10/20gb`, [][]map[string]any{oneVM10, oneVM20gb, oneVMGhost}},
+		{`Create VM 10gb or 20gb`, [][]map[string]any{oneVMGhost}},
+		{`Create VM web-10 or 20gb`, [][]map[string]any{oneVM10, oneVM20gb}},
+		{`Create VM "vm-a" with 10 or 20gb-test`, [][]map[string]any{oneVMA}},
 	} {
 		for _, draft := range tc.drafts {
 			srv := newMockGeminiEnvelopeServer(draft, "gemini-3.5-flash-lite-001")
@@ -1514,6 +1526,31 @@ func TestPublicCompileNumericDisjunctionAndUntaggedImages(t *testing.T) {
 		}, Config{}); errFallback == nil || len(txFallback.Operations) != 0 {
 			t.Fatalf("%q: expected CompileWithContext (deterministic path) to fail closed, got tx=%+v err=%v", tc.prompt, txFallback, errFallback)
 		}
+	}
+
+	srvCtrl := newMockGeminiEnvelopeServer(oneVMA, "gemini-3.5-flash-lite-001")
+	txCtrlMock, errCtrlMock := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        `Create VM "vm-a" with 2 or 4 vCPU`,
+		TenantID:      "prod-core",
+		TenantContext: refTctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvCtrl.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvCtrl.Close()
+	if errCtrlMock != nil || txCtrlMock.EngineSource != EngineSourceGemini || len(txCtrlMock.Operations) != 1 || txCtrlMock.Operations[0].TargetName != "vm-a" {
+		t.Fatalf("expected valid CPU spec control (Gemini path) to pass, got tx=%+v err=%v", txCtrlMock, errCtrlMock)
+	}
+	txCtrlFallback, errCtrlFallback := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        `Create VM "vm-a" with 2 or 4 vCPU`,
+		TenantID:      "prod-core",
+		TenantContext: refTctx,
+	}, Config{})
+	if errCtrlFallback != nil || txCtrlFallback.EngineSource != EngineSourceDeterministicFallback || len(txCtrlFallback.Operations) != 1 || txCtrlFallback.Operations[0].TargetName != "vm-a" {
+		t.Fatalf("expected valid CPU spec control (deterministic path) to pass, got tx=%+v err=%v", txCtrlFallback, errCtrlFallback)
 	}
 
 	for _, imgRef := range []string{"bitnami/nginx", "library/ubuntu"} {
@@ -1545,8 +1582,23 @@ func TestPublicCompileNumericDisjunctionAndUntaggedImages(t *testing.T) {
 			TenantContext: refTctx,
 		}, Config{})
 		if errFallback != nil || txFallback.EngineSource != EngineSourceDeterministicFallback || len(txFallback.Operations) != 1 ||
-			txFallback.Operations[0].TargetName != "vm-a" {
-			t.Fatalf("%q: expected CompileWithContext (deterministic path) to pass for vm-a, got tx=%+v err=%v", prompt, txFallback, errFallback)
+			txFallback.Operations[0].TargetName != "vm-a" || txFallback.Operations[0].Spec["image_ref"] != imgRef {
+			t.Fatalf("%q: expected CompileWithContext (deterministic path) to pass for vm-a with image %q, got tx=%+v err=%v", prompt, imgRef, txFallback, errFallback)
+		}
+	}
+
+	for _, badImgPrompt := range []string{
+		`Create VM "vm-a" with image ""`,
+		`Create VM "vm-a" with image`,
+		`Create VM "vm-a" with image 12345`,
+		`Create VM "vm-a" (image=)`,
+	} {
+		if txBad, errBad := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        badImgPrompt,
+			TenantID:      "prod-core",
+			TenantContext: refTctx,
+		}, Config{}); errBad == nil || len(txBad.Operations) != 0 {
+			t.Fatalf("%q: expected keyless CompileWithContext to reject invalid explicit image, got tx=%+v err=%v", badImgPrompt, txBad, errBad)
 		}
 	}
 }
