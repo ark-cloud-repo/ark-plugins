@@ -13,8 +13,6 @@ var (
 	reCIDRToken              = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}\b`)
 	reImageFieldPrefixRef    = regexp.MustCompile(`(?i)((?:\b(?:image|image_ref|image-ref)(?:\s*(?:=|:)\s*|\s+(?:is|as)\s+|\s+))|(?:이미지(?:는|은|를|을|가|이)?(?:\s*(?:=|:)\s*|\s+)))((?:(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d{2,5})?|localhost(?::\d{2,5})?|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?:\d{4,5})(?:/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)+|[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)+)(?::[a-z0-9_](?:[a-z0-9._-]*[a-z0-9_])?|@sha256:[a-f0-9]{16,64})?)`)
 	reImageFieldSuffixKO     = regexp.MustCompile(`(?i)(^|[\s=(\[{<,])((?:(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d{2,5})?|localhost(?::\d{2,5})?|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?:\d{4,5})(?:/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)+|[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)+)(?::[a-z0-9_](?:[a-z0-9._-]*[a-z0-9_])?|@sha256:[a-f0-9]{16,64})?)(\s*(?:으로|로)?\s*이미지(?:으로|로|를|을)?)`)
-	reRegistryImageRef       = regexp.MustCompile(`(?i)(^|[\s=(\[{<,])((?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d{2,5})?|localhost(?::\d{2,5})?|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?:\d{4,5})(?:/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)+(?::[a-z0-9_](?:[a-z0-9._-]*[a-z0-9_])?|@sha256:[a-f0-9]{16,64})?)`)
-	reTaggedImageRef         = regexp.MustCompile(`(?i)(^|[\s=(\[{<,])([a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)+(?::[a-z0-9_](?:[a-z0-9._-]*[a-z0-9_])?|@sha256:[a-f0-9]{16,64}))`)
 	reUnixMultiSegPath       = regexp.MustCompile(`(?i)(^|[\s=(\[{<,])(/(?:[a-z0-9._-]+/)+[a-z0-9._-]+/?)([\s,;.)\]}>]|$)`)
 )
 
@@ -38,6 +36,9 @@ func maskImageRefRegex(text string, re *regexp.Regexp, hasSuffix bool, requireAl
 		if !hasSuffix && end < len(text) && !isImageRefBoundaryByte(text[end]) {
 			return full
 		}
+		if !hasSuffix && len(subs) >= 2 && !strings.ContainsAny(subs[1], "=:") && endsWithKindOrTargetCue(text[:start]) {
+			return full
+		}
 		if requireAlpha && len(subs) >= 3 && !hasASCIIAlpha(subs[2]) {
 			return full
 		}
@@ -56,10 +57,16 @@ func maskProtectedSlashTokens(text string) string {
 	cur = reCIDRToken.ReplaceAllString(cur, " #CIDR# ")
 	cur = maskImageRefRegex(cur, reImageFieldPrefixRef, false, true)
 	cur = maskImageRefRegex(cur, reImageFieldSuffixKO, true, true)
-	cur = maskImageRefRegex(cur, reRegistryImageRef, false, false)
-	cur = maskImageRefRegex(cur, reTaggedImageRef, false, false)
 	for i := 0; i < 4; i++ {
-		next := reUnixMultiSegPath.ReplaceAllString(cur, "${1}#PATH#${3}")
+		next := replaceAllRegexIndexFunc(reUnixMultiSegPath, cur, func(start int, full string, subs []string) string {
+			if len(subs) < 4 {
+				return full
+			}
+			if endsWithKindOrTargetCue(cur[:start+len(subs[1])]) {
+				return full
+			}
+			return subs[1] + "#PATH#" + subs[3]
+		})
 		if next == cur {
 			break
 		}
