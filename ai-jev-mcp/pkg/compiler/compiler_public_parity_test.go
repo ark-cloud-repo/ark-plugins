@@ -30,6 +30,8 @@ func TestPublicCompileParityDisjunctionAndImageRef(t *testing.T) {
 		{`Create VM 10gb or 20gb`, singleTenDraft},
 		{`Create VM web-10 or 20gb`, singleTenDraft},
 		{`Create VM "vm-a" with 10 or 20gb-test`, singleVMADraft},
+		{`Create VM localhost/second`, []map[string]any{{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "localhost", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}}}},
+		{`Create VM first.example/second`, []map[string]any{{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "first", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}}}},
 	} {
 		srv := newMockGeminiEnvelopeServer(tc.draft, "gemini-3.5-flash-lite-001")
 		txGem, errGem := CompileWithContext(context.Background(), CompileInput{
@@ -92,6 +94,8 @@ func TestPublicCompileParityDisjunctionAndImageRef(t *testing.T) {
 		{`Create VM "vm-a" (image=bitnami/nginx)`, "bitnami/nginx"},
 		{`Create VM "vm-a" (image_ref: library/ubuntu)`, "library/ubuntu"},
 		{`bitnami/nginx 이미지로 VM "vm-a" 생성`, "bitnami/nginx"},
+		{`Create VM "vm-a" with image ghcr.io/acme/image:latest`, "ghcr.io/acme/image:latest"},
+		{`Create VM "vm-a" with image first.example/second`, "first.example/second"},
 	} {
 		srvImg := newMockGeminiEnvelopeServer([]map[string]any{
 			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": tc.img}},
@@ -136,5 +140,54 @@ func TestPublicCompileParityDisjunctionAndImageRef(t *testing.T) {
 		if errBad == nil || len(txBad.Operations) != 0 {
 			t.Fatalf("%q: expected public keyless compile to fail closed on invalid explicit image, got tx=%+v err=%v", badImgPrompt, txBad, errBad)
 		}
+	}
+
+	for _, badDraft := range [][]map[string]any{
+		{{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}}},
+		{{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}}},
+	} {
+		srvBad := newMockGeminiEnvelopeServer(badDraft, "gemini-3.5-flash-lite-001")
+		txFB, errFB := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        `Create VM "vm-a" with image bitnami/nginx`,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srvBad.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srvBad.Close()
+		if errFB != nil || txFB.EngineSource != EngineSourceDeterministicFallback || len(txFB.Operations) != 1 || txFB.Operations[0].Spec["image_ref"] != "bitnami/nginx" {
+			t.Fatalf("expected public CompileWithContext fallback preserving bitnami/nginx on bad Gemini image_ref, got tx=%+v err=%v", txFB, errFB)
+		}
+	}
+
+	srvNamedImg := newMockGeminiEnvelopeServer([]map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "image", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}},
+	}, "gemini-3.5-flash-lite-001")
+	txNamedImgGem, errNamedImgGem := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        `Create VM image`,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvNamedImg.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvNamedImg.Close()
+	if errNamedImgGem != nil || txNamedImgGem.EngineSource != EngineSourceGemini || len(txNamedImgGem.Operations) != 1 || txNamedImgGem.Operations[0].TargetName != "image" || txNamedImgGem.Operations[0].Spec["image_ref"] != "ubuntu-24.04-cloudimg" {
+		t.Fatalf("expected public Gemini Create VM image to pass with target image and default image_ref, got tx=%+v err=%v", txNamedImgGem, errNamedImgGem)
+	}
+	txNamedImgDet, errNamedImgDet := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        `Create VM image`,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{})
+	if errNamedImgDet != nil || txNamedImgDet.EngineSource != EngineSourceDeterministicFallback || len(txNamedImgDet.Operations) != 1 || txNamedImgDet.Operations[0].TargetName != "image" || txNamedImgDet.Operations[0].Spec["image_ref"] != "ubuntu-24.04-cloudimg" {
+		t.Fatalf("expected public keyless Create VM image to pass with target image and default image_ref, got tx=%+v err=%v", txNamedImgDet, errNamedImgDet)
 	}
 }
