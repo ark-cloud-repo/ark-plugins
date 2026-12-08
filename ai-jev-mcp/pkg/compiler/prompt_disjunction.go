@@ -8,11 +8,30 @@ import (
 var (
 	reNumericSpecAltPrompt = regexp.MustCompile(`(?i)\b\d+(?:\.\d+)?\s*(?:or|/|또는|혹은)\s*\d+(?:\.\d+)?(?:\s*(?:(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|g|m|ghz|mhz)\b|(?:코어|기가|메가)))?`)
 	reUnitSpecAlt          = regexp.MustCompile(`(?i)\b\d+(?:\.\d+)?\s*(?:(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|g|m|ghz|mhz)\b|(?:코어|기가|메가))(?:\s+(?:ram|mem|memory|disk|storage|메모리|디스크)\b)?(?:\s*(?:or|/|또는|혹은)\s*\d+(?:\.\d+)?\s*(?:(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|g|m|ghz|mhz)\b|(?:코어|기가|메가))(?:\s+(?:ram|mem|memory|disk|storage|메모리|디스크)\b)?)+`)
-	reUnixMultiSegPath     = regexp.MustCompile(`(?i)(?:^|[\s(\[{])/(?:[a-z0-9._-]+/)+[a-z0-9._-]+`)
+	reURLToken             = regexp.MustCompile(`(?i)\b(?:https?|oci|docker|s3)://[^\s'"()\[\]{}<>,;]+`)
+	reCIDRToken            = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}\b`)
+	reRegistryImageRef     = regexp.MustCompile(`(?i)(^|[\s=:(\[{<,])((?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d{2,5})?|localhost(?::\d{2,5})?|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?:\d{4,5})(?:/[a-z0-9._-]+)+(?::[a-z0-9._-]+|@sha256:[a-f0-9]{16,64})?)`)
+	reTaggedImageRef       = regexp.MustCompile(`(?i)(^|[\s=:(\[{<,])([a-z0-9][a-z0-9._-]*(?:/[a-z0-9._-]+)+(?::[a-z0-9._-]+|@sha256:[a-f0-9]{16,64}))`)
+	reUnixMultiSegPath     = regexp.MustCompile(`(?i)(^|[\s=:(\[{<,])(/(?:[a-z0-9._-]+/)+[a-z0-9._-]+/?)([\s,;.)\]}>]|$)`)
 	reDelimitedGroup       = regexp.MustCompile(`\([^()\n]*\)|\[[^\[\]\n]*\]|\{[^{}\n]*\}|（[^（）\n]*）|［[^［］\n]*］|｛[^｛｝\n]*｝|【[^【】\n]*】|〈[^〈〉\n]*〉|《[^《》\n]*》`)
 	reLeadingDisjGroup     = regexp.MustCompile(`(?i)^[\s,;.:!?—–\-/|+•·※]*(?:or|nor|alternatively|otherwise|또는|혹은|아니면)(?:[\s,;.:!?—–\-/|+•·※)\]}）］｝】〉》]|$)`)
 	reLeadingNegatedGroup  = regexp.MustCompile(`(?i)^\s*(?:not|never|neither|no|without|except|excluding|instead\s+of|rather\s+than|do\s+not|don't|dont|keep|preserve|retain|leave)\b`)
 )
+
+func maskProtectedSlashTokens(text string) string {
+	cur := reURLToken.ReplaceAllString(text, " #URL# ")
+	cur = reCIDRToken.ReplaceAllString(cur, " #CIDR# ")
+	cur = reRegistryImageRef.ReplaceAllString(cur, "${1}#IMG#")
+	cur = reTaggedImageRef.ReplaceAllString(cur, "${1}#IMG#")
+	for i := 0; i < 4; i++ {
+		next := reUnixMultiSegPath.ReplaceAllString(cur, "${1}#PATH#${3}")
+		if next == cur {
+			break
+		}
+		cur = next
+	}
+	return cur
+}
 
 func stripDelimitedOuter(span string) string {
 	for _, pair := range [][2]string{
@@ -101,16 +120,8 @@ func hasStandaloneDisjunction(masked string) bool {
 	}
 	for i := 0; i < n; i++ {
 		r := runes[i]
-		if r == '|' {
+		if r == '|' || r == '/' {
 			return true
-		}
-		if r == '/' {
-			prevAlnum := i > 0 && isASCIIAlphaNum(runes[i-1])
-			nextAlnum := i+1 < n && isASCIIAlphaNum(runes[i+1])
-			if !(prevAlnum && nextAlnum) {
-				return true
-			}
-			continue
 		}
 		for _, w := range enWords {
 			if hasRuneSlicePrefix(runes, i, w) && isENWordLeftBound(runes, i) && isENWordRightBound(runes, i+len(w)) {
@@ -277,6 +288,6 @@ func hasAffirmativeUnitDisjunction(aff string, tctx *TenantContext) bool {
 	masked = stripNegatedAndKeepPhrases(masked)
 	masked = reUnitSpecAlt.ReplaceAllString(masked, " ")
 	masked = reNumericSpecAltPrompt.ReplaceAllString(masked, " ")
-	masked = reUnixMultiSegPath.ReplaceAllString(masked, " ")
-	return hasStandaloneDisjunction(masked)
+	masked = maskProtectedSlashTokens(masked)
+	return hasStandaloneDisjunction(masked) || hasCreateClauseDisjunction(masked, tctx)
 }
