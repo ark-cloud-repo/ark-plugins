@@ -926,4 +926,57 @@ func TestGeminiClientRejectsInsertedAndSemicolonDisjunctions(t *testing.T) {
 	if errImgCtrl != nil || len(txImgCtrl.Operations) != 1 || txImgCtrl.Operations[0].TargetName != "vm-a" {
 		t.Fatalf("expected image with /or/ path segment control to pass compileWithGemini, got tx=%+v err=%v", txImgCtrl, errImgCtrl)
 	}
+
+	oneVM10 := []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "10", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}},
+	}
+	oneVMGhost := []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "ghost-vm-01", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}},
+	}
+	for _, tc := range []struct {
+		prompt string
+		drafts [][]map[string]any
+	}{
+		{`Create VM 10 or 20`, [][]map[string]any{oneVM10}},
+		{`Create VM 10/20`, [][]map[string]any{oneVM10, oneVMGhost}},
+	} {
+		for _, draft := range tc.drafts {
+			srvNumDisj := newMockGeminiEnvelopeServer(draft, "gemini-3.5-flash-lite-001")
+			txNumDisj, errNumDisj := compileWithGemini(context.Background(), CompileInput{
+				Prompt:        tc.prompt,
+				TenantID:      "prod-core",
+				TenantContext: tctxRef,
+			}, Config{
+				APIKey:                 "test-key",
+				BaseURL:                srvNumDisj.URL,
+				AllowLocalTestEndpoint: true,
+				Timeout:                time.Second,
+			})
+			srvNumDisj.Close()
+			if errNumDisj == nil || len(txNumDisj.Operations) != 0 {
+				t.Fatalf("%q: expected compileWithGemini to reject numeric disjunction, got tx=%+v err=%v", tc.prompt, txNumDisj, errNumDisj)
+			}
+		}
+	}
+
+	for _, imgRef := range []string{"bitnami/nginx", "library/ubuntu"} {
+		oneVMWithImg := []map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": imgRef}},
+		}
+		srvUntagged := newMockGeminiEnvelopeServer(oneVMWithImg, "gemini-3.5-flash-lite-001")
+		txUntagged, errUntagged := compileWithGemini(context.Background(), CompileInput{
+			Prompt:        `Create VM "vm-a" with image ` + imgRef,
+			TenantID:      "prod-core",
+			TenantContext: tctxRef,
+		}, Config{
+			APIKey:                 "test-key",
+			BaseURL:                srvUntagged.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                time.Second,
+		})
+		srvUntagged.Close()
+		if errUntagged != nil || len(txUntagged.Operations) != 1 || txUntagged.Operations[0].TargetName != "vm-a" || txUntagged.Operations[0].Spec["image_ref"] != imgRef {
+			t.Fatalf("expected untagged image %q to pass compileWithGemini, got tx=%+v err=%v", imgRef, txUntagged, errUntagged)
+		}
+	}
 }
