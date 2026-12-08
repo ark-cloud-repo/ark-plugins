@@ -66,6 +66,19 @@ func sanitizeSpec(
 
 	switch kind {
 	case KindVirtualMachine, KindPod:
+		reqImg, hasReqImg, err := extractRequiredCreateImageRef(kind, target, raw, tctx, prompt, extraSubnets)
+		if err != nil {
+			return nil, false, err
+		}
+		if hasReqImg {
+			gotImg := readString(raw["image_ref"])
+			if gotImg == "" {
+				return nil, false, fmt.Errorf("create %s %q omitted explicitly requested image_ref %q", kind, target, reqImg)
+			}
+			if gotImg != reqImg {
+				return nil, false, fmt.Errorf("create %s %q image_ref %q does not match prompt image_ref %q", kind, target, gotImg, reqImg)
+			}
+		}
 		spec, err := sanitizeWorkloadCreateSpec(kind, raw, tctx)
 		return spec, false, err
 	case KindVPC:
