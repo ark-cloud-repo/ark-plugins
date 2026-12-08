@@ -1466,3 +1466,87 @@ func TestCompileWithContextRejectsInsertedAndSemicolonDisjunctionsBothEngines(t 
 		t.Fatalf("expected image with /or/ path segment control deterministic fallback pass, got tx=%+v err=%v", txImgFallback, errImgFallback)
 	}
 }
+
+func TestPublicCompileNumericDisjunctionAndUntaggedImages(t *testing.T) {
+	refTctx := &TenantContext{
+		TenantID:     "prod-core",
+		VPCs:         []VPCContext{{ID: "vpc-core", Name: "vpc-core", CIDRBlock: "10.20.0.0/16"}},
+		Subnets:      []SubnetContext{{ID: "sub-app", Name: "sub-app", VPCID: "vpc-core", CIDRBlock: "10.20.1.0/24", GatewayIP: "10.20.1.1", NextFreeIP: "10.20.1.10"}},
+		StoragePools: []StoragePoolContext{{Name: "local-path"}},
+	}
+
+	oneVM10 := []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "10", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}},
+	}
+	oneVMGhost := []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "ghost-vm-01", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}},
+	}
+	for _, tc := range []struct {
+		prompt string
+		drafts [][]map[string]any
+	}{
+		{`Create VM 10 or 20`, [][]map[string]any{oneVM10}},
+		{`Create VM 10/20`, [][]map[string]any{oneVM10, oneVMGhost}},
+	} {
+		for _, draft := range tc.drafts {
+			srv := newMockGeminiEnvelopeServer(draft, "gemini-3.5-flash-lite-001")
+			txMock, errMock := CompileWithContext(context.Background(), CompileInput{
+				Prompt:        tc.prompt,
+				TenantID:      "prod-core",
+				TenantContext: refTctx,
+			}, Config{
+				APIKey:                 "test-key",
+				Model:                  DefaultGeminiModel,
+				BaseURL:                srv.URL,
+				AllowLocalTestEndpoint: true,
+				Timeout:                2 * time.Second,
+			})
+			srv.Close()
+			if errMock == nil || len(txMock.Operations) != 0 {
+				t.Fatalf("%q: expected CompileWithContext (Gemini path) to fail closed, got tx=%+v err=%v", tc.prompt, txMock, errMock)
+			}
+		}
+
+		if txFallback, errFallback := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        tc.prompt,
+			TenantID:      "prod-core",
+			TenantContext: refTctx,
+		}, Config{}); errFallback == nil || len(txFallback.Operations) != 0 {
+			t.Fatalf("%q: expected CompileWithContext (deterministic path) to fail closed, got tx=%+v err=%v", tc.prompt, txFallback, errFallback)
+		}
+	}
+
+	for _, imgRef := range []string{"bitnami/nginx", "library/ubuntu"} {
+		prompt := `Create VM "vm-a" with image ` + imgRef
+		oneVMWithImg := []map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": imgRef}},
+		}
+		srv := newMockGeminiEnvelopeServer(oneVMWithImg, "gemini-3.5-flash-lite-001")
+		txMock, errMock := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: refTctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srv.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srv.Close()
+		if errMock != nil || txMock.EngineSource != EngineSourceGemini || len(txMock.Operations) != 1 ||
+			txMock.Operations[0].TargetName != "vm-a" || txMock.Operations[0].Spec["image_ref"] != imgRef {
+			t.Fatalf("%q: expected CompileWithContext (Gemini path) to pass for vm-a with image %q, got tx=%+v err=%v", prompt, imgRef, txMock, errMock)
+		}
+
+		txFallback, errFallback := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: refTctx,
+		}, Config{})
+		if errFallback != nil || txFallback.EngineSource != EngineSourceDeterministicFallback || len(txFallback.Operations) != 1 ||
+			txFallback.Operations[0].TargetName != "vm-a" {
+			t.Fatalf("%q: expected CompileWithContext (deterministic path) to pass for vm-a, got tx=%+v err=%v", prompt, txFallback, errFallback)
+		}
+	}
+}
