@@ -911,7 +911,10 @@ func TestGeminiClientRejectsInsertedAndSemicolonDisjunctions(t *testing.T) {
 		t.Fatalf("expected vm-or-01 control to pass compileWithGemini, got tx=%+v err=%v", txNameCtrl, errNameCtrl)
 	}
 
-	srvImgCtrl := newMockGeminiEnvelopeServer(oneVMA, "gemini-3.5-flash-lite-001")
+	oneVMAWithGhcrOr := []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "ghcr.io/or/ubuntu:24.04"}},
+	}
+	srvImgCtrl := newMockGeminiEnvelopeServer(oneVMAWithGhcrOr, "gemini-3.5-flash-lite-001")
 	txImgCtrl, errImgCtrl := compileWithGemini(context.Background(), CompileInput{
 		Prompt:        `Create VM "vm-a" with image ghcr.io/or/ubuntu:24.04`,
 		TenantID:      "prod-core",
