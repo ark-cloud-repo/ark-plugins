@@ -410,7 +410,6 @@ func ghostTargetName(kind string, index int) string {
 	return fmt.Sprintf("ghost-%s-%02d", prefix, index)
 }
 
-
 func buildContextSpec(
 	clause string,
 	fullLower string,
@@ -448,6 +447,13 @@ func buildContextSpec(
 		}
 		if memGiB, ok := extractWorkloadMemoryGiB(clause); ok {
 			memMiB = memGiB * 1024
+		}
+		explicitImg, hasExplicitImg, err := extractWorkloadImageRef(clause, tctx)
+		if err != nil {
+			return nil, err
+		}
+		if hasExplicitImg {
+			img = explicitImg
 		}
 		spec["vcpu"] = vcpu
 		spec["memory_mib"] = memMiB
@@ -550,6 +556,13 @@ func buildUpdateSpec(
 			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
 				spec["memory_mib"] = n * 1024
 			}
+		}
+		explicitImg, hasExplicitImg, err := extractWorkloadImageRef(clause, tctx)
+		if err != nil {
+			return nil, err
+		}
+		if hasExplicitImg {
+			spec["image_ref"] = explicitImg
 		}
 		if subnetRef != "" {
 			subID, subCIDR, err := resolveSubnetRefOrDefault(tctx, refs, subnetRef)
