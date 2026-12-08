@@ -128,10 +128,49 @@ func trimUnquotedImageSuffix(tok string) string {
 	return cur
 }
 
-func parseImageValueAfterCue(rest string) (string, bool, error) {
+func isInsideRanges(ranges [][]int, start, end int) bool {
+	for _, r := range ranges {
+		if len(r) == 2 && start < r[1] && end > r[0] {
+			return true
+		}
+	}
+	return false
+}
+
+func endsWithActionVerb(before string) bool {
+	trimmed := strings.TrimRight(before, " \t,")
+	if trimmed == "" {
+		return false
+	}
+	low := strings.ToLower(trimmed)
+	for _, verb := range []string{
+		"create", "provision", "launch", "deploy", "add", "make", "boot", "allocate", "request", "issue",
+		"update", "resize", "scale", "patch", "modify", "delete", "remove", "destroy",
+		"생성", "수정", "변경", "삭제",
+	} {
+		if strings.HasSuffix(low, verb) {
+			start := len(low) - len(verb)
+			if start == 0 || !isIdentCharByte(low[start-1]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isImageKeyInResourceNameSlot(cleaned string, start, end int) bool {
+	trimmedAfter := strings.TrimLeft(cleaned[end:], " \t")
+	if strings.HasPrefix(trimmedAfter, "=") || strings.HasPrefix(trimmedAfter, ":") {
+		return false
+	}
+	before := cleaned[:start]
+	return endsWithKindOrTargetCue(before) || startsWithPreKindSpecTarget(cleaned[end:]) || endsWithActionVerb(before)
+}
+
+func parseImageValueAfterCue(rest string) (string, int, bool, error) {
 	trimmed := strings.TrimLeft(rest, " \t")
 	if trimmed == "" {
-		return "", false, fmt.Errorf("explicit image value is missing")
+		return "", 0, false, fmt.Errorf("explicit image value is missing")
 	}
 	if strings.HasPrefix(trimmed, "=") || strings.HasPrefix(trimmed, ":") {
 		trimmed = strings.TrimLeft(trimmed[1:], " \t")
@@ -145,17 +184,18 @@ func parseImageValueAfterCue(rest string) (string, bool, error) {
 		}
 	}
 	if trimmed == "" {
-		return "", false, fmt.Errorf("explicit image value is missing")
+		return "", 0, false, fmt.Errorf("explicit image value is missing")
 	}
+	offset := len(rest) - len(trimmed)
 	if qRaw, _, ok, unterm := consumeQuotedPrefix(trimmed); ok {
 		if unterm {
-			return "", true, fmt.Errorf("unterminated quoted image_ref")
+			return "", 0, true, fmt.Errorf("unterminated quoted image_ref")
 		}
 		inner, _ := unquoteImageTokenPreservingCase(qRaw)
 		if !isValidWorkloadImageRef(inner) {
-			return "", true, fmt.Errorf("invalid or unsupported explicit image_ref %q", inner)
+			return "", 0, true, fmt.Errorf("invalid or unsupported explicit image_ref %q", inner)
 		}
-		return inner, true, nil
+		return inner, offset + len(qRaw), true, nil
 	}
 	end := len(trimmed)
 	for i := 0; i < len(trimmed); i++ {
@@ -168,15 +208,15 @@ func parseImageValueAfterCue(rest string) (string, bool, error) {
 extracted:
 	rawTok := trimUnquotedImageSuffix(trimmed[:end])
 	if rawTok == "" {
-		return "", false, fmt.Errorf("explicit image value is missing")
+		return "", 0, false, fmt.Errorf("explicit image value is missing")
 	}
 	if !isValidWorkloadImageRef(rawTok) {
-		return "", true, fmt.Errorf("invalid or unsupported explicit image_ref %q", rawTok)
+		return "", 0, true, fmt.Errorf("invalid or unsupported explicit image_ref %q", rawTok)
 	}
-	return rawTok, true, nil
+	return rawTok, offset + end, true, nil
 }
 
-func parseKOImageSuffixBeforeCue(before string) (string, bool, error) {
+func parseKOImageSuffixBeforeCue(before string) (string, int, bool, error) {
 	cur := strings.TrimRight(before, " \t")
 	for _, linkSuf := range []string{"으로", "로"} {
 		if strings.HasSuffix(cur, linkSuf) {
@@ -188,7 +228,7 @@ func parseKOImageSuffixBeforeCue(before string) (string, bool, error) {
 		}
 	}
 	if cur == "" {
-		return "", false, nil
+		return "", 0, false, nil
 	}
 	for _, openQ := range []struct {
 		closeTok string
@@ -206,28 +246,33 @@ func parseKOImageSuffixBeforeCue(before string) (string, bool, error) {
 			if openIdx >= 0 {
 				inner := strings.TrimSpace(prefix[openIdx+len(openQ.openTok):])
 				if !isValidWorkloadImageRef(inner) {
-					return "", true, fmt.Errorf("invalid or unsupported explicit image_ref %q", inner)
+					return "", 0, true, fmt.Errorf("invalid or unsupported explicit image_ref %q", inner)
 				}
-				return inner, true, nil
+				return inner, openIdx, true, nil
 			}
 		}
 	}
 	fields := strings.Fields(cur)
 	if len(fields) == 0 {
-		return "", false, nil
+		return "", 0, false, nil
 	}
-	lastTok := trimUnquotedImageSuffix(fields[len(fields)-1])
+	lastRaw := fields[len(fields)-1]
+	lastTok := trimUnquotedImageSuffix(lastRaw)
 	switch lastTok {
 	case "", "기본", "기본값", "새", "신규", "기존", "동일", "같은", "해당":
-		return "", false, nil
+		return "", 0, false, nil
 	}
 	if isActionWordToken(lastTok) || isStopToken(lastTok) || isDisallowedCreateTargetToken(lastTok) {
-		return "", false, nil
+		return "", 0, false, nil
 	}
 	if !isValidWorkloadImageRef(lastTok) {
-		return "", true, fmt.Errorf("invalid or unsupported explicit image_ref %q", lastTok)
+		return "", 0, true, fmt.Errorf("invalid or unsupported explicit image_ref %q", lastTok)
 	}
-	return lastTok, true, nil
+	valStart := strings.LastIndex(cur, lastRaw)
+	if valStart < 0 {
+		valStart = 0
+	}
+	return lastTok, valStart, true, nil
 }
 
 func extractWorkloadImageRef(clause string, tctx *TenantContext) (string, bool, error) {
@@ -237,13 +282,14 @@ func extractWorkloadImageRef(clause string, tctx *TenantContext) (string, bool, 
 	}
 	var refs []string
 	quotedRanges := reQuotedSpan.FindAllStringIndex(cleaned, -1)
+	var consumedRanges [][]int
 
 	for _, loc := range reExplicitImageKeyEN.FindAllStringIndex(cleaned, -1) {
 		start, end := loc[0], loc[1]
-		if isInsideQuotedRange(quotedRanges, start, end) {
+		if isInsideQuotedRange(quotedRanges, start, end) || isInsideRanges(consumedRanges, start, end) {
 			continue
 		}
-		if start > 0 && isIdentCharByte(cleaned[start-1]) {
+		if start > 0 && (isIdentCharByte(cleaned[start-1]) || cleaned[start-1] == '/' || cleaned[start-1] == ':' || cleaned[start-1] == '@' || cleaned[start-1] == '.') {
 			continue
 		}
 		if end < len(cleaned) {
@@ -252,16 +298,20 @@ func extractWorkloadImageRef(clause string, tctx *TenantContext) (string, bool, 
 				continue
 			}
 		}
-		val, _, err := parseImageValueAfterCue(cleaned[end:])
+		if isImageKeyInResourceNameSlot(cleaned, start, end) {
+			continue
+		}
+		val, consumedEnd, _, err := parseImageValueAfterCue(cleaned[end:])
 		if err != nil {
 			return "", true, err
 		}
+		consumedRanges = append(consumedRanges, []int{start, end + consumedEnd})
 		refs = append(refs, val)
 	}
 
 	for _, loc := range reExplicitImageKeyKO.FindAllStringIndex(cleaned, -1) {
 		start, end := loc[0], loc[1]
-		if isInsideQuotedRange(quotedRanges, start, end) {
+		if isInsideQuotedRange(quotedRanges, start, end) || isInsideRanges(consumedRanges, start, end) {
 			continue
 		}
 		if start > 0 && isIdentCharByte(cleaned[start-1]) {
@@ -272,28 +322,31 @@ func extractWorkloadImageRef(clause string, tctx *TenantContext) (string, bool, 
 		}
 		matchedTok := cleaned[start:end]
 		if matchedTok == "이미지로" || matchedTok == "이미지으로" {
-			val, found, err := parseKOImageSuffixBeforeCue(cleaned[:start])
+			val, valStart, found, err := parseKOImageSuffixBeforeCue(cleaned[:start])
 			if err != nil {
 				return "", true, err
 			}
 			if !found {
 				return "", true, fmt.Errorf("explicit image value is missing before %q", matchedTok)
 			}
+			consumedRanges = append(consumedRanges, []int{valStart, end})
 			refs = append(refs, val)
 			continue
 		}
-		suffixVal, suffixFound, suffixErr := parseKOImageSuffixBeforeCue(cleaned[:start])
+		suffixVal, valStart, suffixFound, suffixErr := parseKOImageSuffixBeforeCue(cleaned[:start])
 		if suffixErr != nil {
 			return "", true, suffixErr
 		}
 		if suffixFound {
+			consumedRanges = append(consumedRanges, []int{valStart, end})
 			refs = append(refs, suffixVal)
 			continue
 		}
-		val, _, err := parseImageValueAfterCue(cleaned[end:])
+		val, consumedEnd, _, err := parseImageValueAfterCue(cleaned[end:])
 		if err != nil {
 			return "", true, err
 		}
+		consumedRanges = append(consumedRanges, []int{start, end + consumedEnd})
 		refs = append(refs, val)
 	}
 
@@ -307,4 +360,69 @@ func extractWorkloadImageRef(clause string, tctx *TenantContext) (string, bool, 
 		}
 	}
 	return first, true, nil
+}
+
+func extractRequiredCreateImageRef(
+	kind string,
+	target string,
+	raw map[string]any,
+	tctx *TenantContext,
+	prompt string,
+	extraSubnets []string,
+) (string, bool, error) {
+	if strings.TrimSpace(prompt) == "" {
+		return "", false, nil
+	}
+	clauses := splitClausesWithContext(prompt, tctx)
+	if len(clauses) == 0 {
+		return "", false, nil
+	}
+	matchers := collectCreateTargetMatchers(kind, target, raw)
+	extraProhibited := collectPromptProhibitedMatchers(prompt, matchers, tctx)
+
+	foundImg := ""
+	hasFoundImg := false
+	for _, c := range clauses {
+		aff, ok := sanitizeAffirmativeClause(c, tctx)
+		if !ok || detectActionWithContext(aff, tctx) != ActionCreate {
+			continue
+		}
+		for _, seg := range expandCreateClauseSegments(aff, tctx) {
+			core := stripCreateReferenceAndModifierPhrases(seg, kind, tctx, extraSubnets, extraProhibited)
+			if strings.TrimSpace(core) == "" {
+				continue
+			}
+			if !hasPositiveCreateIntent(core, seg, tctx) || !clauseSupportsCreateKindBound(core, kind, tctx) {
+				continue
+			}
+			if len(orderedClauseBoundCreateKinds(core, tctx)) > 1 && hasMixedKindSpecConflict(core) {
+				continue
+			}
+			explicitNames, ambiguousName := extractCreateDirectTargetNames(core, kind, tctx, extraSubnets)
+			if ambiguousName {
+				continue
+			}
+			segMatches := false
+			if len(explicitNames) > 0 {
+				segMatches = matchesAnyTargetName(explicitNames, matchers)
+			} else if !(kind != KindFloatingIP && clauseMentionsAnyMatcher(seg, matchers) && !clauseMentionsAnyMatcher(core, matchers)) {
+				segMatches = true
+			}
+			if !segMatches {
+				continue
+			}
+			img, hasImg, err := extractWorkloadImageRef(seg, tctx)
+			if err != nil {
+				return "", true, err
+			}
+			if hasImg {
+				if hasFoundImg && img != foundImg {
+					return "", true, fmt.Errorf("conflicting explicit image_ref values %q and %q for %s %q", foundImg, img, kind, target)
+				}
+				foundImg = img
+				hasFoundImg = true
+			}
+		}
+	}
+	return foundImg, hasFoundImg, nil
 }
