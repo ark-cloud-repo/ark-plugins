@@ -2689,10 +2689,21 @@ func TestParentheticalAndBracketedDisjunctionRejectionWithSpecAndQuotedControls(
 		`Create VM "vm-a" {또는 VM "vm-b" 생성}`,
 		`Create VM "vm-a" —또는 VM "vm-b" 생성`,
 		`Create VM "vm-a".또는 VM "vm-b" 생성`,
+		`Create VM vm-a/VM vm-b`,
+		`Create VM vm-a/vm-b`,
+		`Create VM vm-a / VM vm-b`,
+		`Create VM "vm-a" with image ghcr.io/or/ubuntu:24.04/ghcr.io/ark/debian:12`,
+		`Create VM "vm-a" with image ubuntu:24/debian:12`,
 	}
 	for _, prompt := range disjunctivePrompts {
 		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		if reqs := collectRequiredExplicitCreateTargets(prompt, tctx, nil); len(reqs) != 0 {
+			t.Fatalf("%q: expected collectRequiredExplicitCreateTargets empty on disjunction, got %+v", prompt, reqs)
+		}
 		for _, target := range []string{"vm-a", "vm-b"} {
+			if err := validateCreateCandidate(KindVirtualMachine, target, nil, tctx, prompt, nil); err == nil {
+				t.Fatalf("%q: expected validateCreateCandidate to reject candidate %s", prompt, target)
+			}
 			if _, err := ValidateDecisionOutput(input, []TransactionOperation{
 				{
 					OperationID: "op-single",
@@ -2728,6 +2739,9 @@ func TestParentheticalAndBracketedDisjunctionRejectionWithSpecAndQuotedControls(
 		{`Create VM vm-or-01`, "vm-or-01"},
 		{`Create VM or-vm`, "or-vm"},
 		{`Create VM "vm-a" with image ghcr.io/ark/ubuntu:24.04`, "vm-a"},
+		{`Create VM "vm-a" with image ghcr.io/or/ubuntu:24.04`, "vm-a"},
+		{`Create VM "vm-a" with image ghcr.io/or/ubuntu`, "vm-a"},
+		{`Create VM "vm-a" with image ark/or:24.04`, "vm-a"},
 	}
 	for _, tc := range validSingleControls {
 		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
