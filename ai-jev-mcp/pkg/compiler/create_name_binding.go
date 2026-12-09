@@ -3,14 +3,295 @@ package compiler
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 )
 
 var (
-	reLeadingCreateVerbEN  = regexp.MustCompile(`(?i)^\s*(create|provision|launch|deploy|add|make|spin\s+up|boot|allocate|request|issue)\b`)
-	reTrailingCreateVerbKO = regexp.MustCompile(`(?:생성|만들|추가|배포|구축|설치|할당|발급)[^,;]*$`)
-	reCreateSplitCoord     = regexp.MustCompile(`(?i)(?:,\s*and\s+|\s+and\s+|\s+및\s+|\s+하고\s+|,\s+|(?:와|과|랑)\s+)`)
+	reLeadingCreateVerbEN    = regexp.MustCompile(`(?i)^\s*(create|provision|launch|deploy|add|make|spin\s+up|boot|allocate|request|issue)\b`)
+	reTrailingCreateVerbKO   = regexp.MustCompile(`(?:생성|만들|추가|배포|구축|설치|할당|발급)[^,;]*$`)
+	reCreateSplitCoord       = regexp.MustCompile(`(?i)(?:,\s*and\s+|\s+and\s+|\s+및\s+|\s+하고\s+|,\s+|(?:와|과|랑)\s+)`)
+	reCreateQualifierKeyWord = regexp.MustCompile(`(?i)\b(?:image|image_ref|node|node_name|pool|storage_pool|gpu|gpu_profile|cidr|cidr_block|gateway|gateway_ip|vlan|vlan_id|mtu|access_mode|subnet_id|vpc_id|ip|ip_address)\b`)
+	reStandaloneSpecKVField  = regexp.MustCompile(`(?i)^(?:v?cpu|cpu|cores?|ram|mem|memory|memory_mib|size|size_gib|cidr|cidr_block|gateway|gateway_ip|vlan|vlan_id|mtu|ip|ip_address|subnet_id|vpc_id|pool_name|storage_pool|access_mode|node_name|gpu_profile|nic_name|코어|메모리|디스크)\s*(?:=|:)\s*\S`)
 )
+
+func stripValidExplicitImageSpans(s string) string {
+	rawMatches := scanExplicitWorkloadImageMatches(s)
+	if len(rawMatches) == 0 {
+		return s
+	}
+	var valid []explicitWorkloadImageMatch
+	for _, m := range rawMatches {
+		if m.err == nil && m.start >= 0 && m.end > m.start && m.end <= len(s) {
+			valid = append(valid, m)
+		}
+	}
+	if len(valid) == 0 {
+		return s
+	}
+	sort.Slice(valid, func(i, j int) bool {
+		if valid[i].start != valid[j].start {
+			return valid[i].start < valid[j].start
+		}
+		return valid[i].end < valid[j].end
+	})
+	var b strings.Builder
+	last := 0
+	for _, m := range valid {
+		if m.start < last {
+			continue
+		}
+		b.WriteString(s[last:m.start])
+		b.WriteByte(' ')
+		last = m.end
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+func stripExplicitImageMatchSpansOrErrors(s string, rawMatches []explicitWorkloadImageMatch) string {
+	type span struct{ start, end int }
+	var spans []span
+	for _, m := range rawMatches {
+		start := m.start
+		end := m.end
+		if start < 0 || start >= len(s) {
+			continue
+		}
+		if m.err != nil {
+			pos := end
+			if pos < start {
+				pos = start
+			}
+			for pos < len(s) && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '=' || s[pos] == ':') {
+				pos++
+			}
+			for pos < len(s) && s[pos] != ',' && s[pos] != ';' && s[pos] != '\n' && s[pos] != '\r' {
+				pos++
+			}
+			end = pos
+		}
+		if end > start && end <= len(s) {
+			spans = append(spans, span{start: start, end: end})
+		}
+	}
+	if len(spans) == 0 {
+		return s
+	}
+	sort.Slice(spans, func(i, j int) bool {
+		if spans[i].start != spans[j].start {
+			return spans[i].start < spans[j].start
+		}
+		return spans[i].end < spans[j].end
+	})
+	var b strings.Builder
+	last := 0
+	for _, sp := range spans {
+		if sp.start < last {
+			continue
+		}
+		b.WriteString(s[last:sp.start])
+		b.WriteByte(' ')
+		last = sp.end
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+func isQualifierKeyInResourceNameSlot(s string, start, end int) bool {
+	trimmedAfter := strings.TrimLeft(s[end:], " \t")
+	if strings.HasPrefix(trimmedAfter, "=") || strings.HasPrefix(trimmedAfter, ":") {
+		return false
+	}
+	if start > 0 && (isIdentCharByte(s[start-1]) || s[start-1] == '/' || s[start-1] == ':' || s[start-1] == '@' || s[start-1] == '.') {
+		return false
+	}
+	if end < len(s) && (isIdentCharByte(s[end]) || s[end] == '/' || s[end] == '@') {
+		return false
+	}
+	before := s[:start]
+	after := s[end:]
+	tok := strings.ToLower(s[start:end])
+	return endsWithKindOrTargetCue(before) ||
+		endsWithActionVerb(before) ||
+		(startsWithPreKindSpecTarget(after) && !isGenericPreKindModifier(tok))
+}
+
+func protectCreateResourceNameSlots(core string) string {
+	cur := stripValidExplicitImageSpans(core)
+	qRanges := reQuotedSpan.FindAllStringIndex(cur, -1)
+	locs := reCreateQualifierKeyWord.FindAllStringIndex(cur, -1)
+	if len(locs) == 0 {
+		return cur
+	}
+	var b strings.Builder
+	last := 0
+	for _, loc := range locs {
+		start, end := loc[0], loc[1]
+		if start < last || isInsideQuotedRange(qRanges, start, end) {
+			continue
+		}
+		if !isQualifierKeyInResourceNameSlot(cur, start, end) {
+			continue
+		}
+		b.WriteString(cur[last:start])
+		b.WriteByte('"')
+		b.WriteString(cur[start:end])
+		b.WriteByte('"')
+		last = end
+	}
+	if last == 0 {
+		return cur
+	}
+	b.WriteString(cur[last:])
+	return b.String()
+}
+
+func sanitizeCreateNameScanGuarded(core, kind string, tctx *TenantContext, extraSubnets []string) string {
+	return sanitizeCreateNameScan(protectCreateResourceNameSlots(core), kind, tctx, extraSubnets)
+}
+
+func extractCreateDirectTargetNamesGuarded(core, kind string, tctx *TenantContext, extraSubnets []string) ([]string, bool) {
+	return extractCreateDirectTargetNames(protectCreateResourceNameSlots(core), kind, tctx, extraSubnets)
+}
+
+func isStandaloneSpecFieldClause(raw string, tctx *TenantContext) (bool, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false, false
+	}
+	if hasCreateAction(s, tctx) || hasUpdateAction(s, tctx) || hasDeleteAction(s, tctx) ||
+		isClauseNegatedOrProtective(s, tctx) || isOpenNegationLead(s, tctx) ||
+		hasOpenEnglishNegationScope(s, tctx) || hasTrailingClauseFinalProhibition(s, tctx) {
+		return false, false
+	}
+	imgMatches := scanExplicitWorkloadImageMatches(s)
+	if len(imgMatches) > 0 {
+		rem := stripExplicitImageMatchSpansOrErrors(s, imgMatches)
+		if len(extractExplicitKindsInSegment(rem, tctx)) == 0 {
+			return true, true
+		}
+		return false, false
+	}
+	if reStandaloneSpecKVField.MatchString(s) && len(extractExplicitKindsInSegment(s, tctx)) == 0 {
+		low := strings.ToLower(s)
+		reqWL := strings.HasPrefix(low, "vcpu") ||
+			strings.HasPrefix(low, "cpu") ||
+			strings.HasPrefix(low, "core") ||
+			strings.HasPrefix(low, "ram") ||
+			strings.HasPrefix(low, "mem") ||
+			strings.HasPrefix(low, "gpu") ||
+			strings.HasPrefix(s, "코어") ||
+			strings.HasPrefix(s, "메모리")
+		return true, reqWL
+	}
+	return false, false
+}
+
+func canBindFieldLineToCreateClause(prevClause string, requiresWorkload bool, tctx *TenantContext) bool {
+	ml := parseMarkdownLine(prevClause)
+	aff, ok := sanitizeAffirmativeClause(ml.bare, tctx)
+	if !ok || detectActionWithContext(aff, tctx) != ActionCreate {
+		return false
+	}
+	if !hasPositiveCreateIntent(aff, aff, tctx) {
+		return false
+	}
+	segs := expandCreateClauseSegments(aff, tctx)
+	if len(segs) != 1 {
+		return false
+	}
+	kinds := orderedClauseBoundCreateKinds(aff, tctx)
+	if len(kinds) > 1 {
+		return false
+	}
+	prevKind := ""
+	if len(kinds) == 1 {
+		prevKind = kinds[0]
+	} else {
+		detKind, _, _ := detectExplicitKind(aff, tctx)
+		prevKind = detKind
+	}
+	if requiresWorkload && prevKind != "" && prevKind != KindVirtualMachine && prevKind != KindPod {
+		return false
+	}
+	core := stripCreateReferenceAndModifierPhrases(aff, prevKind, tctx, nil, nil)
+	names, ambig := extractCreateDirectTargetNamesGuarded(core, prevKind, tctx, nil)
+	if ambig || len(names) > 1 {
+		return false
+	}
+	return true
+}
+
+func bindFieldContinuationLines(prompt string, tctx *TenantContext) (string, error) {
+	normalized := normalizePromptText(prompt)
+	lines := strings.Split(normalized, "\n")
+	outLines := make([]string, 0, len(lines))
+	lastBindIdx := -1
+	lastQuoteDepth := 0
+	inProhibList := false
+	openDelim := 0
+
+	for _, raw := range lines {
+		ml := parseMarkdownLine(raw)
+		if ml.text == "" {
+			lastBindIdx = -1
+			if ml.quoteDepth < lastQuoteDepth {
+				inProhibList = false
+			}
+			outLines = append(outLines, raw)
+			continue
+		}
+		if openDelim > 0 {
+			outLines = append(outLines, raw)
+			openDelim = unclosedDelimiterDepth(strings.Join(outLines, "\n"))
+			continue
+		}
+		if ml.quoteDepth < lastQuoteDepth {
+			lastBindIdx = -1
+			inProhibList = false
+		}
+		isField, reqWL := isStandaloneSpecFieldClause(ml.bare, tctx)
+		if isField {
+			if lastBindIdx < 0 || !canBindFieldLineToCreateClause(outLines[lastBindIdx], reqWL, tctx) {
+				return "", fmt.Errorf("standalone field line %q cannot be bound to a single preceding create target", ml.bare)
+			}
+			outLines[lastBindIdx] = strings.TrimRight(outLines[lastBindIdx], " \t,:") + ", " + ml.bare
+			continue
+		}
+		outLines = append(outLines, raw)
+		openDelim = unclosedDelimiterDepth(strings.Join(outLines, "\n"))
+		if isProhibitionListHeader(ml.bare, tctx) {
+			inProhibList = true
+			lastBindIdx = -1
+		} else if inProhibList && ml.isListItem && ml.quoteDepth >= lastQuoteDepth {
+			lastBindIdx = -1
+		} else {
+			inProhibList = false
+			if !endsWithHardSentenceTerminator(ml.text) && canBindFieldLineToCreateClause(ml.bare, false, tctx) {
+				lastBindIdx = len(outLines) - 1
+				lastQuoteDepth = ml.quoteDepth
+			} else {
+				lastBindIdx = -1
+			}
+		}
+	}
+	return strings.Join(outLines, "\n"), nil
+}
+
+func splitBoundClausesWithContext(prompt string, tctx *TenantContext) ([]string, error) {
+	joined, err := bindFieldContinuationLines(prompt, tctx)
+	if err != nil {
+		return nil, err
+	}
+	clauses := splitClausesWithContext(joined, tctx)
+	for _, c := range clauses {
+		if isField, _ := isStandaloneSpecFieldClause(c, tctx); isField {
+			return nil, fmt.Errorf("standalone field clause %q is not bound to a create target", c)
+		}
+	}
+	return clauses, nil
+}
 
 func validateCreateCandidate(
 	kind string,
@@ -26,7 +307,10 @@ func validateCreateCandidate(
 	if hasAmbiguousPromptDisjunction(prompt, tctx) {
 		return fmt.Errorf("create %s %q is ambiguous due to disjunctive prompt choices", kind, target)
 	}
-	clauses := splitClausesWithContext(prompt, tctx)
+	clauses, err := splitBoundClausesWithContext(prompt, tctx)
+	if err != nil {
+		return err
+	}
 	if len(clauses) == 0 {
 		return fmt.Errorf("create %s %q is not confirmed by any affirmative create intent in prompt", kind, target)
 	}
@@ -65,7 +349,7 @@ func validateCreateCandidate(
 			if len(orderedClauseBoundCreateKinds(core, tctx)) > 1 && hasMixedKindSpecConflict(core) {
 				continue
 			}
-			explicitNames, ambiguousName := extractCreateDirectTargetNames(core, kind, tctx, extraSubnets)
+			explicitNames, ambiguousName := extractCreateDirectTargetNamesGuarded(core, kind, tctx, extraSubnets)
 			if ambiguousName {
 				continue
 			}
@@ -246,7 +530,10 @@ func collectRequiredExplicitCreateTargets(prompt string, tctx *TenantContext, ex
 	if hasAmbiguousPromptDisjunction(prompt, tctx) {
 		return nil
 	}
-	clauses := splitClausesWithContext(prompt, tctx)
+	clauses, err := splitBoundClausesWithContext(prompt, tctx)
+	if err != nil {
+		return nil
+	}
 	if len(clauses) == 0 {
 		return nil
 	}
@@ -281,7 +568,7 @@ func collectRequiredExplicitCreateTargets(prompt string, tctx *TenantContext, ex
 				if !hasPositiveCreateIntent(core, seg, tctx) || !clauseSupportsCreateKindBound(core, kind, tctx) {
 					continue
 				}
-				explicitNames, ambiguous := extractCreateDirectTargetNames(core, kind, tctx, extraSubnets)
+				explicitNames, ambiguous := extractCreateDirectTargetNamesGuarded(core, kind, tctx, extraSubnets)
 				if ambiguous || len(explicitNames) == 0 {
 					continue
 				}
