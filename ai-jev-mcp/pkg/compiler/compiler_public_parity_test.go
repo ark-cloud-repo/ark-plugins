@@ -202,6 +202,12 @@ func TestPublicCompileParityDisjunctionAndImageRef(t *testing.T) {
 			{`Create VM image with image bitnami/nginx`, "image", "bitnami/nginx"},
 			{"Create VM vm-a\nimage: bitnami/nginx", "vm-a", "bitnami/nginx"},
 			{"Create VM vm-a\n  image: bitnami/nginx", "vm-a", "bitnami/nginx"},
+			{`Create VM "vm-a" with image registry:80/acme/nginx`, "vm-a", "registry:80/acme/nginx"},
+			{`Create VM "vm-a" with image [::1]:5000/acme/nginx`, "vm-a", "[::1]:5000/acme/nginx"},
+			{`Create VM "vm-a" with image ghcr.io/acme/update:latest`, "vm-a", "ghcr.io/acme/update:latest"},
+			{`Create VM "vm-a" with image ghcr.io/acme/delete:latest`, "vm-a", "ghcr.io/acme/delete:latest"},
+			{`Create VM "vm-a" with image ghcr.io/acme/keep:latest`, "vm-a", "ghcr.io/acme/keep:latest"},
+			{`Create VM "vm-a" with image registry:80/acme/update:latest`, "vm-a", "registry:80/acme/update:latest"},
 		} {
 			srvRight := newMockGeminiEnvelopeServer([]map[string]any{
 				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": tc.target, "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": tc.imgRef}},
@@ -261,6 +267,7 @@ func TestPublicCompileParityDisjunctionAndImageRef(t *testing.T) {
 			`Create VM localhost:7/nginx`,
 			`Create VM localhost/second`,
 			`Create VM first.example/second`,
+			`Create VM registry:80/second`,
 			"image: bitnami/nginx",
 			"Create VM vm-a\nDo not create VM vm-b\nimage: bitnami/nginx",
 		} {

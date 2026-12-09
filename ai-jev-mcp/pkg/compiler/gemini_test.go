@@ -1671,6 +1671,12 @@ func TestPublicCompileNumericDisjunctionAndUntaggedImages(t *testing.T) {
 		{`Create VM image with image bitnami/nginx`, "image", "bitnami/nginx"},
 		{"Create VM vm-a\nimage: bitnami/nginx", "vm-a", "bitnami/nginx"},
 		{"Create VM vm-a\n  image: bitnami/nginx", "vm-a", "bitnami/nginx"},
+		{`Create VM "vm-a" with image registry:80/acme/nginx`, "vm-a", "registry:80/acme/nginx"},
+		{`Create VM "vm-a" with image [::1]:5000/acme/nginx`, "vm-a", "[::1]:5000/acme/nginx"},
+		{`Create VM "vm-a" with image ghcr.io/acme/update:latest`, "vm-a", "ghcr.io/acme/update:latest"},
+		{`Create VM "vm-a" with image ghcr.io/acme/delete:latest`, "vm-a", "ghcr.io/acme/delete:latest"},
+		{`Create VM "vm-a" with image ghcr.io/acme/keep:latest`, "vm-a", "ghcr.io/acme/keep:latest"},
+		{`Create VM "vm-a" with image registry:80/acme/update:latest`, "vm-a", "registry:80/acme/update:latest"},
 	} {
 		srvOK := newMockGeminiEnvelopeServer([]map[string]any{
 			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": tc.target, "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": tc.imgRef}},
@@ -1692,6 +1698,29 @@ func TestPublicCompileNumericDisjunctionAndUntaggedImages(t *testing.T) {
 			t.Fatalf("%q: expected E2E Gemini target=%q image_ref=%q, got tx=%+v err=%v", tc.prompt, tc.target, tc.imgRef, txGem, errGem)
 		}
 
+		for _, badDraft := range [][]map[string]any{
+			{{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": tc.target, "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}}},
+			{{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": tc.target, "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}}},
+		} {
+			srvBad := newMockGeminiEnvelopeServer(badDraft, "gemini-3.5-flash-lite-001")
+			txFB, errFB := CompileWithContext(context.Background(), CompileInput{
+				Prompt:        tc.prompt,
+				TenantID:      "prod-core",
+				TenantContext: refTctx,
+			}, Config{
+				APIKey:                 "test-key",
+				Model:                  DefaultGeminiModel,
+				BaseURL:                srvBad.URL,
+				AllowLocalTestEndpoint: true,
+				Timeout:                2 * time.Second,
+			})
+			srvBad.Close()
+			if errFB != nil || txFB.EngineSource != EngineSourceDeterministicFallback || len(txFB.Operations) != 1 ||
+				txFB.Operations[0].TargetName != tc.target || txFB.Operations[0].Spec["image_ref"] != tc.imgRef {
+				t.Fatalf("%q: expected E2E fallback preserving target=%q image_ref=%q, got tx=%+v err=%v", tc.prompt, tc.target, tc.imgRef, txFB, errFB)
+			}
+		}
+
 		txDet, errDet := CompileWithContext(context.Background(), CompileInput{
 			Prompt:        tc.prompt,
 			TenantID:      "prod-core",
@@ -1705,6 +1734,7 @@ func TestPublicCompileNumericDisjunctionAndUntaggedImages(t *testing.T) {
 
 	for _, badPrompt := range []string{
 		`Create VM localhost:7/nginx`,
+		`Create VM registry:80/second`,
 		"image: bitnami/nginx",
 		"Create VM vm-a\nDo not create VM vm-b\nimage: bitnami/nginx",
 	} {
