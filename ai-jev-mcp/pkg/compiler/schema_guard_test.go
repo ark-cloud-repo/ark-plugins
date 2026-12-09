@@ -3204,4 +3204,59 @@ func TestSchemaGuardR8ImagePortSlotAndMultilineFieldBinding(t *testing.T) {
 			t.Fatalf("%q: expected ValidateDecisionOutput error for slash target", badTargetPrompt)
 		}
 	}
+
+	numericAndBadOCICases := []struct {
+		prompt string
+		imgRef string
+	}{
+		{"Create VM vm-a\nimage: 127.0.0.1:80/123", "127.0.0.1:80/123"},
+		{"Create VM vm-a\nimage: [::1]:80/123", "[::1]:80/123"},
+		{"Create VM vm-a with image 127.0.0.1:80/123", "127.0.0.1:80/123"},
+		{"Create VM vm-a with image [::1]:80/123", "[::1]:80/123"},
+		{"Create VM vm-a\nimage: 127.0.0.1:80/123/update:latest", "127.0.0.1:80/123/update:latest"},
+		{"Create VM vm-a\nimage: [::1]:80/123/delete:latest", "[::1]:80/123/delete:latest"},
+	}
+	for _, tc := range numericAndBadOCICases {
+		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
+		tx, err := CompileDeterministicWithContext(input, "test")
+		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].TargetName != "vm-a" || tx.Operations[0].Spec["image_ref"] != tc.imgRef {
+			t.Fatalf("%q: deterministic got tx=%+v err=%v", tc.prompt, tx, err)
+		}
+		if _, errOmit := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-oci-omit", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "vm-a", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096}},
+		}); errOmit == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject omitted image_ref", tc.prompt)
+		}
+		if _, errSub := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-oci-sub", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "vm-a", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+		}); errSub == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject substituted image_ref", tc.prompt)
+		}
+		if validated, errOK := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-oci-ok", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "vm-a", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": tc.imgRef}},
+		}); errOK != nil || len(validated) != 1 || validated[0].Spec["image_ref"] != tc.imgRef {
+			t.Fatalf("%q: expected ValidateDecisionOutput to accept %q, got %+v err=%v", tc.prompt, tc.imgRef, validated, errOK)
+		}
+	}
+
+	for _, badCase := range []struct {
+		prompt string
+		imgRef string
+	}{
+		{"Create VM vm-a\nimage: registry:80/org/foo._bar:prod", "registry:80/org/foo._bar:prod"},
+		{"Create VM vm-a with image registry:80/org/foo._bar:prod", "registry:80/org/foo._bar:prod"},
+		{"Create VM vm-a with image foo._bar:prod", "foo._bar:prod"},
+		{"Create VM 127.0.0.1:80/123", "library/ubuntu"},
+		{"Create VM [::1]:80/123", "library/ubuntu"},
+	} {
+		input := CompileInput{Prompt: badCase.prompt, TenantID: "prod-core", TenantContext: tctx}
+		if tx, err := CompileDeterministicWithContext(input, "test"); err == nil {
+			t.Fatalf("%q: expected deterministic error, got tx=%+v", badCase.prompt, tx)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-bad-oci", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "vm-a", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": badCase.imgRef}},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput error", badCase.prompt)
+		}
+	}
 }
