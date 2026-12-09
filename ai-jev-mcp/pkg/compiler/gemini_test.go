@@ -1766,4 +1766,83 @@ func TestPublicCompileNumericDisjunctionAndUntaggedImages(t *testing.T) {
 			t.Fatalf("%q: expected E2E keyless compile to reject, got tx=%+v err=%v", badPrompt, txDet, errDet)
 		}
 	}
+
+	for _, imgCase := range []struct {
+		prompt string
+		imgRef string
+	}{
+		{"Create VM vm-a\nimage: 127.0.0.1:80/123", "127.0.0.1:80/123"},
+		{"Create VM vm-a\nimage: [::1]:80/123", "[::1]:80/123"},
+		{"Create VM vm-a with image 127.0.0.1:80/123", "127.0.0.1:80/123"},
+		{"Create VM vm-a with image [::1]:80/123", "[::1]:80/123"},
+		{"Create VM vm-a\nimage: 127.0.0.1:80/123/update:latest", "127.0.0.1:80/123/update:latest"},
+		{"Create VM vm-a\nimage: [::1]:80/123/delete:latest", "[::1]:80/123/delete:latest"},
+	} {
+		srvOK := newMockGeminiEnvelopeServer([]map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": imgCase.imgRef}},
+		}, "gemini-3.5-flash-lite-001")
+		txGem, errGem := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        imgCase.prompt,
+			TenantID:      "prod-core",
+			TenantContext: refTctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srvOK.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srvOK.Close()
+		if errGem != nil || txGem.EngineSource != EngineSourceGemini || len(txGem.Operations) != 1 || txGem.Operations[0].Spec["image_ref"] != imgCase.imgRef {
+			t.Fatalf("%q: expected E2E Gemini image_ref=%q, got tx=%+v err=%v", imgCase.prompt, imgCase.imgRef, txGem, errGem)
+		}
+
+		txDet, errDet := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        imgCase.prompt,
+			TenantID:      "prod-core",
+			TenantContext: refTctx,
+		}, Config{})
+		if errDet != nil || txDet.EngineSource != EngineSourceDeterministicFallback || len(txDet.Operations) != 1 || txDet.Operations[0].Spec["image_ref"] != imgCase.imgRef {
+			t.Fatalf("%q: expected E2E keyless image_ref=%q, got tx=%+v err=%v", imgCase.prompt, imgCase.imgRef, txDet, errDet)
+		}
+	}
+
+	for _, badCase := range []struct {
+		prompt string
+		imgRef string
+	}{
+		{"Create VM vm-a\nimage: registry:80/org/foo._bar:prod", "registry:80/org/foo._bar:prod"},
+		{"Create VM vm-a with image registry:80/org/foo._bar:prod", "registry:80/org/foo._bar:prod"},
+		{"Create VM vm-a with image foo._bar:prod", "foo._bar:prod"},
+		{"Create VM 127.0.0.1:80/123", "library/ubuntu"},
+		{"Create VM [::1]:80/123", "library/ubuntu"},
+	} {
+		srvBad := newMockGeminiEnvelopeServer([]map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": badCase.imgRef}},
+		}, "gemini-3.5-flash-lite-001")
+		txGem, errGem := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        badCase.prompt,
+			TenantID:      "prod-core",
+			TenantContext: refTctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srvBad.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srvBad.Close()
+		if errGem == nil || len(txGem.Operations) != 0 {
+			t.Fatalf("%q: expected E2E Gemini compile to reject, got tx=%+v err=%v", badCase.prompt, txGem, errGem)
+		}
+
+		txDet, errDet := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        badCase.prompt,
+			TenantID:      "prod-core",
+			TenantContext: refTctx,
+		}, Config{})
+		if errDet == nil || len(txDet.Operations) != 0 {
+			t.Fatalf("%q: expected E2E keyless compile to reject, got tx=%+v err=%v", badCase.prompt, txDet, errDet)
+		}
+	}
 }
