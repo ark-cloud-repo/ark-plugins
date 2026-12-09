@@ -2693,7 +2693,9 @@ func TestParentheticalAndBracketedDisjunctionRejectionWithSpecAndQuotedControls(
 		`Create VM vm-a/vm-b`,
 		`Create VM vm-a / VM vm-b`,
 		`Create VM "vm-a" with image ghcr.io/or/ubuntu:24.04/ghcr.io/ark/debian:12`,
-		`Create VM "vm-a" with image ubuntu:24/debian:12`,
+		`Create VM "vm-a" with image ubuntu:24.04/debian:12`,
+		`Create VM "vm-a" with image ubuntu:latest/debian:12`,
+		`Create VM "vm-a" with image ubuntu:24 / debian:12`,
 	}
 	for _, prompt := range disjunctivePrompts {
 		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
@@ -3130,6 +3132,76 @@ func TestSchemaGuardR8ImagePortSlotAndMultilineFieldBinding(t *testing.T) {
 		}
 		if _, err := ValidateDecisionOutput(input, []TransactionOperation{tc.op}); err == nil {
 			t.Fatalf("%q: expected ValidateDecisionOutput error for unbindable field line", tc.prompt)
+		}
+	}
+
+	actionKeywordImageCases := []struct {
+		prompt string
+		imgRef string
+	}{
+		{"Create VM vm-a\nimage: ghcr.io/acme/update:latest", "ghcr.io/acme/update:latest"},
+		{"Create VM vm-a\nimage: ghcr.io/acme/delete:latest", "ghcr.io/acme/delete:latest"},
+		{"Create VM vm-a\nimage: ghcr.io/acme/keep:latest", "ghcr.io/acme/keep:latest"},
+		{"Create VM vm-a with image ghcr.io/acme/keep:latest", "ghcr.io/acme/keep:latest"},
+		{"Create VM vm-a\nimage: registry:80/acme/update:latest", "registry:80/acme/update:latest"},
+		{"Create VM vm-a with image registry:80/acme/nginx", "registry:80/acme/nginx"},
+		{"Create VM vm-a with image [::1]:5000/acme/nginx", "[::1]:5000/acme/nginx"},
+		{"Create VM vm-a with image localhost:7/nginx", "localhost:7/nginx"},
+	}
+	for _, tc := range actionKeywordImageCases {
+		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
+		tx, err := CompileDeterministicWithContext(input, "test")
+		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].TargetName != "vm-a" || tx.Operations[0].Spec["image_ref"] != tc.imgRef {
+			t.Fatalf("%q: deterministic got tx=%+v err=%v", tc.prompt, tx, err)
+		}
+		if _, errOmit := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				OperationID: "op-kw-omit",
+				Action:      ActionCreate,
+				Kind:        KindVirtualMachine,
+				TargetName:  "vm-a",
+				Spec:        map[string]any{"vcpu": 2, "memory_mib": 4096},
+			},
+		}); errOmit == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject omitted image_ref", tc.prompt)
+		}
+		if _, errWrong := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				OperationID: "op-kw-wrong",
+				Action:      ActionCreate,
+				Kind:        KindVirtualMachine,
+				TargetName:  "vm-a",
+				Spec:        map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"},
+			},
+		}); errWrong == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject library/ubuntu", tc.prompt)
+		}
+		if validated, errOK := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				OperationID: "op-kw-ok",
+				Action:      ActionCreate,
+				Kind:        KindVirtualMachine,
+				TargetName:  "vm-a",
+				Spec:        map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": tc.imgRef},
+			},
+		}); errOK != nil || len(validated) != 1 || validated[0].Spec["image_ref"] != tc.imgRef {
+			t.Fatalf("%q: expected ValidateDecisionOutput to accept %q, got %+v err=%v", tc.prompt, tc.imgRef, validated, errOK)
+		}
+	}
+
+	for _, badTargetPrompt := range []string{
+		"Create VM registry:80/second",
+		"Create VM localhost/second",
+		"Create VM first.example/second",
+	} {
+		input := CompileInput{Prompt: badTargetPrompt, TenantID: "prod-core", TenantContext: tctx}
+		if tx, err := CompileDeterministicWithContext(input, "test"); err == nil {
+			t.Fatalf("%q: expected deterministic error for slash target, got tx=%+v", badTargetPrompt, tx)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-bad-tgt", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "vm-a", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096}},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput error for slash target", badTargetPrompt)
 		}
 	}
 }

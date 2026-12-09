@@ -21,7 +21,7 @@ func Compile(input CompileInput) (TransactionRequest, error) {
 }
 
 func CompileWithContext(ctx context.Context, input CompileInput, cfg Config) (TransactionRequest, error) {
-	return compileWithFallback(ctx, input, cfg)
+	return compileIntentWithConfig(ctx, input, cfg)
 }
 
 func finalizeDeterministicOps(input CompileInput, ops []TransactionOperation) ([]TransactionOperation, error) {
