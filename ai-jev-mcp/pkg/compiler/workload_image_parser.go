@@ -3,19 +3,19 @@ package compiler
 import (
 	"fmt"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/distribution/reference"
 )
 
 var (
 	reExplicitImageKeyEN   = regexp.MustCompile(`(?i)\b(image_ref|image-ref|image)\b`)
 	reExplicitImageKeyKO   = regexp.MustCompile(`이미지(?:는|은|를|을|가|이|으로|로)?`)
-	reImageDigestSHA256    = regexp.MustCompile(`^sha256:[a-fA-F0-9]{16,64}$`)
-	reImageTagPart         = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$`)
 	reImageDomainComponent = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?$`)
-	reImageSegmentName     = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?$`)
 )
 
 type explicitWorkloadImageMatch struct {
@@ -60,7 +60,7 @@ func unquoteImageTokenPreservingCase(raw string) (string, bool) {
 }
 
 func isValidRegistryPortStr(portStr string) bool {
-	if portStr == "" || len(portStr) > 5 {
+	if portStr == "" || len(portStr) > 5 || portStr[0] == '0' {
 		return false
 	}
 	for i := 0; i < len(portStr); i++ {
@@ -72,17 +72,37 @@ func isValidRegistryPortStr(portStr string) bool {
 	return err == nil && port >= 1 && port <= 65535
 }
 
-func isValidImageRegistryDomainPort(seg string) bool {
-	if strings.HasPrefix(seg, "[") {
-		closeIdx := strings.IndexByte(seg, ']')
+func isAllNumericDottedHost(host string) bool {
+	if !strings.Contains(host, ".") {
+		return false
+	}
+	for _, lbl := range strings.Split(host, ".") {
+		if lbl == "" {
+			return false
+		}
+		for i := 0; i < len(lbl); i++ {
+			if lbl[i] < '0' || lbl[i] > '9' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isValidOCIDomain(domain string) bool {
+	if domain == "" {
+		return false
+	}
+	if strings.HasPrefix(domain, "[") {
+		closeIdx := strings.IndexByte(domain, ']')
 		if closeIdx <= 1 {
 			return false
 		}
-		addr, err := netip.ParseAddr(seg[1:closeIdx])
-		if err != nil || !addr.Is6() {
+		addr, err := netip.ParseAddr(domain[1:closeIdx])
+		if err != nil || !addr.Is6() || addr.Is4In6() || addr.Zone() != "" {
 			return false
 		}
-		rest := seg[closeIdx+1:]
+		rest := domain[closeIdx+1:]
 		if rest == "" {
 			return true
 		}
@@ -91,17 +111,19 @@ func isValidImageRegistryDomainPort(seg string) bool {
 		}
 		return isValidRegistryPortStr(rest[1:])
 	}
-	colon := strings.LastIndexByte(seg, ':')
-	if colon <= 0 || colon == len(seg)-1 {
+	host := domain
+	if colon := strings.LastIndexByte(domain, ':'); colon >= 0 {
+		host = domain[:colon]
+		portStr := domain[colon+1:]
+		if host == "" || strings.ContainsAny(host, ":[]") || !isValidRegistryPortStr(portStr) {
+			return false
+		}
+	} else if strings.ContainsAny(host, ":[]") {
 		return false
 	}
-	host := seg[:colon]
-	portStr := seg[colon+1:]
-	if strings.ContainsAny(host, ":[]") || !isValidRegistryPortStr(portStr) {
-		return false
-	}
-	if addr, err := netip.ParseAddr(host); err == nil && addr.Is4() {
-		return true
+	if isAllNumericDottedHost(host) {
+		addr, err := netip.ParseAddr(host)
+		return err == nil && addr.Is4()
 	}
 	for _, lbl := range strings.Split(host, ".") {
 		if lbl == "" || !reImageDomainComponent.MatchString(lbl) {
@@ -109,6 +131,35 @@ func isValidImageRegistryDomainPort(seg string) bool {
 		}
 	}
 	return true
+}
+
+func isValidOCIImageRef(ref string) bool {
+	if ref == "" || len(ref) > 255 {
+		return false
+	}
+	for i := 0; i < len(ref); i++ {
+		b := ref[i]
+		if b <= 0x20 || b >= 0x7f {
+			return false
+		}
+	}
+	if !strings.ContainsAny(ref, "/:@") {
+		switch strings.ToLower(ref) {
+		case "in", "on", "at", "to", "for", "with", "using", "from", "into", "under", "and", "or", "nor",
+			"as", "is", "was", "be", "are", "the", "a", "an",
+			"vm", "pod", "vpc", "subnet", "volume", "disk", "pvc", "fip", "instance", "workload", "container",
+			"named", "called", "name", "image", "image_ref", "image-ref", "none", "null":
+			return false
+		}
+		if !hasASCIIAlpha(ref) {
+			return false
+		}
+	}
+	named, err := reference.ParseNormalizedNamed(ref)
+	if err != nil {
+		return false
+	}
+	return isValidOCIDomain(reference.Domain(named))
 }
 
 func isValidWorkloadImageRef(ref string) bool {
@@ -121,20 +172,30 @@ func isValidWorkloadImageRef(ref string) bool {
 			return false
 		}
 	}
-	if strings.Contains(ref, "..") {
-		return false
-	}
 	low := strings.ToLower(ref)
-	for _, scheme := range []string{"https://", "http://", "oci://", "docker://", "s3://"} {
+	for _, scheme := range []string{"oci://", "docker://"} {
 		if strings.HasPrefix(low, scheme) {
-			rest := ref[len(scheme):]
-			if rest == "" || strings.HasPrefix(rest, "/") || strings.HasSuffix(rest, "/") || strings.Contains(rest, "//") || !hasASCIIAlpha(rest) {
+			return isValidOCIImageRef(ref[len(scheme):])
+		}
+	}
+	for _, scheme := range []string{"https://", "http://", "s3://"} {
+		if strings.HasPrefix(low, scheme) {
+			if strings.Contains(ref, "..") {
 				return false
 			}
-			for i := 0; i < len(rest); i++ {
-				switch rest[i] {
-				case '"', '\'', '`', '(', ')', '[', ']', '{', '}', '<', '>', ',', ';':
-					return false
+			u, err := url.Parse(ref)
+			if err != nil || u.Host == "" || u.User != nil || !isValidOCIDomain(u.Host) {
+				return false
+			}
+			if u.Path == "" || u.Path == "/" || strings.HasSuffix(u.Path, "/") || strings.Contains(u.Path, "//") {
+				return false
+			}
+			for _, part := range []string{u.Path, u.RawQuery, u.Fragment} {
+				for i := 0; i < len(part); i++ {
+					switch part[i] {
+					case '"', '\'', '`', '(', ')', '[', ']', '{', '}', '<', '>', ',', ';':
+						return false
+					}
 				}
 			}
 			return true
@@ -143,66 +204,7 @@ func isValidWorkloadImageRef(ref string) bool {
 	if strings.Contains(ref, "://") {
 		return false
 	}
-	switch low {
-	case "in", "on", "at", "to", "for", "with", "using", "from", "into", "under", "and", "or", "nor",
-		"as", "is", "was", "be", "are", "the", "a", "an",
-		"vm", "pod", "vpc", "subnet", "volume", "disk", "pvc", "fip", "instance", "workload", "container",
-		"named", "called", "name", "image", "image_ref", "image-ref", "none", "null":
-		return false
-	}
-	if strings.Contains(ref, "//") || strings.Contains(ref, "/:") || strings.Contains(ref, ":/") ||
-		strings.Contains(ref, "/@") || strings.Contains(ref, "@/") || strings.Contains(ref, "@@") {
-		return false
-	}
-	afterPrefix := ref
-	if strings.HasPrefix(ref, "[") {
-		if closeIdx := strings.IndexByte(ref, ']'); closeIdx > 1 {
-			afterPrefix = ref[closeIdx+1:]
-		}
-	}
-	if strings.Contains(afterPrefix, "::") {
-		return false
-	}
-	namePart := ref
-	if strings.Contains(ref, "@") {
-		left, digest, _ := strings.Cut(ref, "@")
-		if left == "" || !reImageDigestSHA256.MatchString(digest) {
-			return false
-		}
-		namePart = left
-	}
-	if !hasASCIIAlpha(namePart) {
-		return false
-	}
-	repoPart := namePart
-	lastSlash := strings.LastIndexByte(namePart, '/')
-	lastColon := strings.LastIndexByte(namePart, ':')
-	if lastColon > lastSlash {
-		tagPart := namePart[lastColon+1:]
-		if !reImageTagPart.MatchString(tagPart) {
-			return false
-		}
-		repoPart = namePart[:lastColon]
-	}
-	if repoPart == "" {
-		return false
-	}
-	segs := strings.Split(repoPart, "/")
-	for i, seg := range segs {
-		if seg == "" {
-			return false
-		}
-		if i == 0 && (strings.HasPrefix(seg, "[") || strings.Contains(seg, ":")) {
-			if !isValidImageRegistryDomainPort(seg) {
-				return false
-			}
-			continue
-		}
-		if !reImageSegmentName.MatchString(seg) {
-			return false
-		}
-	}
-	return true
+	return isValidOCIImageRef(ref)
 }
 
 func trimUnquotedImageSuffix(tok string) string {
@@ -337,6 +339,10 @@ func parseImageValueAfterCue(rest string) (string, int, int, int, bool, error) {
 	end := len(trimmed)
 	inIPv6Bracket := strings.HasPrefix(trimmed, "[")
 	for i := 0; i < len(trimmed); i++ {
+		if !inIPv6Bracket && i >= 3 && trimmed[i] == '[' && trimmed[i-3:i] == "://" {
+			inIPv6Bracket = true
+			continue
+		}
 		if inIPv6Bracket && trimmed[i] == ']' {
 			inIPv6Bracket = false
 			continue
