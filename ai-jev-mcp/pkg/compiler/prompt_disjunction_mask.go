@@ -1,7 +1,10 @@
 package compiler
 
 import (
+	"fmt"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -11,13 +14,22 @@ var (
 	reUnitSpecAlt            = regexp.MustCompile(`(?i)\b(?:\d+(?:\.\d+)?\s*(?:or|/|또는|혹은)\s*)*\d+(?:\.\d+)?\s*(?:(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|g|m|ghz|mhz)\b|(?:코어|기가|메가))(?:\s+(?:ram|mem|memory|disk|storage|메모리|디스크)\b)?(?:\s*(?:or|/|또는|혹은)\s*(?:\d+(?:\.\d+)?\s*(?:or|/|또는|혹은)\s*)*\d+(?:\.\d+)?\s*(?:(?:v?cpu|cores?|gb|gib|mb|mib|tb|tib|g|m|ghz|mhz)\b|(?:코어|기가|메가))(?:\s+(?:ram|mem|memory|disk|storage|메모리|디스크)\b)?)+`)
 	reURLToken               = regexp.MustCompile(`(?i)\b(?:https?|oci|docker|s3)://[^\s'"()\[\]{}<>,;]+`)
 	reCIDRToken              = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}\b`)
-	reImageFieldPrefixRef    = regexp.MustCompile(`(?i)((?:\b(?:image|image_ref|image-ref)(?:\s*(?:=|:)\s*|\s+(?:is|as)\s+|\s+))|(?:이미지(?:는|은|를|을|가|이)?(?:\s*(?:=|:)\s*|\s+)))((?:(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d{2,5})?|localhost(?::\d{2,5})?|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?:\d{4,5})(?:/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)+|[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)+)(?::[a-z0-9_](?:[a-z0-9._-]*[a-z0-9_])?|@sha256:[a-f0-9]{16,64})?)`)
-	reImageFieldSuffixKO     = regexp.MustCompile(`(?i)(^|[\s=(\[{<,])((?:(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d{2,5})?|localhost(?::\d{2,5})?|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?:\d{4,5})(?:/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)+|[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)+)(?::[a-z0-9_](?:[a-z0-9._-]*[a-z0-9_])?|@sha256:[a-f0-9]{16,64})?)(\s*(?:으로|로)?\s*이미지(?:으로|로|를|을)?)`)
+	reExplicitImageKeyEN     = regexp.MustCompile(`(?i)\b(image_ref|image-ref|image)\b`)
+	reExplicitImageKeyKO     = regexp.MustCompile(`이미지(?:는|은|를|을|가|이|으로|로)?`)
+	reImageDigestSHA256      = regexp.MustCompile(`^sha256:[a-fA-F0-9]{16,64}$`)
+	reImageTagPart           = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$`)
+	reImageSegmentHostPort   = regexp.MustCompile(`(?i)^(?:(?:localhost|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}):\d{1,5}|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?:\d{4,5})$`)
+	reImageSegmentName       = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?$`)
 	reUnixMultiSegPath       = regexp.MustCompile(`(?i)(^|[\s=(\[{<,])(/(?:[a-z0-9._-]+/)+[a-z0-9._-]+/?)([\s,;.)\]}>]|$)`)
 )
 
-func isImageRefBoundaryByte(b byte) bool {
-	return b != '/' && b != ':' && b != '@' && b != '|'
+type explicitWorkloadImageMatch struct {
+	start    int
+	end      int
+	valStart int
+	valEnd   int
+	val      string
+	err      error
 }
 
 func hasASCIIAlpha(s string) bool {
@@ -30,33 +42,435 @@ func hasASCIIAlpha(s string) bool {
 	return false
 }
 
-func maskImageRefRegex(text string, re *regexp.Regexp, hasSuffix bool, requireAlpha bool) string {
-	return replaceAllRegexIndexFunc(re, text, func(start int, full string, subs []string) string {
-		end := start + len(full)
-		if !hasSuffix && end < len(text) && !isImageRefBoundaryByte(text[end]) {
-			return full
+func unquoteImageTokenPreservingCase(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	switch {
+	case len(s) >= 2 && strings.HasPrefix(s, `"`) && strings.HasSuffix(s, `"`):
+		return strings.TrimSpace(s[1 : len(s)-1]), true
+	case len(s) >= 2 && strings.HasPrefix(s, `'`) && strings.HasSuffix(s, `'`):
+		return strings.TrimSpace(s[1 : len(s)-1]), true
+	case len(s) >= 2 && strings.HasPrefix(s, "`") && strings.HasSuffix(s, "`"):
+		return strings.TrimSpace(s[1 : len(s)-1]), true
+	case strings.HasPrefix(s, "“") && strings.HasSuffix(s, "”") && len(s) > len("“”"):
+		return strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(s, "“"), "”")), true
+	case strings.HasPrefix(s, "‘") && strings.HasSuffix(s, "’") && len(s) > len("‘’"):
+		return strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(s, "‘"), "’")), true
+	}
+	return s, false
+}
+
+func isValidWorkloadImageRef(ref string) bool {
+	if ref == "" || len(ref) > 255 {
+		return false
+	}
+	for i := 0; i < len(ref); i++ {
+		b := ref[i]
+		if b <= 0x20 || b >= 0x7f {
+			return false
 		}
-		if !hasSuffix && len(subs) >= 2 && !strings.ContainsAny(subs[1], "=:") && endsWithKindOrTargetCue(text[:start]) {
-			return full
+	}
+	if strings.Contains(ref, "..") {
+		return false
+	}
+	low := strings.ToLower(ref)
+	for _, scheme := range []string{"https://", "http://", "oci://", "docker://", "s3://"} {
+		if strings.HasPrefix(low, scheme) {
+			rest := ref[len(scheme):]
+			if rest == "" || strings.HasPrefix(rest, "/") || strings.HasSuffix(rest, "/") || strings.Contains(rest, "//") || !hasASCIIAlpha(rest) {
+				return false
+			}
+			for i := 0; i < len(rest); i++ {
+				switch rest[i] {
+				case '"', '\'', '`', '(', ')', '[', ']', '{', '}', '<', '>', ',', ';':
+					return false
+				}
+			}
+			return true
 		}
-		if requireAlpha && len(subs) >= 3 && !hasASCIIAlpha(subs[2]) {
-			return full
+	}
+	if strings.Contains(ref, "://") {
+		return false
+	}
+	switch low {
+	case "in", "on", "at", "to", "for", "with", "using", "from", "into", "under", "and", "or", "nor",
+		"as", "is", "was", "be", "are", "the", "a", "an",
+		"vm", "pod", "vpc", "subnet", "volume", "disk", "pvc", "fip", "instance", "workload", "container",
+		"named", "called", "name", "image", "image_ref", "image-ref", "none", "null":
+		return false
+	}
+	if strings.Contains(ref, "//") || strings.Contains(ref, "/:") || strings.Contains(ref, ":/") ||
+		strings.Contains(ref, "/@") || strings.Contains(ref, "@/") || strings.Contains(ref, "::") || strings.Contains(ref, "@@") {
+		return false
+	}
+	namePart := ref
+	if strings.Contains(ref, "@") {
+		left, digest, _ := strings.Cut(ref, "@")
+		if left == "" || !reImageDigestSHA256.MatchString(digest) {
+			return false
 		}
-		if hasSuffix && len(subs) >= 4 {
-			return subs[1] + "#IMG#" + subs[3]
+		namePart = left
+	}
+	if !hasASCIIAlpha(namePart) {
+		return false
+	}
+	repoPart := namePart
+	lastSlash := strings.LastIndexByte(namePart, '/')
+	lastColon := strings.LastIndexByte(namePart, ':')
+	if lastColon > lastSlash {
+		tagPart := namePart[lastColon+1:]
+		if !reImageTagPart.MatchString(tagPart) {
+			return false
 		}
-		if len(subs) >= 2 {
-			return subs[1] + "#IMG#"
+		repoPart = namePart[:lastColon]
+	}
+	if repoPart == "" {
+		return false
+	}
+	segs := strings.Split(repoPart, "/")
+	for i, seg := range segs {
+		if seg == "" {
+			return false
 		}
-		return "#IMG#"
+		if i == 0 && strings.Contains(seg, ":") {
+			if !reImageSegmentHostPort.MatchString(seg) {
+				return false
+			}
+			_, portStr, ok := strings.Cut(seg, ":")
+			port, err := strconv.Atoi(portStr)
+			if !ok || err != nil || port < 1 || port > 65535 {
+				return false
+			}
+			continue
+		}
+		if !reImageSegmentName.MatchString(seg) {
+			return false
+		}
+	}
+	return true
+}
+
+func trimUnquotedImageSuffix(tok string) string {
+	cur := strings.TrimRight(strings.TrimSpace(tok), ",.;)]}>")
+	for _, suf := range []string{"으로", "로", "를", "을"} {
+		if strings.HasSuffix(cur, suf) && len(cur) > len(suf) {
+			cur = strings.TrimRight(cur[:len(cur)-len(suf)], ",.;)]}>")
+			break
+		}
+	}
+	return cur
+}
+
+func isInsideRanges(ranges [][]int, start, end int) bool {
+	for _, r := range ranges {
+		if len(r) == 2 && start < r[1] && end > r[0] {
+			return true
+		}
+	}
+	return false
+}
+
+func endsWithActionVerb(before string) bool {
+	trimmed := strings.TrimRight(before, " \t,")
+	if trimmed == "" {
+		return false
+	}
+	low := strings.ToLower(trimmed)
+	for _, verb := range []string{
+		"create", "provision", "launch", "deploy", "add", "make", "boot", "allocate", "request", "issue",
+		"update", "resize", "scale", "patch", "modify", "delete", "remove", "destroy",
+		"생성", "수정", "변경", "삭제",
+	} {
+		if strings.HasSuffix(low, verb) {
+			start := len(low) - len(verb)
+			if start == 0 || !isIdentCharByte(low[start-1]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isImageKeyInResourceNameSlot(cleaned string, start, end int) bool {
+	trimmedAfter := strings.TrimLeft(cleaned[end:], " \t")
+	if strings.HasPrefix(trimmedAfter, "=") || strings.HasPrefix(trimmedAfter, ":") {
+		return false
+	}
+	before := cleaned[:start]
+	return endsWithKindOrTargetCue(before) || startsWithPreKindSpecTarget(cleaned[end:]) || endsWithActionVerb(before)
+}
+
+func parseImageValueAfterCue(rest string) (string, int, int, int, bool, error) {
+	trimmed := strings.TrimLeft(rest, " \t")
+	if trimmed == "" {
+		return "", 0, 0, 0, false, fmt.Errorf("explicit image value is missing")
+	}
+	if strings.HasPrefix(trimmed, "=") || strings.HasPrefix(trimmed, ":") {
+		trimmed = strings.TrimLeft(trimmed[1:], " \t")
+	} else {
+		low := strings.ToLower(trimmed)
+		for _, linkWord := range []string{"is ", "is\t", "as ", "as\t"} {
+			if strings.HasPrefix(low, linkWord) {
+				trimmed = strings.TrimLeft(trimmed[len(linkWord):], " \t")
+				break
+			}
+		}
+	}
+	if trimmed == "" {
+		return "", 0, 0, 0, false, fmt.Errorf("explicit image value is missing")
+	}
+	offset := len(rest) - len(trimmed)
+	if qRaw, _, ok, unterm := consumeQuotedPrefix(trimmed); ok {
+		if unterm {
+			return "", 0, 0, 0, true, fmt.Errorf("unterminated quoted image_ref")
+		}
+		inner, _ := unquoteImageTokenPreservingCase(qRaw)
+		if !isValidWorkloadImageRef(inner) {
+			return "", 0, 0, 0, true, fmt.Errorf("invalid or unsupported explicit image_ref %q", inner)
+		}
+		return inner, offset, offset + len(qRaw), offset + len(qRaw), true, nil
+	}
+	end := len(trimmed)
+	for i := 0; i < len(trimmed); i++ {
+		switch trimmed[i] {
+		case ' ', '\t', '\n', '\r', ',', ';', ')', ']', '}':
+			end = i
+			goto extracted
+		}
+	}
+extracted:
+	rawTok := trimUnquotedImageSuffix(trimmed[:end])
+	if rawTok == "" {
+		return "", 0, 0, 0, false, fmt.Errorf("explicit image value is missing")
+	}
+	if !isValidWorkloadImageRef(rawTok) {
+		return "", 0, 0, 0, true, fmt.Errorf("invalid or unsupported explicit image_ref %q", rawTok)
+	}
+	return rawTok, offset, offset + len(rawTok), offset + end, true, nil
+}
+
+func parseKOImageSuffixBeforeCue(before string) (string, int, int, bool, error) {
+	cur := strings.TrimRight(before, " \t")
+	if strings.HasSuffix(cur, ",") || strings.HasSuffix(cur, ";") {
+		return "", 0, 0, false, nil
+	}
+	for _, linkSuf := range []string{"으로", "로"} {
+		if strings.HasSuffix(cur, linkSuf) {
+			cand := strings.TrimRight(cur[:len(cur)-len(linkSuf)], " \t")
+			if cand != "" {
+				cur = cand
+			}
+			break
+		}
+	}
+	if cur == "" {
+		return "", 0, 0, false, nil
+	}
+	for _, openQ := range []struct {
+		closeTok string
+		openTok  string
+	}{
+		{`"`, `"`},
+		{`'`, `'`},
+		{"`", "`"},
+		{"”", "“"},
+		{"’", "‘"},
+	} {
+		if strings.HasSuffix(cur, openQ.closeTok) && len(cur) > len(openQ.closeTok) {
+			prefix := cur[:len(cur)-len(openQ.closeTok)]
+			openIdx := strings.LastIndex(prefix, openQ.openTok)
+			if openIdx >= 0 {
+				inner := strings.TrimSpace(prefix[openIdx+len(openQ.openTok):])
+				if !isValidWorkloadImageRef(inner) {
+					return "", 0, 0, true, fmt.Errorf("invalid or unsupported explicit image_ref %q", inner)
+				}
+				return inner, openIdx, len(cur), true, nil
+			}
+		}
+	}
+	fields := strings.Fields(cur)
+	if len(fields) == 0 {
+		return "", 0, 0, false, nil
+	}
+	lastRaw := fields[len(fields)-1]
+	lastTok := trimUnquotedImageSuffix(lastRaw)
+	switch lastTok {
+	case "", "기본", "기본값", "새", "신규", "기존", "동일", "같은", "해당":
+		return "", 0, 0, false, nil
+	}
+	if isActionWordToken(lastTok) || isStopToken(lastTok) || isDisallowedCreateTargetToken(lastTok) {
+		return "", 0, 0, false, nil
+	}
+	if !isValidWorkloadImageRef(lastTok) {
+		return "", 0, 0, true, fmt.Errorf("invalid or unsupported explicit image_ref %q", lastTok)
+	}
+	valStart := strings.LastIndex(cur, lastRaw)
+	if valStart < 0 {
+		valStart = 0
+	}
+	return lastTok, valStart, valStart + len(lastTok), true, nil
+}
+
+func scanExplicitWorkloadImageMatches(cleaned string) []explicitWorkloadImageMatch {
+	if strings.TrimSpace(cleaned) == "" {
+		return nil
+	}
+	var matches []explicitWorkloadImageMatch
+	quotedRanges := reQuotedSpan.FindAllStringIndex(cleaned, -1)
+	var consumedRanges [][]int
+
+	for _, loc := range reExplicitImageKeyEN.FindAllStringIndex(cleaned, -1) {
+		start, end := loc[0], loc[1]
+		if isInsideQuotedRange(quotedRanges, start, end) || isInsideRanges(consumedRanges, start, end) {
+			continue
+		}
+		if start > 0 && (isIdentCharByte(cleaned[start-1]) || cleaned[start-1] == '/' || cleaned[start-1] == ':' || cleaned[start-1] == '@' || cleaned[start-1] == '.') {
+			continue
+		}
+		if end < len(cleaned) {
+			nextB := cleaned[end]
+			if nextB == '-' || nextB == '_' || nextB == '.' || nextB == '/' || nextB == '@' {
+				continue
+			}
+		}
+		if isImageKeyInResourceNameSlot(cleaned, start, end) {
+			continue
+		}
+		val, vStart, vEnd, consumedEnd, _, err := parseImageValueAfterCue(cleaned[end:])
+		if err != nil {
+			matches = append(matches, explicitWorkloadImageMatch{start: start, end: end, err: err})
+			continue
+		}
+		consumedRanges = append(consumedRanges, []int{start, end + consumedEnd})
+		matches = append(matches, explicitWorkloadImageMatch{
+			start:    start,
+			end:      end + consumedEnd,
+			valStart: end + vStart,
+			valEnd:   end + vEnd,
+			val:      val,
+		})
+	}
+
+	for _, loc := range reExplicitImageKeyKO.FindAllStringIndex(cleaned, -1) {
+		start, end := loc[0], loc[1]
+		if isInsideQuotedRange(quotedRanges, start, end) || isInsideRanges(consumedRanges, start, end) {
+			continue
+		}
+		if start > 0 && isIdentCharByte(cleaned[start-1]) {
+			continue
+		}
+		if end < len(cleaned) && isIdentCharByte(cleaned[end]) {
+			continue
+		}
+		matchedTok := cleaned[start:end]
+		if matchedTok == "이미지로" || matchedTok == "이미지으로" {
+			val, valStart, valEnd, found, err := parseKOImageSuffixBeforeCue(cleaned[:start])
+			if err != nil {
+				matches = append(matches, explicitWorkloadImageMatch{start: start, end: end, err: err})
+				continue
+			}
+			if !found {
+				matches = append(matches, explicitWorkloadImageMatch{start: start, end: end, err: fmt.Errorf("explicit image value is missing before %q", matchedTok)})
+				continue
+			}
+			consumedRanges = append(consumedRanges, []int{valStart, end})
+			matches = append(matches, explicitWorkloadImageMatch{
+				start:    valStart,
+				end:      end,
+				valStart: valStart,
+				valEnd:   valEnd,
+				val:      val,
+			})
+			continue
+		}
+		afterCueTrimmed := strings.TrimLeft(cleaned[end:], " \t")
+		if strings.HasPrefix(afterCueTrimmed, ":") || strings.HasPrefix(afterCueTrimmed, "=") {
+			val, vStart, vEnd, consumedEnd, _, err := parseImageValueAfterCue(cleaned[end:])
+			if err != nil {
+				matches = append(matches, explicitWorkloadImageMatch{start: start, end: end, err: err})
+				continue
+			}
+			consumedRanges = append(consumedRanges, []int{start, end + consumedEnd})
+			matches = append(matches, explicitWorkloadImageMatch{
+				start:    start,
+				end:      end + consumedEnd,
+				valStart: end + vStart,
+				valEnd:   end + vEnd,
+				val:      val,
+			})
+			continue
+		}
+		suffixVal, valStart, valEnd, suffixFound, suffixErr := parseKOImageSuffixBeforeCue(cleaned[:start])
+		if suffixErr != nil {
+			matches = append(matches, explicitWorkloadImageMatch{start: start, end: end, err: suffixErr})
+			continue
+		}
+		if suffixFound {
+			consumedRanges = append(consumedRanges, []int{valStart, end})
+			matches = append(matches, explicitWorkloadImageMatch{
+				start:    valStart,
+				end:      end,
+				valStart: valStart,
+				valEnd:   valEnd,
+				val:      suffixVal,
+			})
+			continue
+		}
+		val, vStart, vEnd, consumedEnd, _, err := parseImageValueAfterCue(cleaned[end:])
+		if err != nil {
+			matches = append(matches, explicitWorkloadImageMatch{start: start, end: end, err: err})
+			continue
+		}
+		consumedRanges = append(consumedRanges, []int{start, end + consumedEnd})
+		matches = append(matches, explicitWorkloadImageMatch{
+			start:    start,
+			end:      end + consumedEnd,
+			valStart: end + vStart,
+			valEnd:   end + vEnd,
+			val:      val,
+		})
+	}
+
+	return matches
+}
+
+func maskExplicitWorkloadImages(text string) string {
+	rawMatches := scanExplicitWorkloadImageMatches(text)
+	if len(rawMatches) == 0 {
+		return text
+	}
+	var valid []explicitWorkloadImageMatch
+	for _, m := range rawMatches {
+		if m.err == nil && m.valStart >= 0 && m.valEnd > m.valStart && m.valEnd <= len(text) {
+			valid = append(valid, m)
+		}
+	}
+	if len(valid) == 0 {
+		return text
+	}
+	sort.Slice(valid, func(i, j int) bool {
+		if valid[i].valStart != valid[j].valStart {
+			return valid[i].valStart < valid[j].valStart
+		}
+		return valid[i].valEnd < valid[j].valEnd
 	})
+	var b strings.Builder
+	last := 0
+	for _, m := range valid {
+		if m.valStart < last {
+			continue
+		}
+		b.WriteString(text[last:m.valStart])
+		b.WriteString("#IMG#")
+		last = m.valEnd
+	}
+	b.WriteString(text[last:])
+	return b.String()
 }
 
 func maskProtectedSlashTokens(text string) string {
 	cur := reURLToken.ReplaceAllString(text, " #URL# ")
 	cur = reCIDRToken.ReplaceAllString(cur, " #CIDR# ")
-	cur = maskImageRefRegex(cur, reImageFieldPrefixRef, false, true)
-	cur = maskImageRefRegex(cur, reImageFieldSuffixKO, true, true)
+	cur = maskExplicitWorkloadImages(cur)
 	for i := 0; i < 4; i++ {
 		next := replaceAllRegexIndexFunc(reUnixMultiSegPath, cur, func(start int, full string, subs []string) string {
 			if len(subs) < 4 {
@@ -196,7 +610,7 @@ func hasExplicitSpecOrTargetContextBefore(s string, start int) bool {
 			return false
 		}
 		prev := strings.ToLower(strings.Trim(fields[len(fields)-2], ",.;()[]{}"))
-		return prev == "#spec#" || isSpecToken(prev) || isNumericSpecPrefixKey(prev) || reCreateSpecUnitToken.MatchString(prev)
+		return prev == "#spec#" || prev == "#img#" || isSpecToken(prev) || isNumericSpecPrefixKey(prev) || reCreateSpecUnitToken.MatchString(prev)
 	}
 	if isNumericSpecPrefixKey(last) {
 		return true
