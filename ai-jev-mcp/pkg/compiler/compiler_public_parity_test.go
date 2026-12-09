@@ -190,4 +190,107 @@ func TestPublicCompileParityDisjunctionAndImageRef(t *testing.T) {
 	if errNamedImgDet != nil || txNamedImgDet.EngineSource != EngineSourceDeterministicFallback || len(txNamedImgDet.Operations) != 1 || txNamedImgDet.Operations[0].TargetName != "image" || txNamedImgDet.Operations[0].Spec["image_ref"] != "ubuntu-24.04-cloudimg" {
 		t.Fatalf("expected public keyless Create VM image to pass with target image and default image_ref, got tx=%+v err=%v", txNamedImgDet, errNamedImgDet)
 	}
+
+	for iter := 0; iter < 3; iter++ {
+		for _, tc := range []struct {
+			prompt string
+			target string
+			imgRef string
+		}{
+			{`Create VM "vm-a" with image localhost:7/nginx`, "vm-a", "localhost:7/nginx"},
+			{`Create VM "vm-a" with image "localhost:7/nginx"`, "vm-a", "localhost:7/nginx"},
+			{`Create VM image with image bitnami/nginx`, "image", "bitnami/nginx"},
+			{"Create VM vm-a\nimage: bitnami/nginx", "vm-a", "bitnami/nginx"},
+			{"Create VM vm-a\n  image: bitnami/nginx", "vm-a", "bitnami/nginx"},
+		} {
+			srvRight := newMockGeminiEnvelopeServer([]map[string]any{
+				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": tc.target, "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": tc.imgRef}},
+			}, "gemini-3.5-flash-lite-001")
+			txRight, errRight := CompileWithContext(context.Background(), CompileInput{
+				Prompt:        tc.prompt,
+				TenantID:      "prod-core",
+				TenantContext: tctx,
+			}, Config{
+				APIKey:                 "test-key",
+				Model:                  DefaultGeminiModel,
+				BaseURL:                srvRight.URL,
+				AllowLocalTestEndpoint: true,
+				Timeout:                2 * time.Second,
+			})
+			srvRight.Close()
+			if errRight != nil || txRight.EngineSource != EngineSourceGemini || len(txRight.Operations) != 1 ||
+				txRight.Operations[0].TargetName != tc.target || txRight.Operations[0].Spec["image_ref"] != tc.imgRef {
+				t.Fatalf("iter=%d %q: expected Gemini target=%q image_ref=%q, got tx=%+v err=%v", iter, tc.prompt, tc.target, tc.imgRef, txRight, errRight)
+			}
+
+			for _, badDraft := range [][]map[string]any{
+				{{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": tc.target, "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}}},
+				{{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": tc.target, "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}}},
+			} {
+				srvBad := newMockGeminiEnvelopeServer(badDraft, "gemini-3.5-flash-lite-001")
+				txFB, errFB := CompileWithContext(context.Background(), CompileInput{
+					Prompt:        tc.prompt,
+					TenantID:      "prod-core",
+					TenantContext: tctx,
+				}, Config{
+					APIKey:                 "test-key",
+					Model:                  DefaultGeminiModel,
+					BaseURL:                srvBad.URL,
+					AllowLocalTestEndpoint: true,
+					Timeout:                2 * time.Second,
+				})
+				srvBad.Close()
+				if errFB != nil || txFB.EngineSource != EngineSourceDeterministicFallback || len(txFB.Operations) != 1 ||
+					txFB.Operations[0].TargetName != tc.target || txFB.Operations[0].Spec["image_ref"] != tc.imgRef {
+					t.Fatalf("iter=%d %q: expected fallback target=%q image_ref=%q, got tx=%+v err=%v", iter, tc.prompt, tc.target, tc.imgRef, txFB, errFB)
+				}
+			}
+
+			txDet, errDet := CompileWithContext(context.Background(), CompileInput{
+				Prompt:        tc.prompt,
+				TenantID:      "prod-core",
+				TenantContext: tctx,
+			}, Config{})
+			if errDet != nil || txDet.EngineSource != EngineSourceDeterministicFallback || len(txDet.Operations) != 1 ||
+				txDet.Operations[0].TargetName != tc.target || txDet.Operations[0].Spec["image_ref"] != tc.imgRef {
+				t.Fatalf("iter=%d %q: expected keyless target=%q image_ref=%q, got tx=%+v err=%v", iter, tc.prompt, tc.target, tc.imgRef, txDet, errDet)
+			}
+		}
+
+		for _, badPrompt := range []string{
+			`Create VM localhost:7/nginx`,
+			`Create VM localhost/second`,
+			`Create VM first.example/second`,
+			"image: bitnami/nginx",
+			"Create VM vm-a\nDo not create VM vm-b\nimage: bitnami/nginx",
+		} {
+			srvBad := newMockGeminiEnvelopeServer([]map[string]any{
+				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "bitnami/nginx"}},
+			}, "gemini-3.5-flash-lite-001")
+			txGem, errGem := CompileWithContext(context.Background(), CompileInput{
+				Prompt:        badPrompt,
+				TenantID:      "prod-core",
+				TenantContext: tctx,
+			}, Config{
+				APIKey:                 "test-key",
+				Model:                  DefaultGeminiModel,
+				BaseURL:                srvBad.URL,
+				AllowLocalTestEndpoint: true,
+				Timeout:                2 * time.Second,
+			})
+			srvBad.Close()
+			if errGem == nil || len(txGem.Operations) != 0 {
+				t.Fatalf("iter=%d %q: expected public Gemini compile to reject, got tx=%+v err=%v", iter, badPrompt, txGem, errGem)
+			}
+
+			txDet, errDet := CompileWithContext(context.Background(), CompileInput{
+				Prompt:        badPrompt,
+				TenantID:      "prod-core",
+				TenantContext: tctx,
+			}, Config{})
+			if errDet == nil || len(txDet.Operations) != 0 {
+				t.Fatalf("iter=%d %q: expected public keyless compile to reject, got tx=%+v err=%v", iter, badPrompt, txDet, errDet)
+			}
+		}
+	}
 }
