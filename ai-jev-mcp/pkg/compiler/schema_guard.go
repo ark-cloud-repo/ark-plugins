@@ -15,6 +15,11 @@ func ValidateDecisionOutput(input CompileInput, ops []TransactionOperation) ([]T
 	if strings.TrimSpace(input.Prompt) != "" && hasAmbiguousPromptDisjunction(input.Prompt, input.TenantContext) {
 		return nil, fmt.Errorf("prompt contains ambiguous disjunctive choices; specify exact target operations")
 	}
+	if strings.TrimSpace(input.Prompt) != "" {
+		if _, err := splitBoundClausesWithContext(input.Prompt, input.TenantContext); err != nil {
+			return nil, err
+		}
+	}
 
 	var batchNetworks []string
 	for _, op := range ops {
