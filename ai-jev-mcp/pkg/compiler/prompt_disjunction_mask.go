@@ -244,6 +244,9 @@ extracted:
 
 func parseKOImageSuffixBeforeCue(before string) (string, int, int, bool, error) {
 	cur := strings.TrimRight(before, " \t")
+	if strings.HasSuffix(cur, ",") || strings.HasSuffix(cur, ";") {
+		return "", 0, 0, false, nil
+	}
 	for _, linkSuf := range []string{"으로", "로"} {
 		if strings.HasSuffix(cur, linkSuf) {
 			cand := strings.TrimRight(cur[:len(cur)-len(linkSuf)], " \t")
@@ -369,6 +372,23 @@ func scanExplicitWorkloadImageMatches(cleaned string) []explicitWorkloadImageMat
 				end:      end,
 				valStart: valStart,
 				valEnd:   valEnd,
+				val:      val,
+			})
+			continue
+		}
+		afterCueTrimmed := strings.TrimLeft(cleaned[end:], " \t")
+		if strings.HasPrefix(afterCueTrimmed, ":") || strings.HasPrefix(afterCueTrimmed, "=") {
+			val, vStart, vEnd, consumedEnd, _, err := parseImageValueAfterCue(cleaned[end:])
+			if err != nil {
+				matches = append(matches, explicitWorkloadImageMatch{start: start, end: end, err: err})
+				continue
+			}
+			consumedRanges = append(consumedRanges, []int{start, end + consumedEnd})
+			matches = append(matches, explicitWorkloadImageMatch{
+				start:    start,
+				end:      end + consumedEnd,
+				valStart: end + vStart,
+				valEnd:   end + vEnd,
 				val:      val,
 			})
 			continue
