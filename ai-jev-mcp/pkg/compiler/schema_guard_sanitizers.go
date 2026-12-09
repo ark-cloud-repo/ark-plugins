@@ -16,6 +16,10 @@ func sanitizeUpdatePatch(
 ) (map[string]any, bool, error) {
 	out := map[string]any{}
 	partialNIC := false
+	maskedPrompt := prompt
+	if strings.TrimSpace(prompt) != "" {
+		maskedPrompt, _ = maskExplicitWorkloadImagePlaceholders(prompt)
+	}
 
 	switch kind {
 	case KindVirtualMachine, KindPod:
@@ -23,11 +27,11 @@ func sanitizeUpdatePatch(
 		if existing == nil {
 			return nil, false, fmt.Errorf("update workload %q requires existing resource in tenant_context", target)
 		}
-		if strings.TrimSpace(prompt) != "" {
-			if _, confirmed := scopeConfirmedUpdateClausesForWorkload(prompt, existing.Name, existing, tctx, extraSubnets...); !confirmed {
+		if strings.TrimSpace(maskedPrompt) != "" {
+			if _, confirmed := scopeConfirmedUpdateClausesForWorkload(maskedPrompt, existing.Name, existing, tctx, extraSubnets...); !confirmed {
 				return nil, false, fmt.Errorf("update workload %q is not confirmed as an update target in prompt", existing.Name)
 			}
-			if !isUpdateTargetConfirmedInPrompt(prompt, kind, target, raw, tctx, extraSubnets...) {
+			if !isUpdateTargetConfirmedInPrompt(maskedPrompt, kind, target, raw, tctx, extraSubnets...) {
 				return nil, false, fmt.Errorf("update %s %q is not confirmed as an update target in prompt", kind, existing.Name)
 			}
 		}
@@ -67,7 +71,7 @@ func sanitizeUpdatePatch(
 			out["gpu_profile"] = strings.TrimSpace(gpuStr)
 		}
 		if rawNICs, exists := raw["nics"]; exists && rawNICs != nil {
-			nics, err := sanitizeUpdateNICs(rawNICs, existing, prompt, tctx, extraSubnets)
+			nics, err := sanitizeUpdateNICs(rawNICs, existing, maskedPrompt, tctx, extraSubnets)
 			if err != nil {
 				return nil, false, err
 			}
@@ -78,7 +82,7 @@ func sanitizeUpdatePatch(
 		if findVPCContext(tctx, target) == nil {
 			return nil, false, fmt.Errorf("update vpc %q requires existing vpc in tenant_context", target)
 		}
-		if strings.TrimSpace(prompt) != "" && !isUpdateTargetConfirmedInPrompt(prompt, kind, target, raw, tctx, extraSubnets...) {
+		if strings.TrimSpace(maskedPrompt) != "" && !isUpdateTargetConfirmedInPrompt(maskedPrompt, kind, target, raw, tctx, extraSubnets...) {
 			return nil, false, fmt.Errorf("update vpc %q is not confirmed as an update target in prompt", target)
 		}
 		if _, exists := raw["cidr_block"]; exists {
@@ -100,7 +104,7 @@ func sanitizeUpdatePatch(
 		if existing == nil || existing.CIDRBlock == "" {
 			return nil, false, fmt.Errorf("update subnet %q requires existing subnet in tenant_context", target)
 		}
-		if strings.TrimSpace(prompt) != "" && !isUpdateTargetConfirmedInPrompt(prompt, kind, target, raw, tctx, extraSubnets...) {
+		if strings.TrimSpace(maskedPrompt) != "" && !isUpdateTargetConfirmedInPrompt(maskedPrompt, kind, target, raw, tctx, extraSubnets...) {
 			return nil, false, fmt.Errorf("update subnet %q is not confirmed as an update target in prompt", target)
 		}
 		effectiveCIDR := existing.CIDRBlock
@@ -149,7 +153,7 @@ func sanitizeUpdatePatch(
 		if findVolumeContext(tctx, target) == nil {
 			return nil, false, fmt.Errorf("update volume %q requires existing volume in tenant_context", target)
 		}
-		if strings.TrimSpace(prompt) != "" && !isUpdateTargetConfirmedInPrompt(prompt, kind, target, raw, tctx, extraSubnets...) {
+		if strings.TrimSpace(maskedPrompt) != "" && !isUpdateTargetConfirmedInPrompt(maskedPrompt, kind, target, raw, tctx, extraSubnets...) {
 			return nil, false, fmt.Errorf("update volume %q is not confirmed as an update target in prompt", target)
 		}
 		if _, exists := raw["size_gib"]; exists {
@@ -187,7 +191,7 @@ func sanitizeUpdatePatch(
 		if !floatingIPTargetExists(tctx, target, wlTarget) {
 			return nil, false, fmt.Errorf("update floating_ip %q requires existing workload or floating IP in tenant_context", target)
 		}
-		if strings.TrimSpace(prompt) != "" && !isUpdateTargetConfirmedInPrompt(prompt, kind, target, raw, tctx, extraSubnets...) {
+		if strings.TrimSpace(maskedPrompt) != "" && !isUpdateTargetConfirmedInPrompt(maskedPrompt, kind, target, raw, tctx, extraSubnets...) {
 			return nil, false, fmt.Errorf("update floating_ip %q is not confirmed as an update target in prompt", target)
 		}
 		if _, exists := raw["nic_name"]; exists {
