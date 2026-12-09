@@ -335,7 +335,12 @@ func parseImageValueAfterCue(rest string) (string, int, int, int, bool, error) {
 		return inner, offset, offset + len(qRaw), offset + len(qRaw), true, nil
 	}
 	end := len(trimmed)
+	inIPv6Bracket := strings.HasPrefix(trimmed, "[")
 	for i := 0; i < len(trimmed); i++ {
+		if inIPv6Bracket && trimmed[i] == ']' {
+			inIPv6Bracket = false
+			continue
+		}
 		switch trimmed[i] {
 		case ' ', '\t', '\n', '\r', ',', ';', ')', ']', '}':
 			end = i
