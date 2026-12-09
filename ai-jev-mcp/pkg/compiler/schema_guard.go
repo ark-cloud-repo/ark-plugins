@@ -16,7 +16,7 @@ func ValidateDecisionOutput(input CompileInput, ops []TransactionOperation) ([]T
 		return nil, fmt.Errorf("prompt contains ambiguous disjunctive choices; specify exact target operations")
 	}
 	if strings.TrimSpace(input.Prompt) != "" {
-		if _, err := splitBoundClausesWithContext(input.Prompt, input.TenantContext); err != nil {
+		if _, _, err := splitBoundClausesMaskedWithContext(input.Prompt, input.TenantContext); err != nil {
 			return nil, err
 		}
 	}
@@ -37,42 +37,11 @@ func ValidateDecisionOutput(input CompileInput, ops []TransactionOperation) ([]T
 	seenOpIDs := make(map[string]bool, len(ops))
 
 	for i, op := range ops {
-		action, err := normalizeAction(op.Action)
+		validatedOp, err := validateDecisionOperation(i, op, tenant, input.TenantContext, input.Prompt, batchNetworks, seenOpIDs)
 		if err != nil {
-			return nil, fmt.Errorf("operation[%d]: %w", i, err)
+			return nil, err
 		}
-		kind, err := validateAllowedKind(op.Kind)
-		if err != nil {
-			return nil, fmt.Errorf("operation[%d]: %w", i, err)
-		}
-		target := strings.ToLower(strings.TrimSpace(op.TargetName))
-		if !reDNS1123Name.MatchString(target) {
-			return nil, fmt.Errorf("operation[%d]: invalid DNS-1123 target_name %q", i, op.TargetName)
-		}
-		spec, partialNIC, err := sanitizeSpec(kind, action, target, op.Spec, input.TenantContext, input.Prompt, batchNetworks)
-		if err != nil {
-			return nil, fmt.Errorf("operation[%d]: %w", i, err)
-		}
-
-		opID := strings.TrimSpace(op.OperationID)
-		if opID == "" {
-			opID = fmt.Sprintf("jev-op-%02d", i+1)
-		}
-		if seenOpIDs[opID] {
-			return nil, fmt.Errorf("operation[%d]: duplicate operation_id %q", i, opID)
-		}
-		seenOpIDs[opID] = true
-
-		validated = append(validated, TransactionOperation{
-			OperationID:      opID,
-			Action:           action,
-			Kind:             kind,
-			TenantID:         tenant,
-			TargetName:       target,
-			Spec:             spec,
-			PartialNicRewire: partialNIC,
-			PatchUpdate:      action == ActionUpdate,
-		})
+		validated = append(validated, validatedOp)
 	}
 
 	if strings.TrimSpace(input.Prompt) != "" {
