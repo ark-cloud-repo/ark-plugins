@@ -16,7 +16,8 @@ var (
 )
 
 func forEachProhibitedPromptSegment(prompt string, tctx *TenantContext, fn func(seg string) bool) bool {
-	normalized := normalizePromptText(prompt)
+	maskedPrompt, _ := maskExplicitWorkloadImagePlaceholders(prompt)
+	normalized := normalizePromptText(maskedPrompt)
 	curGroups := normalized
 	for i := 0; i < 8; i++ {
 		if !reDelimitedGroup.MatchString(curGroups) {
