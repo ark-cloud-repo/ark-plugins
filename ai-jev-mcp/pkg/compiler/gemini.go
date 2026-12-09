@@ -18,17 +18,5 @@ func compileWithGemini(ctx context.Context, input CompileInput, cfg Config) (Tra
 	if err != nil {
 		return TransactionRequest{}, err
 	}
-	ops, err := ValidateDecisionOutput(input, decision.Operations)
-	if err != nil {
-		return TransactionRequest{}, fmt.Errorf("schema guard rejected decision: %w", err)
-	}
-	return BuildStagedTransaction(
-		input.Prompt,
-		ops,
-		decision.DecisionSummary,
-		decision.ReasoningTags,
-		EngineSourceGemini,
-		recordedModel,
-		"",
-	), nil
+	return buildGuardedGeminiTransaction(input, decision, recordedModel)
 }

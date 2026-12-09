@@ -6,10 +6,12 @@ import (
 )
 
 func extractWorkloadImageRef(clause string, tctx *TenantContext) (string, bool, error) {
-	cleaned := strings.TrimSpace(stripNegatedAndKeepPhrases(stripPurelyProhibitedDelimitedGroups(clause, tctx)))
+	masked, imgTable := maskExplicitWorkloadImagePlaceholders(clause)
+	cleaned := strings.TrimSpace(stripNegatedAndKeepPhrases(stripPurelyProhibitedDelimitedGroups(masked, tctx)))
 	if cleaned == "" {
 		return "", false, nil
 	}
+	cleaned = restoreExplicitWorkloadImagePlaceholders(cleaned, imgTable)
 	matches := scanExplicitWorkloadImageMatches(cleaned)
 	if len(matches) == 0 {
 		return "", false, nil
@@ -46,7 +48,7 @@ func extractRequiredCreateImageRef(
 	if strings.TrimSpace(prompt) == "" {
 		return "", false, nil
 	}
-	clauses, err := splitBoundClausesWithContext(prompt, tctx)
+	clauses, imgTable, err := splitBoundClausesMaskedWithContext(prompt, tctx)
 	if err != nil {
 		return "", true, err
 	}
@@ -87,7 +89,7 @@ func extractRequiredCreateImageRef(
 			if !segMatches {
 				continue
 			}
-			img, hasImg, err := extractWorkloadImageRef(seg, tctx)
+			img, hasImg, err := extractWorkloadImageRef(restoreExplicitWorkloadImagePlaceholders(seg, imgTable), tctx)
 			if err != nil {
 				return "", true, err
 			}

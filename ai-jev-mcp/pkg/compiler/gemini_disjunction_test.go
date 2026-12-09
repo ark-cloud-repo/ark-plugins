@@ -291,4 +291,76 @@ func TestGeminiDisjunctionTargetBoundaryAndUntaggedImages(t *testing.T) {
 			t.Fatalf("%q: expected compileWithGemini to accept matching bitnami/nginx, got tx=%+v err=%v", mlPrompt, txOK, errOK)
 		}
 	}
+
+	for _, imgCase := range []struct {
+		prompt string
+		imgRef string
+	}{
+		{"Create VM vm-a with image registry:80/acme/nginx", "registry:80/acme/nginx"},
+		{"Create VM vm-a\nimage: ghcr.io/acme/update:latest", "ghcr.io/acme/update:latest"},
+		{"Create VM vm-a\nimage: ghcr.io/acme/delete:latest", "ghcr.io/acme/delete:latest"},
+		{"Create VM vm-a\nimage: ghcr.io/acme/keep:latest", "ghcr.io/acme/keep:latest"},
+		{"Create VM vm-a with image ghcr.io/acme/keep:latest", "ghcr.io/acme/keep:latest"},
+		{"Create VM vm-a\nimage: registry:80/acme/update:latest", "registry:80/acme/update:latest"},
+	} {
+		for _, badDraft := range [][]map[string]any{
+			{{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}}},
+			{{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}}},
+		} {
+			srvBad := newDisjMockGeminiServer(badDraft, "gemini-3.5-flash-lite-001")
+			txBad, errBad := compileWithGemini(context.Background(), CompileInput{
+				Prompt:        imgCase.prompt,
+				TenantID:      "prod-core",
+				TenantContext: tctx,
+			}, Config{
+				APIKey:                 "test-key",
+				Model:                  DefaultGeminiModel,
+				BaseURL:                srvBad.URL,
+				AllowLocalTestEndpoint: true,
+				Timeout:                2 * time.Second,
+			})
+			srvBad.Close()
+			if errBad == nil || len(txBad.Operations) != 0 {
+				t.Fatalf("%q: expected compileWithGemini to reject wrong/omitted image_ref, got tx=%+v err=%v", imgCase.prompt, txBad, errBad)
+			}
+		}
+
+		srvOK := newDisjMockGeminiServer([]map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": imgCase.imgRef}},
+		}, "gemini-3.5-flash-lite-001")
+		txOK, errOK := compileWithGemini(context.Background(), CompileInput{
+			Prompt:        imgCase.prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srvOK.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srvOK.Close()
+		if errOK != nil || len(txOK.Operations) != 1 || txOK.Operations[0].Spec["image_ref"] != imgCase.imgRef {
+			t.Fatalf("%q: expected compileWithGemini to accept %q, got tx=%+v err=%v", imgCase.prompt, imgCase.imgRef, txOK, errOK)
+		}
+	}
+
+	srvBadTarget := newDisjMockGeminiServer([]map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}},
+	}, "gemini-3.5-flash-lite-001")
+	txBadTarget, errBadTarget := compileWithGemini(context.Background(), CompileInput{
+		Prompt:        "Create VM registry:80/second",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvBadTarget.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvBadTarget.Close()
+	if errBadTarget == nil || len(txBadTarget.Operations) != 0 {
+		t.Fatalf("expected compileWithGemini to reject Create VM registry:80/second, got tx=%+v err=%v", txBadTarget, errBadTarget)
+	}
 }
