@@ -2955,3 +2955,181 @@ func TestParentheticalAndBracketedDisjunctionRejectionWithSpecAndQuotedControls(
 		t.Fatal("expected ValidateDecisionOutput to reject mismatched image_ref library/ubuntu when prompt specifies bitnami/nginx")
 	}
 }
+
+func TestSchemaGuardR8ImagePortSlotAndMultilineFieldBinding(t *testing.T) {
+	tctx := &TenantContext{
+		VPCs: []VPCContext{
+			{ID: "vpc-core", Name: "vpc-core", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-01", Name: "sub-01", VPCID: "vpc-core", CIDRBlock: "10.20.1.0/24", GatewayIP: "10.20.1.1"},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "vm-a-old", Name: "web-01", Kind: "vm", IPAddress: "10.20.1.10"},
+		},
+	}
+
+	singlePortCases := []struct {
+		prompt   string
+		target   string
+		imageRef string
+	}{
+		{`Create VM "vm-a" with image localhost:7/nginx`, "vm-a", "localhost:7/nginx"},
+		{`Create VM "vm-a" with image "localhost:7/nginx"`, "vm-a", "localhost:7/nginx"},
+		{`Create VM "vm-a" with image localhost:7/web-01`, "vm-a", "localhost:7/web-01"},
+		{`Create VM image with image bitnami/nginx`, "image", "bitnami/nginx"},
+		{`Create VM image with image localhost:7/nginx`, "image", "localhost:7/nginx"},
+		{`Create VM named image with image bitnami/nginx`, "image", "bitnami/nginx"},
+		{`Create VM image with 4 vcpu`, "image", "ubuntu-24.04-cloudimg"},
+		{"Create VM image\nimage: bitnami/nginx", "image", "bitnami/nginx"},
+	}
+	for _, tc := range singlePortCases {
+		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
+		tx, err := CompileDeterministicWithContext(input, "test")
+		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].TargetName != tc.target || tx.Operations[0].Spec["image_ref"] != tc.imageRef {
+			t.Fatalf("%q: deterministic got tx=%+v err=%v (want target=%q image_ref=%q)", tc.prompt, tx, err, tc.target, tc.imageRef)
+		}
+		validated, errVal := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				OperationID: "op-r8-ok",
+				Action:      ActionCreate,
+				Kind:        KindVirtualMachine,
+				TargetName:  tc.target,
+				Spec:        map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": tc.imageRef},
+			},
+		})
+		if errVal != nil || len(validated) != 1 || validated[0].TargetName != tc.target || validated[0].Spec["image_ref"] != tc.imageRef {
+			t.Fatalf("%q: ValidateDecisionOutput got %+v err=%v", tc.prompt, validated, errVal)
+		}
+		if tc.target == "image" {
+			if _, errGhost := ValidateDecisionOutput(input, []TransactionOperation{
+				{
+					OperationID: "op-r8-ghost",
+					Action:      ActionCreate,
+					Kind:        KindVirtualMachine,
+					TargetName:  "ghost-vm-01",
+					Spec:        map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": tc.imageRef},
+				},
+			}); errGhost == nil {
+				t.Fatalf("%q: expected ghost-vm-01 fallback target to be rejected when explicit name is image", tc.prompt)
+			}
+		}
+	}
+
+	portTargetDisjunctions := []struct {
+		prompt     string
+		candidates []string
+	}{
+		{`Create VM localhost:7/nginx`, []string{"localhost", "nginx", "ghost-vm-01"}},
+		{`Create VM localhost/second`, []string{"localhost", "second", "ghost-vm-01"}},
+		{`Create VM first.example/second`, []string{"first", "second", "ghost-vm-01"}},
+	}
+	for _, tc := range portTargetDisjunctions {
+		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
+		for _, cand := range tc.candidates {
+			if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+				{
+					OperationID: "op-r8-disj",
+					Action:      ActionCreate,
+					Kind:        KindVirtualMachine,
+					TargetName:  cand,
+					Spec:        map[string]any{"vcpu": 2, "memory_mib": 4096},
+				},
+			}); err == nil {
+				t.Fatalf("%q: expected ValidateDecisionOutput to reject %q", tc.prompt, cand)
+			}
+		}
+		if tx, err := CompileDeterministicWithContext(input, "test"); err == nil {
+			t.Fatalf("%q: expected CompileDeterministicWithContext to reject, got tx=%+v", tc.prompt, tx)
+		}
+	}
+
+	multilinePrompts := []string{
+		"Create VM vm-a\nimage: bitnami/nginx",
+		"Create VM vm-a\n  image: bitnami/nginx",
+		"Create VM vm-a\n- image: bitnami/nginx",
+		"Create VM vm-a\nimage=bitnami/nginx",
+		"Create VM vm-a\nimage bitnami/nginx",
+		"Create VM vm-a\n이미지: bitnami/nginx",
+	}
+	for _, prompt := range multilinePrompts {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		tx, err := CompileDeterministicWithContext(input, "test")
+		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].TargetName != "vm-a" || tx.Operations[0].Spec["image_ref"] != "bitnami/nginx" {
+			t.Fatalf("%q: deterministic got tx=%+v err=%v", prompt, tx, err)
+		}
+		if _, errOmit := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				OperationID: "op-ml-omit",
+				Action:      ActionCreate,
+				Kind:        KindVirtualMachine,
+				TargetName:  "vm-a",
+				Spec:        map[string]any{"vcpu": 2, "memory_mib": 4096},
+			},
+		}); errOmit == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject omitted image_ref", prompt)
+		}
+		if _, errWrong := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				OperationID: "op-ml-wrong",
+				Action:      ActionCreate,
+				Kind:        KindVirtualMachine,
+				TargetName:  "vm-a",
+				Spec:        map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"},
+			},
+		}); errWrong == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject library/ubuntu", prompt)
+		}
+		if validated, errOK := ValidateDecisionOutput(input, []TransactionOperation{
+			{
+				OperationID: "op-ml-ok",
+				Action:      ActionCreate,
+				Kind:        KindVirtualMachine,
+				TargetName:  "vm-a",
+				Spec:        map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "bitnami/nginx"},
+			},
+		}); errOK != nil || len(validated) != 1 || validated[0].Spec["image_ref"] != "bitnami/nginx" {
+			t.Fatalf("%q: expected ValidateDecisionOutput to accept bitnami/nginx, got %+v err=%v", prompt, validated, errOK)
+		}
+	}
+
+	twoMultiInput := CompileInput{
+		Prompt:        "Create VM vm-a\nimage: bitnami/nginx\nCreate VM vm-b\nimage: alpine",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}
+	txTwo, errTwo := CompileDeterministicWithContext(twoMultiInput, "test")
+	if errTwo != nil || len(txTwo.Operations) != 2 ||
+		txTwo.Operations[0].TargetName != "vm-a" || txTwo.Operations[0].Spec["image_ref"] != "bitnami/nginx" ||
+		txTwo.Operations[1].TargetName != "vm-b" || txTwo.Operations[1].Spec["image_ref"] != "alpine" {
+		t.Fatalf("expected two multiline CREATEs to bind per-VM images, got tx=%+v err=%v", txTwo, errTwo)
+	}
+	if _, errTwoWrong := ValidateDecisionOutput(twoMultiInput, []TransactionOperation{
+		{OperationID: "op-1", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "vm-a", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "alpine"}},
+		{OperationID: "op-2", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "vm-b", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "bitnami/nginx"}},
+	}); errTwoWrong == nil {
+		t.Fatal("expected swapped per-VM images on two multiline CREATEs to be rejected")
+	}
+
+	unbindablePrompts := []struct {
+		prompt string
+		op     TransactionOperation
+	}{
+		{"image: bitnami/nginx", TransactionOperation{OperationID: "op-u1", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "vm-a", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "bitnami/nginx"}}},
+		{"Create Subnet sub-new\nimage: bitnami/nginx", TransactionOperation{OperationID: "op-u2", Action: ActionCreate, Kind: KindSubnet, TargetName: "sub-new", Spec: map[string]any{"vpc_id": "vpc-core", "cidr_block": "10.20.2.0/24"}}},
+		{"Delete VM web-01\nimage: bitnami/nginx", TransactionOperation{OperationID: "op-u3", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "web-01"}},
+		{"Create VM vm-a and VM vm-b\nimage: bitnami/nginx", TransactionOperation{OperationID: "op-u4", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "vm-a", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "bitnami/nginx"}}},
+		{"Create VM vm-a\nDo not create VM vm-b\nimage: bitnami/nginx", TransactionOperation{OperationID: "op-u5", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "vm-a", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "bitnami/nginx"}}},
+		{"Create VM vm-a\n\nimage: bitnami/nginx", TransactionOperation{OperationID: "op-u6", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "vm-a", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "bitnami/nginx"}}},
+		{"Create VM vm-a; image: bitnami/nginx", TransactionOperation{OperationID: "op-u7", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "vm-a", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "bitnami/nginx"}}},
+	}
+	for _, tc := range unbindablePrompts {
+		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
+		if tx, err := CompileDeterministicWithContext(input, "test"); err == nil {
+			t.Fatalf("%q: expected deterministic error for unbindable field line, got tx=%+v", tc.prompt, tx)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{tc.op}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput error for unbindable field line", tc.prompt)
+		}
+	}
+}

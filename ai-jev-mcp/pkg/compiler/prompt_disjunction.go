@@ -258,7 +258,8 @@ func hasAmbiguousPromptDisjunction(prompt string, tctx *TenantContext) bool {
 
 func hasAffirmativeUnitDisjunction(aff string, tctx *TenantContext) bool {
 	cleaned := stripNegatedAndKeepPhrases(aff)
-	masked := maskCreateKindScanWithFill(cleaned, tctx, '#')
+	masked := maskProtectedSlashTokens(cleaned)
+	masked = maskCreateKindScanWithFill(masked, tctx, '#')
 	masked = unwrapAffirmativeDelimitedGroups(masked, tctx)
 	masked = stripNegatedAndKeepPhrases(masked)
 	masked = maskNumericSpecAlternations(masked)
