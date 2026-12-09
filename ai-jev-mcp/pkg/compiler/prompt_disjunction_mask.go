@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -17,7 +18,7 @@ var (
 	reExplicitImageKeyKO     = regexp.MustCompile(`이미지(?:는|은|를|을|가|이|으로|로)?`)
 	reImageDigestSHA256      = regexp.MustCompile(`^sha256:[a-fA-F0-9]{16,64}$`)
 	reImageTagPart           = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$`)
-	reImageSegmentHostPort   = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?(?::\d{1,5})?$`)
+	reImageSegmentHostPort   = regexp.MustCompile(`(?i)^(?:(?:localhost|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}):\d{1,5}|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?:\d{4,5})$`)
 	reImageSegmentName       = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?$`)
 	reUnixMultiSegPath       = regexp.MustCompile(`(?i)(^|[\s=(\[{<,])(/(?:[a-z0-9._-]+/)+[a-z0-9._-]+/?)([\s,;.)\]}>]|$)`)
 )
@@ -132,6 +133,11 @@ func isValidWorkloadImageRef(ref string) bool {
 		}
 		if i == 0 && strings.Contains(seg, ":") {
 			if !reImageSegmentHostPort.MatchString(seg) {
+				return false
+			}
+			_, portStr, ok := strings.Cut(seg, ":")
+			port, err := strconv.Atoi(portStr)
+			if !ok || err != nil || port < 1 || port > 65535 {
 				return false
 			}
 			continue
