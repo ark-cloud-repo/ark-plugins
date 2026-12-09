@@ -6,38 +6,6 @@ import (
 	"strings"
 )
 
-func normalizeAction(raw string) (string, error) {
-	switch strings.ToUpper(strings.TrimSpace(raw)) {
-	case ActionCreate, "CREATE":
-		return ActionCreate, nil
-	case ActionUpdate, "UPDATE":
-		return ActionUpdate, nil
-	case ActionDelete, "DELETE":
-		return ActionDelete, nil
-	default:
-		return "", fmt.Errorf("unsupported action %q", raw)
-	}
-}
-
-func validateAllowedKind(raw string) (string, error) {
-	switch strings.ToUpper(strings.TrimSpace(raw)) {
-	case KindVirtualMachine, "VIRTUAL_MACHINE":
-		return KindVirtualMachine, nil
-	case KindPod, "POD":
-		return KindPod, nil
-	case KindVPC, "VPC":
-		return KindVPC, nil
-	case KindSubnet, "SUBNET":
-		return KindSubnet, nil
-	case KindFloatingIP, "FLOATING_IP":
-		return KindFloatingIP, nil
-	case KindVolume, "VOLUME":
-		return KindVolume, nil
-	default:
-		return "", fmt.Errorf("resource kind %q is not allowed", raw)
-	}
-}
-
 func sanitizeSpec(
 	kind string,
 	action string,
@@ -66,18 +34,8 @@ func sanitizeSpec(
 
 	switch kind {
 	case KindVirtualMachine, KindPod:
-		reqImg, hasReqImg, err := extractRequiredCreateImageRef(kind, target, raw, tctx, prompt, extraSubnets)
-		if err != nil {
+		if err := enforceCreateRequiredImageRef(kind, target, raw, tctx, prompt, extraSubnets); err != nil {
 			return nil, false, err
-		}
-		if hasReqImg {
-			gotImg := readString(raw["image_ref"])
-			if gotImg == "" {
-				return nil, false, fmt.Errorf("create %s %q omitted explicitly requested image_ref %q", kind, target, reqImg)
-			}
-			if gotImg != reqImg {
-				return nil, false, fmt.Errorf("create %s %q image_ref %q does not match prompt image_ref %q", kind, target, gotImg, reqImg)
-			}
 		}
 		spec, err := sanitizeWorkloadCreateSpec(kind, raw, tctx)
 		return spec, false, err
@@ -152,7 +110,8 @@ func validateDeleteCandidate(
 	extraSubnets []string,
 ) error {
 	if strings.TrimSpace(prompt) != "" {
-		if !isDeleteTargetConfirmedInPrompt(prompt, kind, target, raw, tctx, extraSubnets...) {
+		maskedPrompt, _ := maskExplicitWorkloadImagePlaceholders(prompt)
+		if !isDeleteTargetConfirmedInPrompt(maskedPrompt, kind, target, raw, tctx, extraSubnets...) {
 			return fmt.Errorf("delete %s %q is not confirmed as a delete target in prompt", kind, target)
 		}
 	}

@@ -220,17 +220,46 @@ func TestDispatchParityDisjunctionAndImagePreservation(t *testing.T) {
 		}
 	}
 
-	for _, mlPrompt := range []string{
-		"Create VM vm-a\nimage: bitnami/nginx",
-		"Create VM vm-a\n  image: bitnami/nginx",
+	for _, tc := range []struct {
+		prompt string
+		imgRef string
+	}{
+		{"Create VM vm-a\nimage: bitnami/nginx", "bitnami/nginx"},
+		{"Create VM vm-a\n  image: bitnami/nginx", "bitnami/nginx"},
+		{"Create VM vm-a with image registry:80/acme/nginx", "registry:80/acme/nginx"},
+		{"Create VM vm-a with image [::1]:5000/acme/nginx", "[::1]:5000/acme/nginx"},
+		{"Create VM vm-a\nimage: ghcr.io/acme/update:latest", "ghcr.io/acme/update:latest"},
+		{"Create VM vm-a\nimage: ghcr.io/acme/delete:latest", "ghcr.io/acme/delete:latest"},
+		{"Create VM vm-a\nimage: ghcr.io/acme/keep:latest", "ghcr.io/acme/keep:latest"},
+		{"Create VM vm-a with image ghcr.io/acme/keep:latest", "ghcr.io/acme/keep:latest"},
+		{"Create VM vm-a\nimage: registry:80/acme/update:latest", "registry:80/acme/update:latest"},
 	} {
+		srvOK := newMockGeminiEnvelopeServer([]map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": tc.imgRef}},
+		}, "gemini-3.5-flash-lite-001")
+		txGem, errGem := compileWithFallback(context.Background(), CompileInput{
+			Prompt:        tc.prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srvOK.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srvOK.Close()
+		if errGem != nil || txGem.EngineSource != EngineSourceGemini || len(txGem.Operations) != 1 || txGem.Operations[0].TargetName != "vm-a" || txGem.Operations[0].Spec["image_ref"] != tc.imgRef {
+			t.Fatalf("%q: expected keyed compileWithFallback image_ref=%q, got tx=%+v err=%v", tc.prompt, tc.imgRef, txGem, errGem)
+		}
+
 		for _, badDraft := range [][]map[string]any{
 			{{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}}},
 			{{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-a", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}}},
 		} {
 			srvBad := newMockGeminiEnvelopeServer(badDraft, "gemini-3.5-flash-lite-001")
 			txFB, errFB := compileWithFallback(context.Background(), CompileInput{
-				Prompt:        mlPrompt,
+				Prompt:        tc.prompt,
 				TenantID:      "prod-core",
 				TenantContext: tctx,
 			}, Config{
@@ -241,14 +270,24 @@ func TestDispatchParityDisjunctionAndImagePreservation(t *testing.T) {
 				Timeout:                2 * time.Second,
 			})
 			srvBad.Close()
-			if errFB != nil || txFB.EngineSource != EngineSourceDeterministicFallback || len(txFB.Operations) != 1 || txFB.Operations[0].TargetName != "vm-a" || txFB.Operations[0].Spec["image_ref"] != "bitnami/nginx" {
-				t.Fatalf("%q: expected fallback preserving bitnami/nginx on bad Gemini draft, got tx=%+v err=%v", mlPrompt, txFB, errFB)
+			if errFB != nil || txFB.EngineSource != EngineSourceDeterministicFallback || len(txFB.Operations) != 1 || txFB.Operations[0].TargetName != "vm-a" || txFB.Operations[0].Spec["image_ref"] != tc.imgRef {
+				t.Fatalf("%q: expected fallback preserving %q on bad Gemini draft, got tx=%+v err=%v", tc.prompt, tc.imgRef, txFB, errFB)
 			}
+		}
+
+		txDet, errDet := compileWithFallback(context.Background(), CompileInput{
+			Prompt:        tc.prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{})
+		if errDet != nil || txDet.EngineSource != EngineSourceDeterministicFallback || len(txDet.Operations) != 1 || txDet.Operations[0].TargetName != "vm-a" || txDet.Operations[0].Spec["image_ref"] != tc.imgRef {
+			t.Fatalf("%q: expected keyless compileWithFallback image_ref=%q, got tx=%+v err=%v", tc.prompt, tc.imgRef, txDet, errDet)
 		}
 	}
 
 	for _, badPrompt := range []string{
 		`Create VM localhost:7/nginx`,
+		`Create VM registry:80/second`,
 		"image: bitnami/nginx",
 		"Create VM vm-a\nDo not create VM vm-b\nimage: bitnami/nginx",
 	} {
