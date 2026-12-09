@@ -54,6 +54,9 @@ func sanitizeUpdatePatch(
 			if img == "" {
 				return nil, false, fmt.Errorf("image_ref must be non-empty when supplied in update patch")
 			}
+			if !isValidWorkloadImageRef(img) {
+				return nil, false, fmt.Errorf("invalid image_ref %q in update patch", img)
+			}
 			out["image_ref"] = img
 		}
 		if _, exists := raw["node_name"]; exists {
@@ -252,6 +255,8 @@ func sanitizeWorkloadCreateSpec(
 	img := readString(raw["image_ref"])
 	if img == "" {
 		img = imgDefault
+	} else if !isValidWorkloadImageRef(img) {
+		return nil, fmt.Errorf("invalid image_ref %q", img)
 	}
 	nodeName := readString(raw["node_name"])
 

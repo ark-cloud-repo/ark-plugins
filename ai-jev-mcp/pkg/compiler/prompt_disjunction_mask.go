@@ -15,9 +15,9 @@ var (
 )
 
 func maskProtectedSlashTokens(text string) string {
-	cur := reURLToken.ReplaceAllString(text, " #URL# ")
+	cur := maskExplicitWorkloadImages(text)
+	cur = reURLToken.ReplaceAllString(cur, " #URL# ")
 	cur = reCIDRToken.ReplaceAllString(cur, " #CIDR# ")
-	cur = maskExplicitWorkloadImages(cur)
 	for i := 0; i < 4; i++ {
 		next := replaceAllRegexIndexFunc(reUnixMultiSegPath, cur, func(start int, full string, subs []string) string {
 			if len(subs) < 4 {
