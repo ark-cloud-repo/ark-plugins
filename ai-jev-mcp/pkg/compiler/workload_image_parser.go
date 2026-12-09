@@ -539,8 +539,37 @@ func scanExplicitWorkloadImageMatches(cleaned string) []explicitWorkloadImageMat
 }
 
 func maskExplicitWorkloadImages(text string) string {
-	masked, _ := maskExplicitWorkloadImagePlaceholders(text)
-	return masked
+	rawMatches := scanExplicitWorkloadImageMatches(text)
+	if len(rawMatches) == 0 {
+		return text
+	}
+	var valid []explicitWorkloadImageMatch
+	for _, m := range rawMatches {
+		if m.err == nil && m.valStart >= 0 && m.valEnd > m.valStart && m.valEnd <= len(text) {
+			valid = append(valid, m)
+		}
+	}
+	if len(valid) == 0 {
+		return text
+	}
+	sort.Slice(valid, func(i, j int) bool {
+		if valid[i].valStart != valid[j].valStart {
+			return valid[i].valStart < valid[j].valStart
+		}
+		return valid[i].valEnd < valid[j].valEnd
+	})
+	var b strings.Builder
+	last := 0
+	for _, m := range valid {
+		if m.valStart < last {
+			continue
+		}
+		b.WriteString(text[last:m.valStart])
+		b.WriteString("#IMG#")
+		last = m.valEnd
+	}
+	b.WriteString(text[last:])
+	return b.String()
 }
 
 func nextCollisionFreeImagePlaceholderPrefix(text, base string) string {
