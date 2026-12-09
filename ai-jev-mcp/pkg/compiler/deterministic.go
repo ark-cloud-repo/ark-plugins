@@ -34,7 +34,10 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 		return TransactionRequest{}, fmt.Errorf("prompt contains ambiguous disjunctive choices; specify exact target operations")
 	}
 	tenant := normalizeTenant(input.TenantID)
-	clauses := splitClausesWithContext(prompt, input.TenantContext)
+	clauses, err := splitBoundClausesWithContext(prompt, input.TenantContext)
+	if err != nil {
+		return TransactionRequest{}, err
+	}
 	if len(clauses) == 0 {
 		return TransactionRequest{}, fmt.Errorf("prompt contains no affirmative infrastructure operation")
 	}
@@ -202,7 +205,7 @@ func compileClauseOpsWithContext(
 		}
 		if len(boundKinds) == 1 {
 			k := boundKinds[0]
-			explicitNames, ambiguousName := extractCreateDirectTargetNames(cleanedClause, k, tctx, extraClauseSubnets)
+			explicitNames, ambiguousName := extractCreateDirectTargetNamesGuarded(cleanedClause, k, tctx, extraClauseSubnets)
 			if ambiguousName {
 				return nil, fmt.Errorf("ambiguous create target name in prompt")
 			}
@@ -211,7 +214,7 @@ func compileClauseOpsWithContext(
 					planned = append(planned, plannedTarget{kind: k, target: n})
 				}
 			} else {
-				sanitizedTargetClause := sanitizeCreateNameScan(cleanedClause, k, tctx, extraClauseSubnets)
+				sanitizedTargetClause := sanitizeCreateNameScanGuarded(cleanedClause, k, tctx, extraClauseSubnets)
 				planned = append(planned, plannedTarget{kind: k, target: detectTargetName(sanitizedTargetClause, k, startIndex)})
 			}
 		} else {
@@ -226,7 +229,7 @@ func compileClauseOpsWithContext(
 				if sc := stripCreateReferenceAndModifierPhrases(stripped, k, tctx, extraClauseSubnets, nil); sc != "" {
 					kindClause = sc
 				}
-				explicitNames, ambiguousName := extractCreateDirectTargetNames(kindClause, k, tctx, extraClauseSubnets)
+				explicitNames, ambiguousName := extractCreateDirectTargetNamesGuarded(kindClause, k, tctx, extraClauseSubnets)
 				if ambiguousName {
 					return nil, fmt.Errorf("ambiguous create target name in prompt")
 				}
