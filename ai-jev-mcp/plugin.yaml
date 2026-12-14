@@ -3,13 +3,13 @@ kind: PluginManifest
 metadata:
   id: ai-jev-mcp
   displayName: Jev AI Ghost Compiler (MCP)
-  version: 0.5.0
+  version: 0.6.0
   description: Post-MVP MCP assistant compiling natural language intent into staged TransactionRequest Ghost State previews.
 spec:
   helmChart:
     repository: oci://ghcr.io/ark-cloud-repo/charts/ai-jev-mcp
     name: ai-jev-mcp
-    version: 0.5.0
+    version: 0.6.0
     namespace: ark-plugins
   requiredCapabilities:
     - kubeovn-read

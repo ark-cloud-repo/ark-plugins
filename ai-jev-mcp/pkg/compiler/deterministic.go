@@ -4,13 +4,11 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
 var (
-	reNamed   = regexp.MustCompile(`(?i)\b(?:named|called|name)\s+([a-z0-9][a-z0-9-]{0,62})`)
-	reTarget  = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|vpc|subnet|volume|disk|floating\s*ip|fip)\s+([a-z0-9][a-z0-9-]{0,62})`)
+	reNamed   = regexp.MustCompile(`(?i)(?:\b(?:named|called)(?: as)? |\bname(?:[:=] ?| (?:is|as) | ))(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)`)
 	reCIDR    = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3}/\d{1,2})\b`)
 	reVCPU    = regexp.MustCompile(`(?i)\b(\d+)\s*(?:vcpu|cpu|cores?)\b`)
 	reMemGiB  = regexp.MustCompile(`(?i)\b(\d+)\s*(?:gb|gib|g)\s*(?:ram|mem|memory)?\b`)
@@ -30,8 +28,14 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 	if prompt == "" {
 		return TransactionRequest{}, ErrEmptyPrompt
 	}
+	if hasAmbiguousPromptDisjunction(prompt, input.TenantContext) {
+		return TransactionRequest{}, fmt.Errorf("prompt contains ambiguous disjunctive choices; specify exact target operations")
+	}
 	tenant := normalizeTenant(input.TenantID)
-	clauses := splitClausesWithContext(prompt, input.TenantContext)
+	clauses, imgTable, err := splitBoundClausesMaskedWithContext(prompt, input.TenantContext)
+	if err != nil {
+		return TransactionRequest{}, err
+	}
 	if len(clauses) == 0 {
 		return TransactionRequest{}, fmt.Errorf("prompt contains no affirmative infrastructure operation")
 	}
@@ -60,10 +64,12 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 
 	refs := &batchRefs{}
 	rawOps := make([]TransactionOperation, 0, len(clauses))
-	for idx, clause := range clauses {
-		op, err := compileClauseWithContext(
-			idx+1,
+	nextOpIndex := 1
+	for _, clause := range clauses {
+		clauseOps, err := compileClauseOpsWithImageTable(
+			nextOpIndex,
 			clause,
+			imgTable,
 			tenant,
 			input.TenantContext,
 			refs,
@@ -72,10 +78,11 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 		if err != nil {
 			return TransactionRequest{}, err
 		}
-		rawOps = append(rawOps, op)
+		rawOps = append(rawOps, clauseOps...)
+		nextOpIndex += len(clauseOps)
 	}
 
-	ops, err := finalizeDeterministicOps(input, rawOps)
+	ops, err := ValidateDecisionOutput(input, rawOps)
 	if err != nil {
 		return TransactionRequest{}, err
 	}
@@ -95,397 +102,6 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 		"",
 		fallbackReason,
 	), nil
-}
-
-
-func compileClauseWithContext(
-	index int,
-	clause string,
-	tenant string,
-	tctx *TenantContext,
-	refs *batchRefs,
-	usedIPs map[string]bool,
-) (TransactionOperation, error) {
-	stripped, vpcRef, subnetRef := extractExplicitRefs(clause)
-	if subnetRef == "" {
-		stripped, subnetRef = extractImplicitSubnetRef(stripped, tctx, refs)
-	}
-	cleanedClause := stripped
-	action := detectActionWithContext(stripped, tctx)
-	var extraClauseSubnets []string
-	if subnetRef != "" {
-		extraClauseSubnets = append(extraClauseSubnets, subnetRef)
-	}
-	if vpcRef != "" {
-		extraClauseSubnets = append(extraClauseSubnets, vpcRef)
-	}
-	if refs != nil {
-		for _, s := range refs.subnets {
-			extraClauseSubnets = append(extraClauseSubnets, s.ID, s.Name)
-		}
-	}
-	if action == ActionUpdate {
-		cleanedClause = stripNegatedAndKeepPhrases(stripReferenceWorkloadPhrases(stripped))
-	} else if action == ActionDelete {
-		cleanedClause = stripNegatedAndKeepPhrases(stripDestinationSubnetPhrases(stripReferenceWorkloadPhrases(stripped), tctx, extraClauseSubnets))
-	}
-	kind, _, _ := detectExplicitKind(cleanedClause, tctx)
-	if action == ActionUpdate {
-		if bKind, bExp, bWorkload := extractBoundUpdateKind(cleanedClause, tctx); bExp || bWorkload {
-			kind = bKind
-		} else if bound := extractBoundUpdateTargets(clause, tctx, extraClauseSubnets); len(bound) == 1 && !bound[0].ExplicitKind && !bound[0].ExplicitWorkload && tctx != nil {
-			kinds := matchingResourceKinds(tctx, bound[0].Target)
-			if len(kinds) == 1 {
-				kind = kinds[0]
-			} else if len(kinds) > 1 {
-				inferred, ok := inferExclusiveUpdateKindFromClause(cleanedClause, kinds, bound[0].Target, tctx)
-				if !ok {
-					return TransactionOperation{}, fmt.Errorf("ambiguous update target %q matches multiple resource kinds (%s); specify resource kind", bound[0].Target, strings.Join(kinds, ", "))
-				}
-				kind = inferred
-			}
-		}
-	}
-	target := detectTargetName(cleanedClause, kind, index)
-	if action == ActionUpdate && (kind == KindSubnet || kind == KindVPC) && tctx != nil {
-		if wl := findWorkloadContext(tctx, target); wl != nil {
-			if (kind == KindSubnet && findSubnetContext(tctx, target) == nil) ||
-				(kind == KindVPC && findVPCContext(tctx, target) == nil) {
-				kind = workloadContextKind(wl)
-			}
-		}
-	}
-	if action == ActionUpdate && (kind == KindVirtualMachine || kind == KindPod) && tctx != nil {
-		confirmed := confirmedUpdateTargetsInClause(clause, tctx, extraClauseSubnets)
-		if len(confirmed) > 1 {
-			return TransactionOperation{}, fmt.Errorf("ambiguous update target workloads in clause: %s", strings.Join(confirmed, ", "))
-		}
-		if len(confirmed) == 1 {
-			target = confirmed[0]
-			if wl := findWorkloadContext(tctx, target); wl != nil {
-				kind = workloadContextKind(wl)
-			}
-		} else if len(tctx.Workloads) > 0 {
-			return TransactionOperation{}, fmt.Errorf("cannot determine confirmed update target workload from prompt")
-		}
-	}
-	if action == ActionDelete {
-		bound := extractBoundDeleteTargets(clause, tctx, extraClauseSubnets)
-		if len(bound) > 1 {
-			names := make([]string, len(bound))
-			for i := range bound {
-				names[i] = bound[i].Target
-			}
-			return TransactionOperation{}, fmt.Errorf("ambiguous delete targets in clause: %s", strings.Join(names, ", "))
-		}
-		if len(bound) == 0 {
-			return TransactionOperation{}, fmt.Errorf("cannot determine confirmed delete target from prompt")
-		}
-		resolvedKind, rErr := resolveBoundDeleteObject(bound[0], tctx)
-		if rErr != nil {
-			return TransactionOperation{}, rErr
-		}
-		kind = resolvedKind
-		target = resolveDeleteTargetName(bound[0], kind, tctx)
-	}
-
-	specClause := stripped
-	if action == ActionUpdate || action == ActionDelete {
-		specClause = cleanedClause
-	}
-	spec, err := buildContextSpec(
-		specClause,
-		strings.ToLower(clause),
-		kind,
-		action,
-		target,
-		vpcRef,
-		subnetRef,
-		tctx,
-		refs,
-		usedIPs,
-	)
-	if err != nil {
-		return TransactionOperation{}, err
-	}
-
-	if kind == KindVPC && action == ActionCreate {
-		cidr, _ := spec["cidr_block"].(string)
-		refs.vpcs = append(refs.vpcs, VPCContext{ID: target, Name: target, CIDRBlock: cidr})
-		refs.lastVPC = target
-	}
-	if kind == KindSubnet && action == ActionCreate {
-		cidr, _ := spec["cidr_block"].(string)
-		vpcID, _ := spec["vpc_id"].(string)
-		refs.subnets = append(refs.subnets, SubnetContext{ID: target, Name: target, VPCID: vpcID, CIDRBlock: cidr})
-		refs.lastSubnet = target
-		refs.lastSubCIDR = cidr
-	}
-
-	_, hasNICsPatch := spec["nics"]
-	return TransactionOperation{
-		OperationID:      fmt.Sprintf("jev-op-%02d", index),
-		Action:           action,
-		Kind:             kind,
-		TenantID:         tenant,
-		TargetName:       target,
-		Spec:             spec,
-		PartialNicRewire: action == ActionUpdate && hasNICsPatch,
-		PatchUpdate:      action == ActionUpdate,
-	}, nil
-}
-
-
-func detectTargetName(clause, kind string, index int) string {
-	if m := reNamed.FindStringSubmatch(clause); len(m) == 2 {
-		return strings.ToLower(m[1])
-	}
-	if m := reTarget.FindStringSubmatch(clause); len(m) == 2 {
-		candidate := strings.ToLower(m[1])
-		if !isStopToken(candidate) && reDNS1123Name.MatchString(candidate) {
-			return candidate
-		}
-	}
-	for _, match := range reKorTarget.FindAllString(strings.ToLower(clause), -1) {
-		if isStopToken(match) || isSpecToken(match) {
-			continue
-		}
-		if reDNS1123Name.MatchString(match) {
-			return match
-		}
-	}
-	prefix := "vm"
-	switch kind {
-	case KindPod:
-		prefix = "pod"
-	case KindVPC:
-		prefix = "vpc"
-	case KindSubnet:
-		prefix = "subnet"
-	case KindVolume:
-		prefix = "vol"
-	case KindFloatingIP:
-		prefix = "fip"
-	}
-	return fmt.Sprintf("ghost-%s-%02d", prefix, index)
-}
-
-func buildContextSpec(
-	clause string,
-	fullLower string,
-	kind string,
-	action string,
-	target string,
-	vpcRef string,
-	subnetRef string,
-	tctx *TenantContext,
-	refs *batchRefs,
-	usedIPs map[string]bool,
-) (map[string]any, error) {
-	spec := map[string]any{}
-	if action == ActionDelete {
-		return spec, nil
-	}
-	if action == ActionUpdate {
-		return buildUpdateSpec(clause, fullLower, kind, target, subnetRef, tctx, refs, usedIPs)
-	}
-
-	switch kind {
-	case KindVirtualMachine, KindPod:
-		vcpu := 2
-		memMiB := 4096
-		img := "ubuntu-24.04-cloudimg"
-		if kind == KindPod {
-			vcpu = 1
-			memMiB = 1024
-			img = "ghcr.io/ark-cloud-os/workload:latest"
-		}
-		if m := reVCPU.FindStringSubmatch(clause); len(m) == 2 {
-			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
-				vcpu = n
-			}
-		}
-		if m := reMemGiB.FindStringSubmatch(clause); len(m) == 2 {
-			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
-				memMiB = n * 1024
-			}
-		}
-		spec["vcpu"] = vcpu
-		spec["memory_mib"] = memMiB
-		spec["image_ref"] = img
-
-		subnetID, subnetCIDR, err := resolveSubnetRefOrDefault(tctx, refs, subnetRef)
-		if err != nil {
-			return nil, err
-		}
-		if subnetID != "" {
-			nic := map[string]any{
-				"nic_name":  "eth0",
-				"subnet_id": subnetID,
-			}
-			if ip := pickClauseIP(clause); ip != "" {
-				nic["ip_address"] = ip
-				usedIPs[ip] = true
-			} else if ip := allocateFreeIP(subnetCIDR, usedIPs); ip != "" {
-				nic["ip_address"] = ip
-				usedIPs[ip] = true
-			}
-			spec["nics"] = []map[string]any{nic}
-		}
-	case KindVPC:
-		cidr := "10.100.0.0/16"
-		if m := reCIDR.FindStringSubmatch(clause); len(m) == 2 {
-			cidr = m[1]
-		}
-		spec["cidr_block"] = cidr
-		spec["mtu"] = 1400
-	case KindSubnet:
-		cidr := "10.100.1.0/24"
-		if m := reCIDR.FindStringSubmatch(clause); len(m) == 2 {
-			cidr = m[1]
-		}
-		vpcID, err := resolveVPCRefOrDefault(tctx, refs, vpcRef)
-		if err != nil {
-			return nil, err
-		}
-		spec["vpc_id"] = vpcID
-		spec["cidr_block"] = cidr
-		if prefix, err := netip.ParsePrefix(cidr); err == nil {
-			gw := nextHostIP(prefix, prefix.Masked().Addr())
-			if gw.IsValid() {
-				spec["gateway_ip"] = gw.String()
-				usedIPs[gw.String()] = true
-			}
-		}
-		if m := reVLAN.FindStringSubmatch(clause); len(m) == 2 {
-			if vlan, err := strconv.Atoi(m[1]); err == nil && vlan > 0 && vlan <= 4094 {
-				spec["vlan_id"] = vlan
-			}
-		}
-		spec["nat_outgoing"] = !strings.Contains(fullLower, "private")
-	case KindVolume:
-		sizeGiB := 20
-		if m := reSizeGiB.FindStringSubmatch(clause); len(m) == 2 {
-			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
-				sizeGiB = n
-			}
-		}
-		spec["size_gib"] = sizeGiB
-		spec["pool_name"] = defaultPoolName(tctx)
-	case KindFloatingIP:
-		spec["nic_name"] = "eth0"
-		spec["workload_id"] = target
-		if ip := pickClauseIP(clause); ip != "" {
-			spec["floating_ip"] = ip
-		} else {
-			spec["floating_ip"] = "203.0.113.50"
-		}
-	}
-
-	return spec, nil
-}
-
-func buildUpdateSpec(
-	clause string,
-	fullLower string,
-	kind string,
-	target string,
-	subnetRef string,
-	tctx *TenantContext,
-	refs *batchRefs,
-	usedIPs map[string]bool,
-) (map[string]any, error) {
-	spec := map[string]any{}
-	switch kind {
-	case KindVirtualMachine, KindPod:
-		wl := findWorkloadContext(tctx, target)
-		if wl == nil {
-			return nil, fmt.Errorf("cannot update %s %q: workload not found in tenant_context", kind, target)
-		}
-		if m := reVCPU.FindStringSubmatch(clause); len(m) == 2 {
-			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
-				spec["vcpu"] = n
-			}
-		}
-		if m := reMemGiB.FindStringSubmatch(clause); len(m) == 2 {
-			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
-				spec["memory_mib"] = n * 1024
-			}
-		}
-		if subnetRef != "" {
-			subID, subCIDR, err := resolveSubnetRefOrDefault(tctx, refs, subnetRef)
-			if err != nil {
-				return nil, err
-			}
-			extraSubnets := []string{subnetRef, subID}
-			if refs != nil {
-				for _, s := range refs.subnets {
-					extraSubnets = append(extraSubnets, s.ID, s.Name)
-				}
-			}
-			nicName, err := resolveUpdateNICName(clause, target, wl, tctx, extraSubnets...)
-			if err != nil {
-				return nil, err
-			}
-			nic := map[string]any{"nic_name": nicName, "subnet_id": subID}
-			if ip := pickClauseIP(clause); ip != "" {
-				nic["ip_address"] = ip
-				usedIPs[ip] = true
-			} else if ip := allocateFreeIP(subCIDR, usedIPs); ip != "" {
-				nic["ip_address"] = ip
-				usedIPs[ip] = true
-			}
-			spec["nics"] = []map[string]any{nic}
-		}
-	case KindVPC:
-		if findVPCContext(tctx, target) == nil {
-			return nil, fmt.Errorf("cannot update vpc %q: not found in tenant_context", target)
-		}
-		if m := reCIDR.FindStringSubmatch(clause); len(m) == 2 {
-			spec["cidr_block"] = m[1]
-		}
-		if m := reMTU.FindStringSubmatch(clause); len(m) == 2 {
-			if mtu, err := strconv.Atoi(m[1]); err == nil && mtu > 0 {
-				spec["mtu"] = mtu
-			}
-		}
-	case KindSubnet:
-		sub := findSubnetContext(tctx, target)
-		if sub == nil {
-			return nil, fmt.Errorf("cannot update subnet %q: not found in tenant_context", target)
-		}
-		if m := reCIDR.FindStringSubmatch(clause); len(m) == 2 {
-			spec["cidr_block"] = m[1]
-		}
-		if m := reVLAN.FindStringSubmatch(clause); len(m) == 2 {
-			if vlan, err := strconv.Atoi(m[1]); err == nil && vlan > 0 && vlan <= 4094 {
-				spec["vlan_id"] = vlan
-			}
-		}
-		if strings.Contains(fullLower, "private") {
-			spec["nat_outgoing"] = false
-		}
-	case KindVolume:
-		if findVolumeContext(tctx, target) == nil {
-			return nil, fmt.Errorf("cannot update volume %q: not found in tenant_context", target)
-		}
-		if m := reSizeGiB.FindStringSubmatch(clause); len(m) == 2 {
-			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
-				spec["size_gib"] = n
-			}
-		}
-	case KindFloatingIP:
-		if !floatingIPTargetExists(tctx, target, target) {
-			return nil, fmt.Errorf("cannot update floating_ip %q: not found in tenant_context", target)
-		}
-		if ip := pickClauseIP(clause); ip != "" {
-			spec["floating_ip"] = ip
-		}
-	}
-	if len(spec) == 0 {
-		return nil, fmt.Errorf("cannot update %s %q: no patch fields parsed", kind, target)
-	}
-	return spec, nil
 }
 
 func extractImplicitSubnetRef(clause string, tctx *TenantContext, refs *batchRefs) (string, string) {
