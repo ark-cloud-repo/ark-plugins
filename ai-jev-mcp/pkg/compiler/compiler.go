@@ -24,32 +24,6 @@ func CompileWithContext(ctx context.Context, input CompileInput, cfg Config) (Tr
 	return compileIntentWithConfig(ctx, input, cfg)
 }
 
-func finalizeDeterministicOps(input CompileInput, ops []TransactionOperation) ([]TransactionOperation, error) {
-	if len(ops) == 0 {
-		return nil, fmt.Errorf("decision must contain at least one operation")
-	}
-	if len(ops) > maxOperationsPerBlueprint {
-		return nil, fmt.Errorf("decision exceeds max %d operations", maxOperationsPerBlueprint)
-	}
-	tenant := normalizeTenant(input.TenantID)
-	out := make([]TransactionOperation, 0, len(ops))
-	for i, op := range ops {
-		target := strings.ToLower(strings.TrimSpace(op.TargetName))
-		if !reDNS1123Name.MatchString(target) {
-			return nil, fmt.Errorf("operation[%d]: invalid DNS-1123 target_name %q", i, op.TargetName)
-		}
-		opID := strings.TrimSpace(op.OperationID)
-		if opID == "" {
-			opID = fmt.Sprintf("jev-op-%02d", i+1)
-		}
-		op.OperationID = opID
-		op.TenantID = tenant
-		op.TargetName = target
-		out = append(out, op)
-	}
-	return out, nil
-}
-
 func BuildStagedTransaction(
 	prompt string,
 	ops []TransactionOperation,
