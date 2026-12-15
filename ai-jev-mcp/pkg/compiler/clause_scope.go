@@ -38,7 +38,8 @@ var (
 	reMutKOObj              = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:을|를)(?:\s|$|[.,;])`)
 	reResourceNounID        = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|container|function|workload|instance|vpc|subnet|volume|disk|pvc|storage|floating[\s-]+ip|fip)\s+([a-z0-9][a-z0-9._-]*)\b`)
 	reHardClauseSplit       = regexp.MustCompile(`(?i)\s*(?:;|&&|\bthen\b|\bbut\b|\bhowever\b|\bwhereas\b|\bwhile\b|\.\s+|\s+그리고\s+|\s+하지만\s+|\s+그러나\s+)\s*`)
-	reKoreanProtectiveConj         = regexp.MustCompile(`(\p{Hangul}+지\s*(?:말고|마시고|않고|말며|않으며|않으면서)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|그대로\s+두고|` + koNegatedDesireStemPattern + `(?:고\p{Hangul}*|아\p{Hangul}*|으(?:니\p{Hangul}*|므로|며|면서|면|시(?:고\p{Hangul}*|니\p{Hangul}*|며|면서|면|므로|지만|는데|은데|기(?:\s*때문에|\p{Hangul}+)|거든\p{Hangul}*|죠|지요|어요|어\p{Hangul}*)|셔\p{Hangul}*|셨\p{Hangul}*|신\p{Hangul}+)|지\p{Hangul}*|죠|습\p{Hangul}*|거\p{Hangul}*|다\p{Hangul}*|았\p{Hangul}*|겠\p{Hangul}*|네\p{Hangul}*|니\p{Hangul}*|자\p{Hangul}*|도록|게|기(?:\s*때문에|\p{Hangul}+)|(?:은|는|을)\p{Hangul}+|(?:은|는)\s*채(?:로)?|을\s*테니(?:까)?))(?:,\s*|\s+)`)
+	reKoreanProtectiveConj  = regexp.MustCompile(`(\p{Hangul}+지\s*(?:말고|마시고|않고|말며|않으며|않으면서)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|그대로\s+두고|` + koNegatedDesireStemPattern + koNegatedDesireClauseEndingPattern + `)(?:,\s*|\s+)`)
+	reKoreanAdnomOrQuoteFollow = regexp.MustCompile(`^(?:한|하는|하신|했던|하셨던|된|되는|되었던|됐던|말한|말하는|알려진|둔|두신|놓은|놓으신|채(?:로)?)(?:\s|$|[.,;])`)
 	reSoftCoord                    = regexp.MustCompile(`(?i)(?:,\s*|\s+\band\b\s+|\s+및\s+|\s+하고\s+)`)
 	reKoreanVerbHago               = regexp.MustCompile(`(?i)(\p{Hangul}+하고)\s+`)
 	reKoreanNegatedDesireAuxFollow = regexp.MustCompile(`^싶(?:지(?:는|도|만|야|가|를|조차|마저)?|진|질)\s*않`)
@@ -744,6 +745,42 @@ func splitByKoreanDaesinWithScope(segment string, tctx *TenantContext) []string 
 }
 
 func splitKoreanProtectiveOutsideDelimiters(cur string) string {
+	return splitKoreanProtectiveOutsideDelimitersWithContext(cur, nil)
+}
+
+func leadingHardClauseSegment(right string, tctx *TenantContext) string {
+	trimmed := strings.TrimSpace(right)
+	if trimmed == "" {
+		return ""
+	}
+	if idx := strings.IndexByte(trimmed, '\n'); idx >= 0 {
+		trimmed = strings.TrimSpace(trimmed[:idx])
+	}
+	for _, sub := range splitByKoreanDaesinWithScope(trimmed, tctx) {
+		for _, st := range splitByStandaloneInstead(sub) {
+			parts := splitByHardSeparatorsWithScope(st, tctx)
+			if len(parts) > 0 && strings.TrimSpace(parts[0]) != "" {
+				return strings.TrimSpace(parts[0])
+			}
+		}
+	}
+	return trimmed
+}
+
+func hasLeadingAffirmativeContinuation(right string, tctx *TenantContext) bool {
+	firstSeg := leadingHardClauseSegment(right, tctx)
+	if firstSeg == "" {
+		return false
+	}
+	subs := splitCommaIfActionClausesWithContext(firstSeg, tctx)
+	if len(subs) == 0 {
+		return false
+	}
+	aff, ok := sanitizeAffirmativeClause(subs[0], tctx)
+	return ok && hasExplicitActionKeywordWithContext(aff, tctx)
+}
+
+func splitKoreanProtectiveOutsideDelimitersWithContext(cur string, tctx *TenantContext) string {
 	depths := computeDelimiterDepths(cur)
 	matches := reKoreanProtectiveConj.FindAllStringSubmatchIndex(cur, -1)
 	if len(matches) == 0 {
@@ -753,6 +790,13 @@ func splitKoreanProtectiveOutsideDelimiters(cur string) string {
 	last := 0
 	for _, m := range matches {
 		if len(m) < 4 || (m[0] < len(depths) && depths[m[0]] > 0) {
+			continue
+		}
+		right := strings.TrimSpace(cur[m[1]:])
+		if right == "" || reKoreanAdnomOrQuoteFollow.MatchString(right) {
+			continue
+		}
+		if !hasLeadingAffirmativeContinuation(right, tctx) {
 			continue
 		}
 		b.WriteString(cur[last:m[3]])
@@ -768,7 +812,7 @@ func splitHardClauses(block string, tctx *TenantContext) []string {
 	if cur == "" {
 		return nil
 	}
-	cur = splitKoreanProtectiveOutsideDelimiters(cur)
+	cur = splitKoreanProtectiveOutsideDelimitersWithContext(cur, tctx)
 	rawLines := strings.Split(cur, "\n")
 	var stage1 []string
 	for _, rl := range rawLines {
@@ -1532,6 +1576,13 @@ func isDeleteTargetConfirmedInPrompt(prompt, kind, target string, raw map[string
 		addMatcher(readString(raw["workload_id"]))
 	}
 	if len(matcherSet) == 0 {
+		return false
+	}
+	matchers := make([]string, 0, len(matcherSet))
+	for m := range matcherSet {
+		matchers = append(matchers, m)
+	}
+	if isDeleteTargetExplicitlyProhibited(prompt, kind, matchers, tctx) {
 		return false
 	}
 	for _, c := range splitClausesWithContext(prompt, tctx) {

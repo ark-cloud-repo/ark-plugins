@@ -294,4 +294,44 @@ func TestSplitClausesKoreanNegatedDesireGuards(t *testing.T) {
 			t.Fatalf("%q: expected [%q %q], got %#v", tc.prompt, tc.want0, tc.want1, got)
 		}
 	}
+
+	tctxExcl := &TenantContext{
+		TenantID: "prod-core",
+		Workloads: []WorkloadContext{
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 2048, SubnetID: "sub-app"},
+			{ID: "web-01", Name: "web-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 2048, SubnetID: "sub-app"},
+		},
+	}
+	prefixes := []string{
+		"삭제하고 싶지 않다는",
+		"삭제하고 싶지 않으셨던",
+		"삭제하고 싶지 않다고 한",
+	}
+	tails := []string{
+		"vm-prod VM은 삭제 대상에서 제외해줘",
+		"vm-prod VM은 삭제 목록에서 제외해줘",
+		"vm-prod VM을 삭제 목록에서 빼줘",
+	}
+	for _, pfx := range prefixes {
+		for _, tail := range tails {
+			prompt := pfx + " " + tail
+			if got := splitClausesWithContext(prompt, tctxExcl); len(got) != 0 {
+				t.Fatalf("%q: expected 0 affirmative clauses, got %#v", prompt, got)
+			}
+			if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctxExcl) {
+				t.Fatalf("%q: expected vm-prod NOT confirmed for delete", prompt)
+			}
+		}
+	}
+
+	posNegPrompt := "vm-prod VM을 삭제하고 싶지 않으니 web-01 VM만 삭제해줘"
+	if got := splitClausesWithContext(posNegPrompt, tctxExcl); len(got) != 1 || got[0] != "web-01 VM만 삭제해줘" {
+		t.Fatalf("%q: expected ONLY web-01 delete clause, got %#v", posNegPrompt, got)
+	}
+	if isDeleteTargetConfirmedInPrompt(posNegPrompt, KindVirtualMachine, "vm-prod", nil, tctxExcl) {
+		t.Fatalf("%q: protected vm-prod must not be confirmed for delete", posNegPrompt)
+	}
+	if !isDeleteTargetConfirmedInPrompt(posNegPrompt, KindVirtualMachine, "web-01", nil, tctxExcl) {
+		t.Fatalf("%q: expected web-01 confirmed for delete", posNegPrompt)
+	}
 }

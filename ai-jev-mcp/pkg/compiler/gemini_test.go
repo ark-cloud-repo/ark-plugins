@@ -1854,6 +1854,7 @@ func TestGeminiKoreanNegatedDesireGuards(t *testing.T) {
 		Subnets:  []SubnetContext{{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101}},
 		Workloads: []WorkloadContext{
 			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 2048, SubnetID: "sub-app"},
+			{ID: "web-01", Name: "web-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 2048, SubnetID: "sub-app"},
 		},
 	}
 
@@ -1955,5 +1956,112 @@ func TestGeminiKoreanNegatedDesireGuards(t *testing.T) {
 	srvPos.Close()
 	if errPos != nil || txPos.EngineSource != EngineSourceGemini || len(txPos.Operations) != 2 {
 		t.Fatalf("expected positive compound Gemini draft to succeed, got tx=%+v err=%v", txPos, errPos)
+	}
+
+	prefixes := []string{
+		"삭제하고 싶지 않다는",
+		"삭제하고 싶지 않으셨던",
+		"삭제하고 싶지 않다고 한",
+	}
+	tails := []string{
+		"vm-prod VM은 삭제 대상에서 제외해줘",
+		"vm-prod VM은 삭제 목록에서 제외해줘",
+		"vm-prod VM을 삭제 목록에서 빼줘",
+	}
+	for _, pfx := range prefixes {
+		for _, tail := range tails {
+			prompt := pfx + " " + tail
+			srvEmptyExcl := newMockGeminiEnvelopeServer([]map[string]any{}, "gemini-3.5-flash-lite-001")
+			txEmptyExcl, errEmptyExcl := CompileWithContext(context.Background(), CompileInput{
+				Prompt:        prompt,
+				TenantID:      "prod-core",
+				TenantContext: tctx,
+			}, Config{
+				APIKey:                 "test-key",
+				Model:                  DefaultGeminiModel,
+				BaseURL:                srvEmptyExcl.URL,
+				AllowLocalTestEndpoint: true,
+				Timeout:                2 * time.Second,
+			})
+			srvEmptyExcl.Close()
+			if errEmptyExcl == nil || len(txEmptyExcl.Operations) != 0 {
+				t.Fatalf("%q: expected empty Gemini fallback to fail closed with 0 ops, got tx=%+v err=%v", prompt, txEmptyExcl, errEmptyExcl)
+			}
+
+			srvDelExcl := newMockGeminiEnvelopeServer([]map[string]any{
+				{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+			}, "gemini-3.5-flash-lite-001")
+			txDelExcl, errDelExcl := CompileWithContext(context.Background(), CompileInput{
+				Prompt:        prompt,
+				TenantID:      "prod-core",
+				TenantContext: tctx,
+			}, Config{
+				APIKey:                 "test-key",
+				Model:                  DefaultGeminiModel,
+				BaseURL:                srvDelExcl.URL,
+				AllowLocalTestEndpoint: true,
+				Timeout:                2 * time.Second,
+			})
+			srvDelExcl.Close()
+			if errDelExcl == nil || len(txDelExcl.Operations) != 0 {
+				t.Fatalf("%q: expected Gemini DELETE vm-prod draft to fail closed with 0 ops, got tx=%+v err=%v", prompt, txDelExcl, errDelExcl)
+			}
+		}
+	}
+
+	posCtrl := "vm-prod VM을 삭제하고 싶지 않으니 web-01 VM만 삭제해줘"
+	srvCtrlOK := newMockGeminiEnvelopeServer([]map[string]any{
+		{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "web-01"},
+	}, "gemini-3.5-flash-lite-001")
+	txCtrlOK, errCtrlOK := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        posCtrl,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvCtrlOK.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvCtrlOK.Close()
+	if errCtrlOK != nil || txCtrlOK.EngineSource != EngineSourceGemini || len(txCtrlOK.Operations) != 1 || txCtrlOK.Operations[0].Action != ActionDelete || txCtrlOK.Operations[0].TargetName != "web-01" {
+		t.Fatalf("%q: expected Gemini DELETE web-01 to succeed, got tx=%+v err=%v", posCtrl, txCtrlOK, errCtrlOK)
+	}
+
+	srvCtrlEmpty := newMockGeminiEnvelopeServer([]map[string]any{}, "gemini-3.5-flash-lite-001")
+	txCtrlEmpty, errCtrlEmpty := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        posCtrl,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvCtrlEmpty.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvCtrlEmpty.Close()
+	if errCtrlEmpty != nil || len(txCtrlEmpty.Operations) != 1 || txCtrlEmpty.Operations[0].Action != ActionDelete || txCtrlEmpty.Operations[0].TargetName != "web-01" {
+		t.Fatalf("%q: expected empty Gemini fallback to ONLY DELETE web-01, got tx=%+v err=%v", posCtrl, txCtrlEmpty, errCtrlEmpty)
+	}
+
+	srvCtrlBad := newMockGeminiEnvelopeServer([]map[string]any{
+		{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+	}, "gemini-3.5-flash-lite-001")
+	txCtrlBad, errCtrlBad := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        posCtrl,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvCtrlBad.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvCtrlBad.Close()
+	if errCtrlBad != nil || txCtrlBad.EngineSource != EngineSourceDeterministicFallback || txCtrlBad.FallbackReason == "" || len(txCtrlBad.Operations) != 1 || txCtrlBad.Operations[0].Action != ActionDelete || txCtrlBad.Operations[0].TargetName != "web-01" {
+		t.Fatalf("%q: expected Gemini DELETE vm-prod rejected and fallback to ONLY DELETE web-01, got tx=%+v err=%v", posCtrl, txCtrlBad, errCtrlBad)
 	}
 }

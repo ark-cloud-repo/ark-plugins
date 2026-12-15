@@ -30,7 +30,7 @@ func forEachProhibitedPromptSegment(prompt string, tctx *TenantContext, fn func(
 			}
 			inner := strings.TrimSpace(stripDelimitedOuter(span))
 			if inner != "" {
-				protected := splitKoreanProtectiveOutsideDelimiters(inner)
+				protected := splitKoreanProtectiveOutsideDelimitersWithContext(inner, tctx)
 				for _, rl := range strings.Split(protected, "\n") {
 					line := strings.TrimSpace(rl)
 					if line == "" {
@@ -88,6 +88,58 @@ func isCreateTargetExplicitlyProhibited(prompt, kind string, matchers []string, 
 	}
 	return forEachProhibitedPromptSegment(prompt, tctx, func(seg string) bool {
 		return segmentProhibitsCreate(seg, tctx) && prohibitedSegmentAppliesToCreateCandidate(seg, kind, matchers, tctx)
+	})
+}
+
+func segmentProhibitsDelete(seg string, tctx *TenantContext) bool {
+	if hasDeleteAction(seg, tctx) {
+		return true
+	}
+	return !hasCreateAction(seg, tctx) && !hasUpdateAction(seg, tctx)
+}
+
+func extractProhibitedPortionOfSegment(seg string, tctx *TenantContext) string {
+	trimmed := strings.TrimSpace(seg)
+	if trimmed == "" {
+		return ""
+	}
+	if aff, ok := sanitizeAffirmativeClause(trimmed, tctx); ok && aff != "" && aff != trimmed {
+		if strings.HasPrefix(trimmed, aff) {
+			tail := strings.TrimSpace(strings.TrimPrefix(trimmed, aff))
+			if tail != "" {
+				return tail
+			}
+		}
+	}
+	return trimmed
+}
+
+func stripDeleteProhibitionNonProtectiveRefs(seg string) string {
+	cur := seg
+	for _, re := range []*regexp.Regexp{reRefWorkEN2, reRefWorkEN3, reRefWorkKO1, reRefWorkKO3, reRefWorkKO4, reRefWorkKO5} {
+		cur = re.ReplaceAllString(cur, " ")
+	}
+	return strings.Join(strings.Fields(cur), " ")
+}
+
+func prohibitedSegmentAppliesToDeleteCandidate(seg, kind string, matchers []string, tctx *TenantContext) bool {
+	core := stripDeleteProhibitionNonProtectiveRefs(extractProhibitedPortionOfSegment(seg, tctx))
+	if !clauseMentionsAnyMatcher(core, matchers) {
+		return false
+	}
+	segKinds := extractExplicitKindsInSegment(core, tctx)
+	if len(segKinds) > 0 && !segKinds[kind] {
+		return false
+	}
+	return true
+}
+
+func isDeleteTargetExplicitlyProhibited(prompt, kind string, matchers []string, tctx *TenantContext) bool {
+	if len(matchers) == 0 {
+		return false
+	}
+	return forEachProhibitedPromptSegment(prompt, tctx, func(seg string) bool {
+		return segmentProhibitsDelete(seg, tctx) && prohibitedSegmentAppliesToDeleteCandidate(seg, kind, matchers, tctx)
 	})
 }
 

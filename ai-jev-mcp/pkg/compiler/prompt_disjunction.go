@@ -103,7 +103,7 @@ func hasAmbiguousPromptDisjunction(prompt string, tctx *TenantContext) bool {
 	normalized := normalizePromptText(maskedPrompt)
 	src := stripPurelyProhibitedDelimitedGroups(normalized, tctx)
 	for _, block := range joinListAndScopedLines(src, tctx) {
-		protected := splitKoreanProtectiveOutsideDelimiters(block)
+		protected := splitKoreanProtectiveOutsideDelimitersWithContext(block, tctx)
 		for _, rl := range strings.Split(protected, "\n") {
 			trimmedLine := strings.TrimSpace(rl)
 			if trimmedLine == "" {

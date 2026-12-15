@@ -3268,6 +3268,7 @@ func TestSchemaGuardKoreanNegatedDesireGuards(t *testing.T) {
 		Subnets:  []SubnetContext{{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101}},
 		Workloads: []WorkloadContext{
 			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 2048, SubnetID: "sub-app"},
+			{ID: "web-01", Name: "web-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 2048, SubnetID: "sub-app"},
 		},
 	}
 
@@ -3330,5 +3331,51 @@ func TestSchemaGuardKoreanNegatedDesireGuards(t *testing.T) {
 		if err != nil || len(validated) != 2 {
 			t.Fatalf("%q: expected positive 2-op draft to pass, got %+v err=%v", posPrompt, validated, err)
 		}
+	}
+
+	prefixes := []string{
+		"삭제하고 싶지 않다는",
+		"삭제하고 싶지 않으셨던",
+		"삭제하고 싶지 않다고 한",
+	}
+	tails := []string{
+		"vm-prod VM은 삭제 대상에서 제외해줘",
+		"vm-prod VM은 삭제 목록에서 제외해줘",
+		"vm-prod VM을 삭제 목록에서 빼줘",
+	}
+	for _, pfx := range prefixes {
+		for _, tail := range tails {
+			prompt := pfx + " " + tail
+			if _, err := ValidateDecisionOutput(CompileInput{
+				Prompt:        prompt,
+				TenantID:      "prod-core",
+				TenantContext: tctx,
+			}, []TransactionOperation{
+				{OperationID: "op-excl-del", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+			}); err == nil {
+				t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE vm-prod", prompt)
+			}
+		}
+	}
+
+	posCtrl := "vm-prod VM을 삭제하고 싶지 않으니 web-01 VM만 삭제해줘"
+	if _, err := ValidateDecisionOutput(CompileInput{
+		Prompt:        posCtrl,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, []TransactionOperation{
+		{OperationID: "op-bad-prod", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+	}); err == nil {
+		t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE vm-prod", posCtrl)
+	}
+	validatedWeb, errWeb := ValidateDecisionOutput(CompileInput{
+		Prompt:        posCtrl,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, []TransactionOperation{
+		{OperationID: "op-ok-web", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "web-01"},
+	})
+	if errWeb != nil || len(validatedWeb) != 1 || validatedWeb[0].Action != ActionDelete || validatedWeb[0].TargetName != "web-01" {
+		t.Fatalf("%q: expected ValidateDecisionOutput to accept DELETE web-01, got %+v err=%v", posCtrl, validatedWeb, errWeb)
 	}
 }
