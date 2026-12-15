@@ -254,15 +254,33 @@ func TestSplitClausesKoreanCompoundAndReferenceGuards(t *testing.T) {
 		}
 	}
 
+	for _, posPrompt := range []string{
+		"운영용 prod-vpc VPC(10.40.0.0/16)를 만들고 내부에 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"운영용 prod-vpc VPC(10.40.0.0/16)를 만들고 보안용 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+	} {
+		clausesPos := splitClausesWithContext(posPrompt, tctx)
+		if len(clausesPos) != 2 {
+			t.Fatalf("%q: expected 2 clauses, got %#v", posPrompt, clausesPos)
+		}
+	}
+
 	progRefPrompts := []string{
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 있던 예시를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 있는 예시를 비교해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 있던 예시를 참조해서 web-02 VM을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계신 예시를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계신 문서를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계신 예시를 비교해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있는데, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있고, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
 	}
 	for _, prompt := range progRefPrompts {
 		clausesProg := splitClausesWithContext(prompt, tctx)
 		if len(clausesProg) != 1 {
-			t.Fatalf("%q: expected single clause without splitting on 만들고 있는/있던, got %#v", prompt, clausesProg)
+			t.Fatalf("%q: expected single clause without splitting on progressive clause, got %#v", prompt, clausesProg)
+		}
+		if !hasProgressiveActionAmbiguity(prompt) {
+			t.Fatalf("%q: expected hasProgressiveActionAmbiguity=true", prompt)
 		}
 	}
 }

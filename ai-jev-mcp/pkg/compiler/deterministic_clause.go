@@ -9,8 +9,7 @@ import (
 )
 
 var (
-	reDetTarget               = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|vpc|subnet|volume|disk|floating\s*ip|fip)\s*(?:[:=]\s*)?(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)`)
-	reDetProgressiveRefClause = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:\([^)]*\))?(?:\s*(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume))?(?:\([^)]*\))?(?:은|는|이|가|을|를)?\s*(?:만들|생성하|추가하|배포하|구축하|설치하|할당하|발급하|수정하|변경하|삭제하|제거하|설정하|쓰|사용하)고\s+있(?:는|던|었던)\s+\S+`)
+	reDetTarget = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|vpc|subnet|volume|disk|floating\s*ip|fip)\s*(?:[:=]\s*)?(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)`)
 )
 
 func compileClauseOpsWithImageTable(
@@ -108,7 +107,7 @@ func compileClauseOpsWithImageTable(
 	}
 	var planned []plannedTarget
 	if action == ActionCreate {
-		if reDetProgressiveRefClause.MatchString(clause) {
+		if hasProgressiveActionAmbiguity(clause) {
 			return nil, fmt.Errorf("ambiguous progressive reference scope in create clause")
 		}
 		boundKinds := orderedClauseBoundCreateKinds(cleanedClause, tctx)

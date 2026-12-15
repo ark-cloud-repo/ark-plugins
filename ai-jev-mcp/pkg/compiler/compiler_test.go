@@ -445,11 +445,37 @@ func TestKoreanCompoundCreateClausesDeterministic(t *testing.T) {
 		}
 	}
 
+	for _, posPrompt := range []string{
+		"운영용 prod-vpc VPC(10.40.0.0/16)를 만들고 내부에 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"운영용 prod-vpc VPC(10.40.0.0/16)를 만들고 보안용 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+	} {
+		txPos, errPos := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        posPrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{})
+		if errPos != nil {
+			t.Fatalf("%q: unexpected error: %v", posPrompt, errPos)
+		}
+		if len(txPos.Operations) != 2 ||
+			txPos.Operations[0].Action != ActionCreate || txPos.Operations[0].Kind != KindVPC || txPos.Operations[0].TargetName != "prod-vpc" ||
+			txPos.Operations[1].Action != ActionCreate || txPos.Operations[1].Kind != KindSubnet || txPos.Operations[1].TargetName != "app-sub" {
+			t.Fatalf("%q: expected CREATE prod-vpc + CREATE app-sub, got %+v", posPrompt, txPos.Operations)
+		}
+	}
+
 	progRefPrompts := []string{
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 있던 예시를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 있는 예시를 비교해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 있던 예시를 참조해서 web-02 VM을 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 있던 문서를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계신 예시를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계신 문서를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계신 예시를 비교해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있는데, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있고, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있는데 dev-vpc VPC(10.50.0.0/16)를 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있고 dev-vpc VPC(10.50.0.0/16)를 생성해줘",
 	}
 	for _, progPrompt := range progRefPrompts {
 		txProg, errProg := CompileWithContext(context.Background(), CompileInput{
@@ -458,11 +484,7 @@ func TestKoreanCompoundCreateClausesDeterministic(t *testing.T) {
 			TenantContext: tctx,
 		}, Config{})
 		if errProg == nil {
-			for _, op := range txProg.Operations {
-				if op.Kind == KindVPC && op.TargetName == "prod-vpc" {
-					t.Fatalf("%q: progressive reference must never create prod-vpc, got %+v", progPrompt, txProg.Operations)
-				}
-			}
+			t.Fatalf("%q: expected progressive clause error, got ops=%+v", progPrompt, txProg.Operations)
 		}
 	}
 }
