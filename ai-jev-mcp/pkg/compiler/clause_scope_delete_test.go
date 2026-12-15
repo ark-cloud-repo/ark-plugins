@@ -209,3 +209,48 @@ func TestClauseScopeIndentedListsBlockquotesAndQuotedSemicolons(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitClausesKoreanNegatedDesireAndAuxFollowGuards(t *testing.T) {
+	tctx := testDeleteBindingTenantContext()
+
+	clausesRef := splitClausesWithContext("vm-ref 참고해서 vm-new 생성해줘", tctx)
+	if len(clausesRef) != 1 {
+		t.Fatalf("expected 1 clause for 참고해서, got %#v", clausesRef)
+	}
+
+	clausesProhib := splitClausesWithContext("새 VPC를 만들지 말고 app-sub 서브넷만 생성해줘", tctx)
+	if len(clausesProhib) != 1 || clausesProhib[0] != "app-sub 서브넷만 생성해줘" {
+		t.Fatalf("expected only affirmative subnet clause, got %#v", clausesProhib)
+	}
+
+	negatedDesirePrompts := []string{
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으니 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않고 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 추가하고 싶지 않고 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 생성하고 싶지도 않아서, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고싶지도 않아서 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지가 않아서, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않습니다, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않아요, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶진 않고 web-02 VM만 생성해줘",
+	}
+	for _, prompt := range negatedDesirePrompts {
+		clausesNeg := splitClausesWithContext(prompt, tctx)
+		if len(clausesNeg) != 1 || clausesNeg[0] != "web-02 VM만 생성해줘" {
+			t.Fatalf("%q: expected only web-02 affirmative clause, got %#v", prompt, clausesNeg)
+		}
+	}
+
+	for _, posPrompt := range []string{
+		"prod-vpc VPC를 생성하고 내부에 있는 app-sub 서브넷을 삭제해줘",
+		"prod-vpc VPC를 생성하고 이미 있는 app-sub 서브넷을 삭제해줘",
+		"prod-vpc VPC를 생성하고 보안용 app-sub 서브넷을 생성해줘",
+	} {
+		clausesPos := splitClausesWithContext(posPrompt, tctx)
+		if len(clausesPos) != 2 {
+			t.Fatalf("%q: expected 2 affirmative clauses, got %#v", posPrompt, clausesPos)
+		}
+	}
+}

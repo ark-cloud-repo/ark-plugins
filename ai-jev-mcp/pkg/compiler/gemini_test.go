@@ -1846,3 +1846,93 @@ func TestPublicCompileNumericDisjunctionAndUntaggedImages(t *testing.T) {
 		}
 	}
 }
+
+func TestGeminiKoreanNegatedDesireAndAuxFollowGuards(t *testing.T) {
+	tctx := &TenantContext{TenantID: "prod-core"}
+	draft := []map[string]any{
+		{
+			"action":      "OPERATION_ACTION_CREATE",
+			"kind":        "RESOURCE_KIND_VPC",
+			"target_name": "prod-vpc",
+			"spec":        map[string]any{"cidr_block": "10.40.0.0/16", "mtu": 1400},
+		},
+		{
+			"action":      "OPERATION_ACTION_CREATE",
+			"kind":        "RESOURCE_KIND_SUBNET",
+			"target_name": "app-sub",
+			"spec":        map[string]any{"vpc_id": "prod-vpc", "cidr_block": "10.40.1.0/24", "gateway_ip": "10.40.1.1", "nat_outgoing": true},
+		},
+	}
+
+	for _, badNegDesirePrompt := range []string{
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으니 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 추가하고 싶지 않고 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고 app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 생성하고 싶지도 않아서, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고싶지도 않아서 app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지가 않아서, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않습니다, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않아요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶진 않고 app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+	} {
+		srvNegDesire := newMockGeminiEnvelopeServer(draft, "gemini-3.5-flash-lite-001")
+		txNegDesire, errNegDesire := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        badNegDesirePrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srvNegDesire.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srvNegDesire.Close()
+		if errNegDesire != nil {
+			t.Fatalf("%q: expected fallback to valid app-sub only, got err=%v", badNegDesirePrompt, errNegDesire)
+		}
+		if txNegDesire.EngineSource == EngineSourceGemini {
+			t.Fatalf("%q: Gemini draft containing prohibited prod-vpc must not succeed as GEMINI, got ops=%+v", badNegDesirePrompt, txNegDesire.Operations)
+		}
+		if len(txNegDesire.Operations) != 1 || txNegDesire.Operations[0].Action != ActionCreate || txNegDesire.Operations[0].Kind != KindSubnet || txNegDesire.Operations[0].TargetName != "app-sub" {
+			t.Fatalf("%q: negated desire fallback must emit ONLY CREATE SUBNET app-sub, got ops=%+v", badNegDesirePrompt, txNegDesire.Operations)
+		}
+	}
+
+	posDraft := []map[string]any{
+		{
+			"action":      "OPERATION_ACTION_CREATE",
+			"kind":        "RESOURCE_KIND_VPC",
+			"target_name": "prod-vpc",
+			"spec":        map[string]any{"cidr_block": "10.40.0.0/16", "mtu": 1400},
+		},
+		{
+			"action":      "OPERATION_ACTION_DELETE",
+			"kind":        "RESOURCE_KIND_SUBNET",
+			"target_name": "app-sub",
+			"spec":        map[string]any{},
+		},
+	}
+	for _, posPrompt := range []string{
+		"prod-vpc VPC(10.40.0.0/16)를 생성하고 내부에 있는 app-sub 서브넷을 삭제해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 생성하고 이미 있는 app-sub 서브넷을 삭제해줘",
+	} {
+		srvPos := newMockGeminiEnvelopeServer(posDraft, "gemini-3.5-flash-lite-001")
+		txPos, errPos := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        posPrompt,
+			TenantID:      "prod-core",
+			TenantContext: &TenantContext{TenantID: "prod-core", Subnets: []SubnetContext{{Name: "app-sub", CIDRBlock: "10.40.1.0/24"}}},
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srvPos.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srvPos.Close()
+		if errPos != nil || len(txPos.Operations) != 2 || txPos.Operations[0].Kind != KindVPC || txPos.Operations[1].Action != ActionDelete || txPos.Operations[1].TargetName != "app-sub" {
+			t.Fatalf("%q: expected valid compound Gemini prompt to succeed, got ops=%+v err=%v", posPrompt, txPos.Operations, errPos)
+		}
+	}
+}

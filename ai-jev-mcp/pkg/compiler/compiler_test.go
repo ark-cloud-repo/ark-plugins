@@ -376,3 +376,51 @@ func TestDeterministicRejectsIndentedBlockquoteAndQuotedProhibitionLists(t *test
 		}
 	}
 }
+
+func TestKoreanNegatedDesireAndAuxFollowGuardsDeterministic(t *testing.T) {
+	tctx := &TenantContext{TenantID: "prod-core"}
+
+	for _, negPrompt := range []string{
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으니 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않고 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지는 않으니 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 추가하고 싶지 않고 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 생성하고 싶지도 않아서, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고싶지도 않아서 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지가 않아서, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않습니다, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않아요, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶진 않고 web-02 VM만 생성해줘",
+	} {
+		txNeg, errNeg := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        negPrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{})
+		if errNeg != nil {
+			t.Fatalf("%q: unexpected error: %v", negPrompt, errNeg)
+		}
+		if len(txNeg.Operations) != 1 || txNeg.Operations[0].Action != ActionCreate || txNeg.Operations[0].Kind != KindVirtualMachine || txNeg.Operations[0].TargetName != "web-02" {
+			t.Fatalf("%q: expected ONLY CREATE web-02, got %+v", negPrompt, txNeg.Operations)
+		}
+	}
+
+	for _, posPrompt := range []string{
+		"prod-vpc VPC(10.40.0.0/16)를 생성하고 내부에 있는 app-sub 서브넷을 삭제해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 생성하고 이미 있는 app-sub 서브넷을 삭제해줘",
+	} {
+		txPos, errPos := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        posPrompt,
+			TenantID:      "prod-core",
+			TenantContext: &TenantContext{TenantID: "prod-core", Subnets: []SubnetContext{{Name: "app-sub", CIDRBlock: "10.40.1.0/24"}}},
+		}, Config{})
+		if errPos != nil {
+			t.Fatalf("%q: expected compound clause to succeed, got %v", posPrompt, errPos)
+		}
+		if len(txPos.Operations) != 2 || txPos.Operations[0].Kind != KindVPC || txPos.Operations[1].Action != ActionDelete || txPos.Operations[1].TargetName != "app-sub" {
+			t.Fatalf("%q: unexpected ops for positive compound prompt: %+v", posPrompt, txPos.Operations)
+		}
+	}
+}

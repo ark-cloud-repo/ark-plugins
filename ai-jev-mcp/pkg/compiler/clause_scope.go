@@ -38,9 +38,10 @@ var (
 	reMutKOObj              = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:을|를)(?:\s|$|[.,;])`)
 	reResourceNounID        = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|container|function|workload|instance|vpc|subnet|volume|disk|pvc|storage|floating[\s-]+ip|fip)\s+([a-z0-9][a-z0-9._-]*)\b`)
 	reHardClauseSplit       = regexp.MustCompile(`(?i)\s*(?:;|&&|\bthen\b|\bbut\b|\bhowever\b|\bwhereas\b|\bwhile\b|\.\s+|\s+그리고\s+|\s+하지만\s+|\s+그러나\s+)\s*`)
-	reKoreanProtectiveConj  = regexp.MustCompile(`(\p{Hangul}+지\s*(?:말고|마시고|않고|말며|않으며|않으면서)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|그대로\s+두고)\s+`)
+	reKoreanProtectiveConj  = regexp.MustCompile(`(\p{Hangul}+지\s*(?:말고|마시고|않고|말며|않으며|않으면서)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|그대로\s+두고|` + koNegatedDesireStemPattern + `(?:으니(?:까(?:요)?)?|고|아(?:서(?:요)?|요)?|으며|으면서|지만|으므로|는데|은데|거든(?:요)?|다면|기\s*때문에|습니다|기에|은지라))(?:,\s*|\s+)`)
 	reSoftCoord             = regexp.MustCompile(`(?i)(?:,\s*|\s+\band\b\s+|\s+및\s+|\s+하고\s+)`)
 	reKoreanVerbHago        = regexp.MustCompile(`(?i)(\p{Hangul}+하고)\s+`)
+	reKoreanAuxFollow       = regexp.MustCompile(`^(?:싶\p{Hangul}*|있\p{Hangul}*|계[시신실셨십셔세]\p{Hangul}*|말(?:고|아|라|자|지|며|면|았\p{Hangul}*|으\p{Hangul}*)|마(?:시\p{Hangul}*|세\p{Hangul}*|라|요|오|십\p{Hangul}*)|않\p{Hangul}*|보(?:고|는|면|자|지|니|나|아|았\p{Hangul}*|여\p{Hangul}*|려\p{Hangul}*|겠\p{Hangul}*|세\p{Hangul}*|시\p{Hangul}*|신|라|요|십\p{Hangul}*)|봐\p{Hangul}*|주(?:고|는|면|자|지|니|세\p{Hangul}*|시\p{Hangul}*|신|어\p{Hangul}*|었\p{Hangul}*|겠\p{Hangul}*|라|요|십\p{Hangul}*)|줘\p{Hangul}*|드리\p{Hangul}*|드려\p{Hangul}*|버리\p{Hangul}*|버려\p{Hangul}*|치우\p{Hangul}*|치워\p{Hangul}*|내(?:고|는|면|니|자|지|어\p{Hangul}*|었\p{Hangul}*|겠\p{Hangul}*|라|요|시\p{Hangul}*|세\p{Hangul}*|서|야|도|줘\p{Hangul}*)|두(?:고|는|면|자|지|어\p{Hangul}*|었\p{Hangul}*|겠\p{Hangul}*|라|요|시\p{Hangul}*|세\p{Hangul}*)|둬\p{Hangul}*)(?:\s|$|[.,;!?])`)
 	reStandaloneInstead     = regexp.MustCompile(`(?i)\binstead\b(?:\s*,)?`)
 	reOfPrefix              = regexp.MustCompile(`(?i)^\s+of\b`)
 	reKoreanDaesin          = regexp.MustCompile(`\s+대신(?:에)?(?:\s+|$)`)
@@ -929,6 +930,9 @@ func splitCommaIfActionClausesWithContext(segment string, tctx *TenantContext) [
 			}
 			left := strings.TrimSpace(cur[:m[3]])
 			right := strings.TrimSpace(cur[m[1]:])
+			if strings.HasSuffix(left, "고") && reKoreanAuxFollow.MatchString(right) {
+				continue
+			}
 			if canSplitActionCoordination(left, right, tctx) {
 				splitStart = m[3]
 				splitEnd = m[1]
