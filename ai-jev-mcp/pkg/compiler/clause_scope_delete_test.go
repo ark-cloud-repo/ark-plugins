@@ -209,3 +209,57 @@ func TestClauseScopeIndentedListsBlockquotesAndQuotedSemicolons(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitClausesKoreanNegatedDesireAndProgressiveGuards(t *testing.T) {
+	tctx := testDeleteBindingTenantContext()
+
+	clausesRef := splitClausesWithContext("vm-ref 참고해서 vm-new 생성해줘", tctx)
+	if len(clausesRef) != 1 {
+		t.Fatalf("expected 1 clause for 참고해서, got %#v", clausesRef)
+	}
+
+	clausesProhib := splitClausesWithContext("새 VPC를 만들지 말고 app-sub 서브넷만 생성해줘", tctx)
+	if len(clausesProhib) != 1 || clausesProhib[0] != "app-sub 서브넷만 생성해줘" {
+		t.Fatalf("expected only affirmative subnet clause, got %#v", clausesProhib)
+	}
+
+	negatedDesirePrompts := []string{
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으니 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않고 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 추가하고 싶지 않고 web-02 VM만 생성해줘",
+	}
+	for _, prompt := range negatedDesirePrompts {
+		clausesNeg := splitClausesWithContext(prompt, tctx)
+		if len(clausesNeg) != 1 || clausesNeg[0] != "web-02 VM만 생성해줘" {
+			t.Fatalf("%q: expected only web-02 affirmative clause, got %#v", prompt, clausesNeg)
+		}
+	}
+
+	progRefPrompts := []string{
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있던 예시를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있는 예시를 비교해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있던 예시를 참조해서 web-02 VM을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계신 예시를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계신 문서를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계신 예시를 비교해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있는데, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"`prod-vpc`를 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있거든요, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계신데, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계신데요, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계시는 중인데, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계셨던 예시를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있고, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 추가하고 있는데, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+	}
+	for _, prompt := range progRefPrompts {
+		clausesProg := splitClausesWithContext(prompt, tctx)
+		if len(clausesProg) != 1 {
+			t.Fatalf("%q: expected single clause without splitting on progressive clause, got %#v", prompt, clausesProg)
+		}
+		if !hasProgressiveActionAmbiguity(prompt) {
+			t.Fatalf("%q: expected hasProgressiveActionAmbiguity=true", prompt)
+		}
+	}
+}

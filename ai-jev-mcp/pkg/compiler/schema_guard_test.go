@@ -3260,3 +3260,72 @@ func TestSchemaGuardR8ImagePortSlotAndMultilineFieldBinding(t *testing.T) {
 		}
 	}
 }
+
+func TestSchemaGuardKoreanNegatedDesireAndProgressiveGuards(t *testing.T) {
+	tctx := &TenantContext{TenantID: "prod-core"}
+
+	refPrompt := "vm-ref 참고해서 vm-new 생성해줘"
+	if err := validateCreateCandidate(KindVirtualMachine, "vm-ref", nil, tctx, refPrompt, nil); err == nil {
+		t.Fatalf("%q: expected reference vm-ref rejected for create", refPrompt)
+	}
+	if err := validateCreateCandidate(KindVirtualMachine, "vm-new", nil, tctx, refPrompt, nil); err != nil {
+		t.Fatalf("%q: expected vm-new allowed for create, got %v", refPrompt, err)
+	}
+
+	for _, negDesirePrompt := range []string{
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으니 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 추가하고 싶지 않고 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+	} {
+		if err := validateCreateCandidate(KindVPC, "prod-vpc", nil, tctx, negDesirePrompt, nil); err == nil {
+			t.Fatalf("%q: expected negated desire prod-vpc rejected for create", negDesirePrompt)
+		}
+		if err := validateCreateCandidate(KindSubnet, "app-sub", nil, tctx, negDesirePrompt, nil); err != nil {
+			t.Fatalf("%q: expected app-sub allowed for create, got %v", negDesirePrompt, err)
+		}
+	}
+
+	for _, progPrompt := range []string{
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있던 예시를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있는 예시를 비교해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계신 예시를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계신 문서를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계신 예시를 비교해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있는데, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있거든요, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계신데, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계신데요, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계시는 중인데, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있고, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+	} {
+		if _, err := ValidateDecisionOutput(CompileInput{
+			Prompt:        progPrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, []TransactionOperation{
+			{OperationID: "op-1", Action: ActionCreate, Kind: KindVPC, TargetName: "prod-vpc", Spec: map[string]any{"cidr_block": "10.40.0.0/16", "mtu": 1400}},
+			{OperationID: "op-2", Action: ActionCreate, Kind: KindSubnet, TargetName: "app-sub", Spec: map[string]any{"vpc_id": "prod-vpc", "cidr_block": "10.40.1.0/24", "gateway_ip": "10.40.1.1"}},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput rejection for progressive clause", progPrompt)
+		}
+	}
+
+	for _, sameKindPrompt := range []string{
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있는데 dev-vpc VPC(10.50.0.0/16)를 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있는데요 dev-vpc VPC(10.50.0.0/16)를 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있거든요 dev-vpc VPC(10.50.0.0/16)를 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계신데 dev-vpc VPC(10.50.0.0/16)를 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있고 dev-vpc VPC(10.50.0.0/16)를 생성해줘",
+	} {
+		if _, err := ValidateDecisionOutput(CompileInput{
+			Prompt:        sameKindPrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, []TransactionOperation{
+			{OperationID: "op-1", Action: ActionCreate, Kind: KindVPC, TargetName: "prod-vpc", Spec: map[string]any{"cidr_block": "10.40.0.0/16", "mtu": 1400}},
+			{OperationID: "op-2", Action: ActionCreate, Kind: KindVPC, TargetName: "dev-vpc", Spec: map[string]any{"cidr_block": "10.50.0.0/16", "mtu": 1400}},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput rejection for same-kind progressive clause", sameKindPrompt)
+		}
+	}
+}

@@ -337,6 +337,7 @@ func stripCreateReferenceAndModifierPhrases(aff, candidateKind string, tctx *Ten
 			return full
 		})
 	}
+	cur = reKOProgressiveRefVerb.ReplaceAllString(cur, " ")
 	cur = reCreateRefKO.ReplaceAllString(cur, " ")
 	cur = replaceAllStringSubmatchFunc(reCreateModKO, cur, func(full string, subs []string) string {
 		kindRaw := subs[1]

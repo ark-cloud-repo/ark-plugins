@@ -31,6 +31,9 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 	if hasAmbiguousPromptDisjunction(prompt, input.TenantContext) {
 		return TransactionRequest{}, fmt.Errorf("prompt contains ambiguous disjunctive choices; specify exact target operations")
 	}
+	if hasProgressiveActionAmbiguity(prompt) {
+		return TransactionRequest{}, fmt.Errorf("ambiguous progressive reference scope in create clause")
+	}
 	tenant := normalizeTenant(input.TenantID)
 	clauses, imgTable, err := splitBoundClausesMaskedWithContext(prompt, input.TenantContext)
 	if err != nil {

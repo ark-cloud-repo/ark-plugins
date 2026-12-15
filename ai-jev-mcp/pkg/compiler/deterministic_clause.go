@@ -76,6 +76,9 @@ func compileClauseOpsWithImageTable(
 	}
 	kind, _, _ := detectExplicitKind(cleanedClause, tctx)
 	if action == ActionCreate {
+		if hasProgressiveActionAmbiguity(clause) {
+			return nil, fmt.Errorf("ambiguous progressive reference scope in create clause")
+		}
 		if bound := clauseBoundCreateKinds(cleanedClause, tctx); len(bound) == 1 {
 			for k := range bound {
 				kind = k
