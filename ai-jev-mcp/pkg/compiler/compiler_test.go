@@ -426,4 +426,41 @@ func TestKoreanCompoundCreateClausesDeterministic(t *testing.T) {
 	if tx3.Operations[2].Kind != KindVirtualMachine || tx3.Operations[2].TargetName != "web-01" || tx3.Operations[2].Spec["vcpu"] != 2 || tx3.Operations[2].Spec["memory_mib"] != 4096 {
 		t.Fatalf("unexpected op[2]: %+v", tx3.Operations[2])
 	}
+
+	for _, negPrompt := range []string{
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으니 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않고 web-02 VM만 생성해줘",
+	} {
+		txNeg, errNeg := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        negPrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{})
+		if errNeg != nil {
+			t.Fatalf("%q: unexpected error: %v", negPrompt, errNeg)
+		}
+		if len(txNeg.Operations) != 1 || txNeg.Operations[0].Action != ActionCreate || txNeg.Operations[0].Kind != KindVirtualMachine || txNeg.Operations[0].TargetName != "web-02" {
+			t.Fatalf("%q: expected ONLY CREATE web-02, got %+v", negPrompt, txNeg.Operations)
+		}
+	}
+
+	progRefPrompts := []string{
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있던 예시를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있는 예시를 비교해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있던 예시를 참조해서 web-02 VM을 생성해줘",
+	}
+	for _, progPrompt := range progRefPrompts {
+		txProg, errProg := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        progPrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{})
+		if errProg == nil {
+			for _, op := range txProg.Operations {
+				if op.Kind == KindVPC && op.TargetName == "prod-vpc" {
+					t.Fatalf("%q: progressive reference must never create prod-vpc, got %+v", progPrompt, txProg.Operations)
+				}
+			}
+		}
+	}
 }

@@ -3326,4 +3326,21 @@ func TestValidateDecisionOutputKoreanCompoundCreateAndNegativeSafety(t *testing.
 	if err := validateCreateCandidate(KindVirtualMachine, "vm-new", nil, tctx, refPrompt, nil); err != nil {
 		t.Fatalf("%q: expected vm-new allowed for create, got %v", refPrompt, err)
 	}
+
+	negDesirePrompt := "prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으니 app-sub 서브넷(10.40.1.0/24)을 생성해줘"
+	if err := validateCreateCandidate(KindVPC, "prod-vpc", nil, tctx, negDesirePrompt, nil); err == nil {
+		t.Fatalf("%q: expected negated desire prod-vpc rejected for create", negDesirePrompt)
+	}
+	if err := validateCreateCandidate(KindSubnet, "app-sub", nil, tctx, negDesirePrompt, nil); err != nil {
+		t.Fatalf("%q: expected app-sub allowed for create, got %v", negDesirePrompt, err)
+	}
+
+	for _, progPrompt := range []string{
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있던 예시를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있는 예시를 비교해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+	} {
+		if err := validateCreateCandidate(KindVPC, "prod-vpc", nil, tctx, progPrompt, nil); err == nil {
+			t.Fatalf("%q: expected progressive reference prod-vpc rejected for create", progPrompt)
+		}
+	}
 }

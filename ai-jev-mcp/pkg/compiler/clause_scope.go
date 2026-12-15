@@ -29,6 +29,7 @@ var (
 	reRefWorkKO3            = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:이|가)\s*(?:있는|속한|사용하는|쓰는|연결된)\s*(?:서브넷|네트워크|vpc)`)
 	reRefWorkKO4            = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:의)?\s*(?:서브넷|네트워크|vpc)(?:으로|로|에|에서|과|와)`)
 	reRefWorkKO5            = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:을|를)\s*(?:참고|기준|비교|따라|복제|미러링)\S*`)
+	reRefWorkKO6            = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:\([^)]*\))?(?:\s*(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume))?(?:\([^)]*\))?(?:은|는|이|가|을|를)?\s*(?:만들고|생성하고|추가하고|배포하고|구축하고|설정하고|쓰고|사용하고)\s+있(?:는|던|었던)\s+(?:예시|예제|샘플|템플릿|구성|설정|초안|버전|기존|안|것)(?:을|를)?\s*(?:참고|참조|비교|기준|따라|복제|모방|활용|기반)\S*`)
 	reSameSubWLEN           = regexp.MustCompile(`(?i)(?:same\s+(?:subnet|network)\s+(?:as|like)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)|(?:using|to|into)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)'s\s+(?:subnet|network))\b`)
 	reSameSubWLKO           = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:과|와|랑|이랑)\s*(?:같은|동일한)\s*(?:서브넷|네트워크)|([a-z0-9][a-z0-9_-]*)(?:이|가)\s*(?:있는|속한|사용하는|쓰는|연결된)\s*(?:서브넷|네트워크)|([a-z0-9][a-z0-9_-]*)(?:의)?\s*(?:서브넷|네트워크)`)
 	reMutENVerb             = regexp.MustCompile(`(?i)\b(?:move|rewire|update|patch|modify|change|attach|migrate|switch|reconnect|rebind|assign|set|resize|scale(?:\s+(?:up|down))?|expand|extend|grow|shrink|edit|configure)\s+(?:(?:the|this|that|my|existing|current)\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)(?:'s)?\b`)
@@ -38,10 +39,11 @@ var (
 	reMutKOObj              = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:을|를)(?:\s|$|[.,;])`)
 	reResourceNounID        = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|container|function|workload|instance|vpc|subnet|volume|disk|pvc|storage|floating[\s-]+ip|fip)\s+([a-z0-9][a-z0-9._-]*)\b`)
 	reHardClauseSplit       = regexp.MustCompile(`(?i)\s*(?:;|&&|\bthen\b|\bbut\b|\bhowever\b|\bwhereas\b|\bwhile\b|\.\s+|\s+그리고\s+|\s+하지만\s+|\s+그러나\s+)\s*`)
-	reKoreanProtectiveConj  = regexp.MustCompile(`(\p{Hangul}+지\s*(?:말고|마시고|않고|말며|않으며|않으면서)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|그대로\s+두고)\s+`)
+	reKoreanProtectiveConj  = regexp.MustCompile(`(\p{Hangul}+지\s*(?:말고|마시고|않고|말며|않으며|않으면서)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|그대로\s+두고|\p{Hangul}+고\s*싶지\s*않(?:으니(?:까)?|고|아(?:서)?|으며|으면서|지만|으므로|는데))\s+`)
 	reSoftCoord             = regexp.MustCompile(`(?i)(?:,\s*|\s+\band\b\s+|\s+및\s+|\s+하고\s+)`)
-	reKoreanVerbConnective  = regexp.MustCompile(`(?i)(만들(?:고|어서)|만든\s*(?:뒤(?:에)?|후(?:에)?|다음(?:에)?)|(?:생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|수정|변경|확장|이동|연결|재배치)(?:하고|해서|하여|한\s*(?:뒤(?:에)?|후(?:에)?|다음(?:에)?))|\p{Hangul}+하고)\s+`)
+	reKoreanVerbConnective  = regexp.MustCompile(`(?i)(만들(?:고(?:\s+나서)?|어서)|만든\s*(?:뒤(?:에)?|후(?:에)?|다음(?:에)?)|(?:생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|수정|변경|확장|이동|연결|재배치)(?:하고(?:\s+나서)?|해서|하여|한\s*(?:뒤(?:에)?|후(?:에)?|다음(?:에)?)))\s+`)
 	reKoreanCreateAfter     = regexp.MustCompile(`만든\s*(?:뒤|후|다음)`)
+	reKoreanAuxFollow       = regexp.MustCompile(`^(?:싶|있|보|말|마|않|계시|드리|주|버리|치우|내|두)`)
 	reStandaloneInstead     = regexp.MustCompile(`(?i)\binstead\b(?:\s*,)?`)
 	reOfPrefix              = regexp.MustCompile(`(?i)^\s+of\b`)
 	reKoreanDaesin          = regexp.MustCompile(`\s+대신(?:에)?(?:\s+|$)`)
@@ -930,6 +932,9 @@ func splitCommaIfActionClausesWithContext(segment string, tctx *TenantContext) [
 			}
 			left := strings.TrimSpace(cur[:m[3]])
 			right := strings.TrimSpace(cur[m[1]:])
+			if strings.HasSuffix(left, "고") && reKoreanAuxFollow.MatchString(right) {
+				continue
+			}
 			if canSplitActionCoordination(left, right, tctx) {
 				splitStart = m[3]
 				splitEnd = m[1]
@@ -1393,7 +1398,7 @@ func containsWholeIdentifier(text, ident string) bool {
 
 func stripReferenceWorkloadPhrases(clause string) string {
 	cur := clause
-	for _, re := range []*regexp.Regexp{reRefWorkEN3, reRefWorkEN2, reRefWorkEN1, reRefWorkKO5, reRefWorkKO1, reRefWorkKO2, reRefWorkKO3, reRefWorkKO4} {
+	for _, re := range []*regexp.Regexp{reRefWorkEN3, reRefWorkEN2, reRefWorkEN1, reRefWorkKO6, reRefWorkKO5, reRefWorkKO1, reRefWorkKO2, reRefWorkKO3, reRefWorkKO4} {
 		cur = re.ReplaceAllString(cur, " ")
 	}
 	return strings.TrimSpace(cur)
