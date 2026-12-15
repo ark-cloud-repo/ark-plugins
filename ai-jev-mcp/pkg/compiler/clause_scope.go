@@ -38,11 +38,12 @@ var (
 	reMutKOObj              = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:을|를)(?:\s|$|[.,;])`)
 	reResourceNounID        = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|container|function|workload|instance|vpc|subnet|volume|disk|pvc|storage|floating[\s-]+ip|fip)\s+([a-z0-9][a-z0-9._-]*)\b`)
 	reHardClauseSplit       = regexp.MustCompile(`(?i)\s*(?:;|&&|\bthen\b|\bbut\b|\bhowever\b|\bwhereas\b|\bwhile\b|\.\s+|\s+그리고\s+|\s+하지만\s+|\s+그러나\s+)\s*`)
-	reKoreanProtectiveConj  = regexp.MustCompile(`(\p{Hangul}+지\s*(?:말고|마시고|않고|말며|않으며|않으면서)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|그대로\s+두고|` + koNegatedDesireStemPattern + `(?:으니(?:까(?:요)?)?|고|아(?:서(?:요)?|요)?|으며|으면서|지만|으므로|는데|은데|거든(?:요)?|다면|기\s*때문에|습니다|기에|은지라))(?:,\s*|\s+)`)
+	reKoreanProtectiveConj  = regexp.MustCompile(`(\p{Hangul}+지\s*(?:말고|마시고|않고|말며|않으며|않으면서|않은\s*채(?:로)?)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|그대로\s+두고|` + koNegatedDesireStemPattern + `(?:으니(?:까(?:요)?)?|고|아(?:서(?:요)?|요)?|으며|으면서|지만|으므로|는데|은데|거든(?:요)?|다면|기\s*때문에|습니다|기에|은지라))(?:,\s*|\s+)`)
 	reSoftCoord             = regexp.MustCompile(`(?i)(?:,\s*|\s+\band\b\s+|\s+및\s+|\s+하고\s+)`)
 	reKoreanVerbHago        = regexp.MustCompile(`(?i)(\p{Hangul}+하고)\s+`)
 	reKoreanAuxFollow       = regexp.MustCompile(`^(?:싶\p{Hangul}*|있\p{Hangul}*|계(?:시\p{Hangul}+|신\p{Hangul}*|실\p{Hangul}*|셨\p{Hangul}*|십\p{Hangul}*|셔\p{Hangul}*|세\p{Hangul}*)|말(?:았\p{Hangul}*|겠\p{Hangul}*|고|지|면|자|며|더라|던|아\p{Hangul}*)|않\p{Hangul}*|보(?:니\p{Hangul}*|면|겠\p{Hangul}*|았\p{Hangul}*|였\p{Hangul}*|려\p{Hangul}*|세요|십\p{Hangul}*)|봐\p{Hangul}*|봤\p{Hangul}*)(?:\s|$|[.,;!?])`)
-	reActiveCreateInDeleteClause = regexp.MustCompile(`(?i)(?:(?:생성|추가|배포|구축|설치|할당|발급)하(?:고(?:서)?|며|면서|세요|십시오)|(?:생성|추가|배포|구축|설치|할당|발급)해(?:줘|주세요|서)|만들(?:고(?:서)?|며|면서|어(?:줘|주세요|서))|\b(?:create|add|launch|deploy|provision)\b)`)
+	reStripNegatedCreateInDeleteClause = regexp.MustCompile(`(?i)(?:^|[\s,(])(?:without|instead\s+of|rather\s+than|avoid(?:ing)?|skip(?:ping)?|not|never|do\s+not|don'?t|must\s+not|should\s+not)\s+(?:create|creating|add|adding|launch|launching|deploy|deploying|provision|provisioning|make|making)\b|(?:안\s*(?:생성|추가|배포|구축|설치|할당|발급|만들)\p{Hangul}*|(?:생성|추가|배포|구축|설치|할당|발급)\s*안\s*(?:하|해|한)\p{Hangul}*|(?:생성|추가|배포|구축|설치|할당|발급)(?:하|해)?\s*지(?:는|도|만|야|가|를)?\s*(?:말|마|않)\p{Hangul}*|만들\s*지(?:는|도|만|야|가|를)?\s*(?:말|마|않)\p{Hangul}*|(?:(?:생성|추가|배포|구축|설치|할당|발급)하면|만들면)\s*안\s*\p{Hangul}*|` + koNegatedDesireStemPattern + `\p{Hangul}*)`)
+	reActiveCreateInDeleteClause = regexp.MustCompile(`(?i)(?:(?:생성|추가|배포|구축|설치|할당|발급)(?:하(?:고(?:서)?|시(?:고|며|면서|면)|며|면서|여(?:서)?|세요|십시오|라|자마자|면)|해(?:\s*(?:서|줘|주세요|주라|달라|라|주고(?:서)?|주시고|주며|주면서|두고(?:서)?|놓고(?:서)?|(?:준|둔|놓은)\s*(?:후|뒤|다음|직후|이후)(?:에|부터|으로|로|\s|$|[.,;]))|[.,;!?]*$)|(?:한|하신)\s*(?:후|뒤|다음|직후|이후)(?:에|부터|으로|로|\s|$|[.,;]))|(?:을|를|\b(?:vm|virtual\s*machine|pod|vpc|subnet|volume|disk|fip)|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크)\s+(?:생성|추가|배포|구축|설치|할당|발급)\s*(?:완료\s*)?(?:후|뒤|다음|직후|이후)(?:에|부터|으로|로|\s|$|[.,;])|만들(?:고(?:서)?|며|면서|자마자|면)|만드(?:시고|시며|시면서|시면|신\s*(?:후|뒤|다음|직후|이후)(?:에|부터|으로|로|\s|$|[.,;]))|만들어(?:\s*(?:서|줘|주세요|주라|달라|라|주고(?:서)?|주시고|주며|주면서|두고(?:서)?|놓고(?:서)?|(?:준|둔|놓은)\s*(?:후|뒤|다음|직후|이후)(?:에|부터|으로|로|\s|$|[.,;]))|[.,;!?]*$)|만든\s*(?:후|뒤|다음|직후|이후)(?:에|부터|으로|로|\s|$|[.,;])|\b(?:create|creating|add|adding|launch|launching|deploy|deploying|provision|provisioning)\b)`)
 	reStandaloneInstead     = regexp.MustCompile(`(?i)\binstead\b(?:\s*,)?`)
 	reOfPrefix              = regexp.MustCompile(`(?i)^\s+of\b`)
 	reKoreanDaesin          = regexp.MustCompile(`\s+대신(?:에)?(?:\s+|$)`)
@@ -1162,6 +1163,7 @@ func hasCreateAction(segment string, tctx *TenantContext) bool {
 func hasUnresolvedCreateActionInDeleteClause(clause string, tctx *TenantContext) bool {
 	stripped, _, _ := extractExplicitRefs(clause)
 	cleaned := stripNegatedAndKeepPhrases(stripReferenceWorkloadPhrases(stripped))
+	cleaned = reStripNegatedCreateInDeleteClause.ReplaceAllString(cleaned, " ")
 	scan := strings.ToLower(maskNamedAndContextResourceNouns(cleaned, tctx))
 	return reActiveCreateInDeleteClause.MatchString(scan)
 }

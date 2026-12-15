@@ -3327,6 +3327,14 @@ func TestSchemaGuardKoreanNegatedDesireAndAuxFollowGuards(t *testing.T) {
 	for _, unsplitPrompt := range []string{
 		"web-02 VM을 생성하고 있는 vm-prod VM을 삭제해줘",
 		"web-02 VM을 만들고 주요 서비스용 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성한 후 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 주고 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해주고 vm-prod VM을 삭제해줘",
+		"web-02 VM을 만든 뒤 vm-prod VM을 삭제해줘",
+		"web-02 VM을 만든 다음 vm-prod VM을 삭제해줘",
+		"web-02 VM을 추가한 뒤 vm-prod VM을 삭제해줘",
+		"web-02 VM을 만들어 주고 vm-prod VM을 삭제해줘",
+		"web-02 VM 생성 후 vm-prod VM 삭제해줘",
 	} {
 		if _, err := ValidateDecisionOutput(CompileInput{
 			Prompt:        unsplitPrompt,
@@ -3342,6 +3350,12 @@ func TestSchemaGuardKoreanNegatedDesireAndAuxFollowGuards(t *testing.T) {
 	for _, delOnlyPrompt := range []string{
 		"생성된 vm-prod VM을 삭제해줘",
 		"배포용 vm-prod VM을 삭제해줘",
+		"어제 생성한 vm-prod VM을 삭제해줘",
+		"내가 만든 vm-prod VM을 삭제해줘",
+		"어제 생성해 둔 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 싶지 않으니 vm-prod VM을 삭제해줘",
+		"새 VM은 안 만들고 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하지 않은 채 vm-prod VM을 삭제해줘",
 	} {
 		if _, err := ValidateDecisionOutput(CompileInput{
 			Prompt:        delOnlyPrompt,

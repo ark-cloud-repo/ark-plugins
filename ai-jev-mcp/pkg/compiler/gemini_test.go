@@ -1996,6 +1996,14 @@ func TestGeminiKoreanNegatedDesireAndAuxFollowGuards(t *testing.T) {
 	for _, unsplitPrompt := range []string{
 		"web-02 VM을 생성하고 있는 vm-prod VM을 삭제해줘",
 		"web-02 VM을 만들고 주요 서비스용 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성한 후 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 주고 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해주고 vm-prod VM을 삭제해줘",
+		"web-02 VM을 만든 뒤 vm-prod VM을 삭제해줘",
+		"web-02 VM을 만든 다음 vm-prod VM을 삭제해줘",
+		"web-02 VM을 추가한 뒤 vm-prod VM을 삭제해줘",
+		"web-02 VM을 만들어 주고 vm-prod VM을 삭제해줘",
+		"web-02 VM 생성 후 vm-prod VM 삭제해줘",
 	} {
 		srvEmpty := newMockGeminiEnvelopeServer([]map[string]any{}, "gemini-3.5-flash-lite-001")
 		txEmpty, errEmpty := CompileWithContext(context.Background(), CompileInput{
@@ -2029,6 +2037,34 @@ func TestGeminiKoreanNegatedDesireAndAuxFollowGuards(t *testing.T) {
 		srvDelOnly.Close()
 		if errDelOnly == nil || len(txDelOnly.Operations) != 0 {
 			t.Fatalf("%q: expected delete-only Gemini draft rejection, got ops=%+v err=%v", unsplitPrompt, txDelOnly.Operations, errDelOnly)
+		}
+	}
+
+	for _, delOnlyPrompt := range []string{
+		"생성된 vm-prod VM을 삭제해줘",
+		"배포용 vm-prod VM을 삭제해줘",
+		"어제 생성한 vm-prod VM을 삭제해줘",
+		"내가 만든 vm-prod VM을 삭제해줘",
+		"어제 생성해 둔 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 싶지 않으니 vm-prod VM을 삭제해줘",
+		"새 VM은 안 만들고 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하지 않은 채 vm-prod VM을 삭제해줘",
+	} {
+		srvDelValid := newMockGeminiEnvelopeServer(deleteOnlyDraft, "gemini-3.5-flash-lite-001")
+		txDelValid, errDelValid := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        delOnlyPrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctxProd,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srvDelValid.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srvDelValid.Close()
+		if errDelValid != nil || len(txDelValid.Operations) != 1 || txDelValid.Operations[0].Action != ActionDelete || txDelValid.Operations[0].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected valid delete-only Gemini decision to succeed, got ops=%+v err=%v", delOnlyPrompt, txDelValid.Operations, errDelValid)
 		}
 	}
 }
