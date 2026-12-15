@@ -3378,4 +3378,59 @@ func TestSchemaGuardKoreanNegatedDesireGuards(t *testing.T) {
 	if errWeb != nil || len(validatedWeb) != 1 || validatedWeb[0].Action != ActionDelete || validatedWeb[0].TargetName != "web-01" {
 		t.Fatalf("%q: expected ValidateDecisionOutput to accept DELETE web-01, got %+v err=%v", posCtrl, validatedWeb, errWeb)
 	}
+
+	for _, prompt := range []string{
+		"삭제하고 싶지 않으니 vm-prod VM을 삭제 목록에서 좀 빼줘",
+		"삭제하고 싶지 않아서 vm-prod VM은 삭제 대상에서 일단 제외해줘",
+		"삭제하고 싶지 않으니 vm-prod VM을 삭제 목록에서 빼줘",
+		"삭제하고 싶지 않아서 vm-prod VM은 삭제 대상에서 제외해줘",
+		"삭제하고 싶지 않으니 삭제 목록에서 vm-prod VM을 좀 빼줘",
+		"삭제하고 싶지 않아 vm-prod VM은 삭제 대상에서 일단 제외해줘",
+		"vm-prod VM은 삭제 대상에서 이번에는 먼저 일단 제외해줘",
+		"vm-prod VM을 삭제 목록에서 당분간 좀 빼 줘",
+		"삭제하고 싶지 않아 보이는 vm-prod VM은 삭제 대상에서 일단 제외해줘",
+		"삭제하고 싶지 않으니 vm-prod VM을 삭제 목록에선 좀 뺄게요",
+		"삭제하고 싶지 않아서 vm-prod VM은 삭제 대상 중에선 일단 제외해줘",
+		"삭제하고 싶지 않으니 vm-prod VM을 삭제 목록에 넣지 마세요",
+	} {
+		if _, err := ValidateDecisionOutput(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, []TransactionOperation{
+			{OperationID: "op-excl-del", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE vm-prod", prompt)
+		}
+	}
+
+	for _, prompt := range []string{
+		"삭제하고 싶지 않으니 vm-prod VM을 삭제 목록에서 좀 빼고 web-01 VM만 삭제해줘",
+		"삭제하고 싶지 않아서 vm-prod VM은 삭제 대상에서 일단 제외하고 web-01 VM만 삭제해줘",
+		"web-01 VM만 삭제해줘, vm-prod VM을 삭제 목록에서 좀 빼줘",
+		"vm-prod VM을 삭제하고 싶지 않아 web-01 VM만 삭제해줘",
+		"web-01 VM만 삭제해줘, vm-prod VM을 삭제 대상에서 일단 제외해줘",
+		"삭제하고 싶지 않으니 vm-prod VM을 삭제 목록에서 좀 빼 두고 web-01 VM만 삭제해줘",
+		"삭제 대상에서 web-01 VM만 삭제해줘",
+	} {
+		if _, err := ValidateDecisionOutput(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, []TransactionOperation{
+			{OperationID: "op-bad-prod", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE vm-prod", prompt)
+		}
+		validatedOK, errOK := ValidateDecisionOutput(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, []TransactionOperation{
+			{OperationID: "op-ok-web", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "web-01"},
+		})
+		if errOK != nil || len(validatedOK) != 1 || validatedOK[0].Action != ActionDelete || validatedOK[0].TargetName != "web-01" {
+			t.Fatalf("%q: expected ValidateDecisionOutput to accept DELETE web-01, got %+v err=%v", prompt, validatedOK, errOK)
+		}
+	}
 }

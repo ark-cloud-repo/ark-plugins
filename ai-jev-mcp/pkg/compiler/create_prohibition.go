@@ -76,10 +76,11 @@ func forEachProhibitedPromptSegment(prompt string, tctx *TenantContext, fn func(
 }
 
 func segmentProhibitsCreate(seg string, tctx *TenantContext) bool {
-	if hasCreateAction(seg, tctx) {
+	exCreate, exUpdate, exDelete := koActionExclusionActions(seg, tctx)
+	if hasCreateAction(seg, tctx) || exCreate {
 		return true
 	}
-	return !hasDeleteAction(seg, tctx) && !hasUpdateAction(seg, tctx)
+	return !hasDeleteAction(seg, tctx) && !hasUpdateAction(seg, tctx) && !exDelete && !exUpdate
 }
 
 func isCreateTargetExplicitlyProhibited(prompt, kind string, matchers []string, tctx *TenantContext) bool {
@@ -92,10 +93,11 @@ func isCreateTargetExplicitlyProhibited(prompt, kind string, matchers []string, 
 }
 
 func segmentProhibitsDelete(seg string, tctx *TenantContext) bool {
-	if hasDeleteAction(seg, tctx) {
+	exCreate, exUpdate, exDelete := koActionExclusionActions(seg, tctx)
+	if hasDeleteAction(seg, tctx) || exDelete {
 		return true
 	}
-	return !hasCreateAction(seg, tctx) && !hasUpdateAction(seg, tctx)
+	return !hasCreateAction(seg, tctx) && !hasUpdateAction(seg, tctx) && !exCreate && !exUpdate
 }
 
 func extractProhibitedPortionOfSegment(seg string, tctx *TenantContext) string {

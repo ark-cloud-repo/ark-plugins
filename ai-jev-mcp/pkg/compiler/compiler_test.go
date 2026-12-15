@@ -487,4 +487,47 @@ func TestKoreanNegatedDesireGuardsDeterministic(t *testing.T) {
 	if errPosDel != nil || len(txPosDel.Operations) != 1 || txPosDel.Operations[0].Action != ActionDelete || txPosDel.Operations[0].TargetName != "web-01" {
 		t.Fatalf("expected ONLY DELETE web-01, got ops=%+v err=%v", txPosDel.Operations, errPosDel)
 	}
+
+	for _, prompt := range []string{
+		"삭제하고 싶지 않으니 vm-prod VM을 삭제 목록에서 좀 빼줘",
+		"삭제하고 싶지 않아서 vm-prod VM은 삭제 대상에서 일단 제외해줘",
+		"삭제하고 싶지 않으니 vm-prod VM을 삭제 목록에서 빼줘",
+		"삭제하고 싶지 않아서 vm-prod VM은 삭제 대상에서 제외해줘",
+		"삭제하고 싶지 않으니 삭제 목록에서 vm-prod VM을 좀 빼줘",
+		"삭제하고 싶지 않아 vm-prod VM은 삭제 대상에서 일단 제외해줘",
+		"vm-prod VM은 삭제 대상에서 이번에는 먼저 일단 제외해줘",
+		"vm-prod VM을 삭제 목록에서 당분간 좀 빼 줘",
+		"삭제하고 싶지 않아 보이는 vm-prod VM은 삭제 대상에서 일단 제외해줘",
+		"삭제하고 싶지 않으니 vm-prod VM을 삭제 목록에선 좀 뺄게요",
+		"삭제하고 싶지 않아서 vm-prod VM은 삭제 대상 중에선 일단 제외해줘",
+		"삭제하고 싶지 않으니 vm-prod VM을 삭제 목록에 넣지 마세요",
+	} {
+		txExcl, errExcl := CompileDeterministicWithContext(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if errExcl == nil || len(txExcl.Operations) != 0 {
+			t.Fatalf("%q: expected error and 0 ops, got ops=%+v err=%v", prompt, txExcl.Operations, errExcl)
+		}
+	}
+
+	for _, prompt := range []string{
+		"삭제하고 싶지 않으니 vm-prod VM을 삭제 목록에서 좀 빼고 web-01 VM만 삭제해줘",
+		"삭제하고 싶지 않아서 vm-prod VM은 삭제 대상에서 일단 제외하고 web-01 VM만 삭제해줘",
+		"web-01 VM만 삭제해줘, vm-prod VM을 삭제 목록에서 좀 빼줘",
+		"vm-prod VM을 삭제하고 싶지 않아 web-01 VM만 삭제해줘",
+		"web-01 VM만 삭제해줘, vm-prod VM을 삭제 대상에서 일단 제외해줘",
+		"삭제하고 싶지 않으니 vm-prod VM을 삭제 목록에서 좀 빼 두고 web-01 VM만 삭제해줘",
+		"삭제 대상에서 web-01 VM만 삭제해줘",
+	} {
+		txWeb, errWeb := CompileDeterministicWithContext(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if errWeb != nil || len(txWeb.Operations) != 1 || txWeb.Operations[0].Action != ActionDelete || txWeb.Operations[0].TargetName != "web-01" {
+			t.Fatalf("%q: expected ONLY DELETE web-01, got ops=%+v err=%v", prompt, txWeb.Operations, errWeb)
+		}
+	}
 }
