@@ -209,3 +209,112 @@ func TestClauseScopeIndentedListsBlockquotesAndQuotedSemicolons(t *testing.T) {
 		}
 	}
 }
+
+func TestKoreanActionListAndScopeMatrixClauseScope(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "web-01", Name: "web-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "db-01", Name: "db-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+		},
+	}
+
+	blockedStandalone := []string{
+		"vm-prod VM을 삭제 목록에서 빼지 마",
+		"vm-prod VM을 삭제 목록에서 제외하지 마",
+		"vm-prod VM을 삭제 목록에서 지우지 마",
+		"vm-prod VM을 삭제 목록에 남겨둬",
+		"vm-prod VM은 삭제 목록에서 지워줘",
+		"vm-prod VM은 삭제 목록에서 제거해줘",
+		"vm-prod VM을 삭제 목록에서 당분간 좀 빼 줘",
+		"vm-prod VM은 삭제 대상에서 이번에는 먼저 일단 제외해줘",
+		"삭제 목록에서 vm-prod VM을 좀 빼줘",
+		"vm-prod VM을 삭제 목록에선 좀 뺄게요",
+		"vm-prod VM은 삭제 대상 중에선 일단 제외해줘",
+		"vm-prod VM은 삭제 대상이 아니야",
+		"vm-prod VM을 삭제 목록에 넣지 마세요",
+		"vm-prod VM은 삭제 대상에 포함하지 마",
+		"vm-prod VM을 삭제 목록에 추가해줘",
+	}
+	for _, prompt := range blockedStandalone {
+		if clauses := splitClausesWithContext(prompt, tctx); len(clauses) != 0 {
+			t.Fatalf("%q: expected 0 affirmative clauses, got %#v", prompt, clauses)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: expected vm-prod NOT confirmed for delete", prompt)
+		}
+	}
+
+	ambiguousPrompts := []string{
+		"vm-prod VM은 삭제 목록에서 삭제해줘",
+		"vm-prod VM은 삭제 대상에서 제거해줘",
+	}
+	for _, prompt := range ambiguousPrompts {
+		if _, _, err := splitBoundClausesMaskedWithContext(prompt, tctx); err == nil {
+			t.Fatalf("%q: expected ambiguous action-list error from splitBoundClausesMaskedWithContext", prompt)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: expected ambiguous prompt NOT confirmed for delete", prompt)
+		}
+	}
+
+	compoundWeb01 := []string{
+		"vm-prod VM을 삭제 목록에서 빼지 말고 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제 목록에서 제외하지 않고 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제 목록에서 제외 안 하고 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제 목록에서 지우지 말고 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제 목록에 남겨두고 web-01 VM만 삭제해줘",
+		"vm-prod는 삭제 목록에서 빼고 web-01만 삭제해줘",
+		"vm-prod는 삭제 목록에서 지우고 web-01만 삭제해줘",
+		"vm-prod는 삭제 목록에서 제거하고 web-01만 삭제해줘",
+		"web-01 VM만 삭제해줘, vm-prod VM을 삭제 목록에서 좀 빼줘",
+		"web-01 VM만 삭제해줘, vm-prod VM은 삭제 목록에서 지워줘",
+		"삭제 대상에서 web-01 VM만 삭제해줘",
+		"삭제 후보 중에서 web-01 VM만 삭제해줘",
+		"web-01 VM만 삭제 대상에서 삭제해줘",
+		"삭제 대상에서 빼어난 web-01 VM만 삭제해줘",
+	}
+	for _, prompt := range compoundWeb01 {
+		if clauses := splitClausesWithContext(prompt, tctx); len(clauses) != 1 {
+			t.Fatalf("%q: expected 1 affirmative clause, got %#v", prompt, clauses)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: protected vm-prod must not be confirmed for delete", prompt)
+		}
+		if !isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "web-01", nil, tctx) {
+			t.Fatalf("%q: expected web-01 confirmed for delete", prompt)
+		}
+	}
+
+	enControl := "Delete vm web-01 instead of deleting vm db-01"
+	if !isDeleteTargetConfirmedInPrompt(enControl, KindVirtualMachine, "web-01", nil, tctx) {
+		t.Fatalf("%q: expected web-01 confirmed for delete", enControl)
+	}
+	if isDeleteTargetConfirmedInPrompt(enControl, KindVirtualMachine, "db-01", nil, tctx) {
+		t.Fatalf("%q: protected db-01 must not be confirmed for delete", enControl)
+	}
+
+	crossActionPrompts := []string{
+		"web-02 VM은 생성 목록에서 제거하고 vm-prod VM만 삭제해줘",
+		"생성 목록에서 제외된 vm-prod VM 삭제해줘",
+		"생성 대상이 아닌 vm-prod VM 삭제해줘",
+	}
+	for _, prompt := range crossActionPrompts {
+		if clauses := splitClausesWithContext(prompt, tctx); len(clauses) != 1 {
+			t.Fatalf("%q: expected 1 affirmative clause, got %#v", prompt, clauses)
+		}
+		if !isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: expected vm-prod confirmed for delete", prompt)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "web-02", nil, tctx) {
+			t.Fatalf("%q: web-02 must not be confirmed for delete", prompt)
+		}
+	}
+}

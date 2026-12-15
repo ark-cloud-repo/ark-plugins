@@ -6,13 +6,15 @@ import (
 )
 
 var (
-	reCreateExplicitRefEN = regexp.MustCompile(`(?i)\b(?:cloned\s+from|copied\s+from|derived\s+from|modeled\s+(?:on|after)|based\s+on|referencing|referring\s+to|with\s+reference\s+to|using\s+(?:the\s+)?(?:reference|template|baseline|sample))\s+(?:the\s+)?(?:(?:existing|reference|template|source|sample)\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance|vpc|subnet|volume|disk)\s+)?[a-z0-9][a-z0-9_-]*(?:'s)?(?:\s+(?:vm|virtual\s*machine|pod|workload|instance|config|spec|template|baseline))?\b`)
-	reCreateFromRefEN     = regexp.MustCompile(`(?i)\b(?:from|after)\s+(?:the\s+)?(?:(?:existing|reference|template|source|sample)\s+)?(?:(vm|virtual\s*machine|pod|workload|instance|vpc|subnet|volume|disk)\s+)?([a-z0-9][a-z0-9_-]*)(?::[^\s,;]+)?(?:\s+(?:template|baseline|spec|config))?`)
-	reCreatePurposeEN     = regexp.MustCompile(`(?i)\b(?:for|to\s+host|to\s+serve|hosting|serving|supporting|used\s+(?:by|for)|intended\s+for|dedicated\s+to|attached\s+to|assigned\s+to)\s+(?:the\s+)?(?:(?:existing|reference|template|source|sample|target|new)\s+)?(?:(vm|virtual\s*machine|pod|workload|instance|vpc|subnet|volume|disk)\s+)?([a-z0-9][a-z0-9_-]*)(?:'s)?(?:\s+(?:vm|virtual\s*machine|pod|workload|instance))?\b`)
-	reCreateRefKO         = regexp.MustCompile(`(?i)(?:참고(?:할|용)?|기존)\s+(?:(?:vm|가상머신|파드|워크로드|인스턴스|vpc|서브넷|볼륨|디스크)\s+)?([a-z0-9][a-z0-9_-]*)`)
-	reCreateModKO         = regexp.MustCompile(`(?i)(?:(?:기존|참고|템플릿|샘플)\s+)?(?:(vm|가상머신|파드|워크로드|인스턴스|vpc|서브넷|볼륨|디스크)\s+)?([a-z0-9][a-z0-9_-]*)(?:\s*(?:vm|가상머신|파드|워크로드|인스턴스))?(?:\s*(?:을|를))?\s*(위한|전용|용|참고(?:해|해서|하여|한|용)?|기반(?:으로)?|따라|복제(?:해|해서|하여)?|모방(?:해|해서|하여)?|대신|말고|제외(?:하고)?)(?:\s|$|[.,;])`)
-	reCreateStandModKO    = regexp.MustCompile(`(?i)(?:^|\s)(?:vm|가상머신|파드|워크로드|인스턴스|서브넷|볼륨|디스크)(?:\s*(?:을|를))?\s*(?:위한|전용|용)(?:\s|$|[.,;])`)
-	reProhibObjKind       = regexp.MustCompile(`(?i)\b(?:vpc|subnet|volume|disk|pvc|storage|floating[\s-]+ip|fip|pod|container|function|vm|virtual[\s-]+machine|instance|workload)\s+(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)|(?:vpc|서브넷|볼륨|디스크|공인\s*ip|플로팅|파드|컨테이너|vm|가상머신|인스턴스|워크로드)\s+(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)|(` + quotedTokenPattern + `|[a-z0-9][a-z0-9_-]*)\s*(?:은|는|을|를|도)\s*(?:생성|만들|추가|배포|삭제|제거|건드리|변경|수정)`)
+	reCreateExplicitRefEN   = regexp.MustCompile(`(?i)\b(?:cloned\s+from|copied\s+from|derived\s+from|modeled\s+(?:on|after)|based\s+on|referencing|referring\s+to|with\s+reference\s+to|using\s+(?:the\s+)?(?:reference|template|baseline|sample))\s+(?:the\s+)?(?:(?:existing|reference|template|source|sample)\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance|vpc|subnet|volume|disk)\s+)?[a-z0-9][a-z0-9_-]*(?:'s)?(?:\s+(?:vm|virtual\s*machine|pod|workload|instance|config|spec|template|baseline))?\b`)
+	reCreateFromRefEN       = regexp.MustCompile(`(?i)\b(?:from|after)\s+(?:the\s+)?(?:(?:existing|reference|template|source|sample)\s+)?(?:(vm|virtual\s*machine|pod|workload|instance|vpc|subnet|volume|disk)\s+)?([a-z0-9][a-z0-9_-]*)(?::[^\s,;]+)?(?:\s+(?:template|baseline|spec|config))?`)
+	reCreatePurposeEN       = regexp.MustCompile(`(?i)\b(?:for|to\s+host|to\s+serve|hosting|serving|supporting|used\s+(?:by|for)|intended\s+for|dedicated\s+to|attached\s+to|assigned\s+to)\s+(?:the\s+)?(?:(?:existing|reference|template|source|sample|target|new)\s+)?(?:(vm|virtual\s*machine|pod|workload|instance|vpc|subnet|volume|disk)\s+)?([a-z0-9][a-z0-9_-]*)(?:'s)?(?:\s+(?:vm|virtual\s*machine|pod|workload|instance))?\b`)
+	reCreateRefKO           = regexp.MustCompile(`(?i)(?:참고(?:할|용)?|기존)\s+(?:(?:vm|가상머신|파드|워크로드|인스턴스|vpc|서브넷|볼륨|디스크)\s+)?([a-z0-9][a-z0-9_-]*)`)
+	reCreateModKO           = regexp.MustCompile(`(?i)(?:(?:기존|참고|템플릿|샘플)\s+)?(?:(vm|가상머신|파드|워크로드|인스턴스|vpc|서브넷|볼륨|디스크)\s+)?([a-z0-9][a-z0-9_-]*)(?:\s*(?:vm|가상머신|파드|워크로드|인스턴스))?(?:\s*(?:을|를))?\s*(위한|전용|용|참고(?:해|해서|하여|한|용)?|기반(?:으로)?|따라|복제(?:해|해서|하여)?|모방(?:해|해서|하여)?|대신|말고|제외(?:하고)?)(?:\s|$|[.,;])`)
+	reCreateStandModKO      = regexp.MustCompile(`(?i)(?:^|\s)(?:vm|가상머신|파드|워크로드|인스턴스|서브넷|볼륨|디스크)(?:\s*(?:을|를))?\s*(?:위한|전용|용)(?:\s|$|[.,;])`)
+	reProhibObjKind         = regexp.MustCompile(`(?i)\b(?:vpc|subnet|volume|disk|pvc|storage|floating[\s-]+ip|fip|pod|container|function|vm|virtual[\s-]+machine|instance|workload)\s+(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)|(?:vpc|서브넷|볼륨|디스크|공인\s*ip|플로팅|파드|컨테이너|vm|가상머신|인스턴스|워크로드)\s+(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)|(` + quotedTokenPattern + `|[a-z0-9][a-z0-9_-]*)\s*(?:은|는|을|를|도)\s*(?:생성|만들|추가|배포|삭제|제거|건드리|변경|수정)`)
+	reDeleteNonProtAttachEN = regexp.MustCompile(`(?i)\b(?:attached|mounted|connected|bound|linked)\s+to\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?[a-z0-9][a-z0-9_-]*\b`)
+	reDeleteNonProtAttachKO = regexp.MustCompile(`(?i)(?:(?:vm|가상머신|파드|워크로드|인스턴스)\s+)?[a-z0-9][a-z0-9_-]*(?:\s*(?:vm|가상머신|파드|워크로드|인스턴스))?\s*에\s*(?:붙은|연결된|마운트된|첨부된|달린)`)
 )
 
 func forEachProhibitedPromptSegment(prompt string, tctx *TenantContext, fn func(seg string) bool) bool {
@@ -30,7 +32,7 @@ func forEachProhibitedPromptSegment(prompt string, tctx *TenantContext, fn func(
 			}
 			inner := strings.TrimSpace(stripDelimitedOuter(span))
 			if inner != "" {
-				protected := splitKoreanProtectiveOutsideDelimiters(inner)
+				protected := splitKoreanProtectiveOutsideDelimitersWithContext(inner, tctx)
 				for _, rl := range strings.Split(protected, "\n") {
 					line := strings.TrimSpace(rl)
 					if line == "" {
@@ -76,8 +78,12 @@ func forEachProhibitedPromptSegment(prompt string, tctx *TenantContext, fn func(
 }
 
 func segmentProhibitsCreate(seg string, tctx *TenantContext) bool {
-	if hasCreateAction(seg, tctx) {
+	meta := summarizeKOActionMeta(seg, tctx)
+	if hasCreateAction(seg, tctx) || meta.ExCreate || meta.ExGeneric {
 		return true
+	}
+	if meta.RetCreate || meta.RetUpdate || meta.RetDelete || meta.RetGeneric || meta.ExDelete || meta.ExUpdate {
+		return false
 	}
 	return !hasDeleteAction(seg, tctx) && !hasUpdateAction(seg, tctx)
 }
@@ -87,7 +93,69 @@ func isCreateTargetExplicitlyProhibited(prompt, kind string, matchers []string, 
 		return false
 	}
 	return forEachProhibitedPromptSegment(prompt, tctx, func(seg string) bool {
-		return segmentProhibitsCreate(seg, tctx) && prohibitedSegmentAppliesToCreateCandidate(seg, kind, matchers, tctx)
+		portion := extractProhibitedPortionOfSegment(seg, tctx)
+		return segmentProhibitsCreate(portion, tctx) && prohibitedSegmentAppliesToCreateCandidate(portion, kind, matchers, tctx)
+	})
+}
+
+func segmentProhibitsDelete(seg string, tctx *TenantContext) bool {
+	meta := summarizeKOActionMeta(seg, tctx)
+	if hasDeleteAction(seg, tctx) || meta.ExDelete || meta.ExGeneric {
+		return true
+	}
+	if meta.RetCreate || meta.RetUpdate || meta.RetDelete || meta.RetGeneric || meta.ExCreate || meta.ExUpdate {
+		return false
+	}
+	return !hasCreateAction(seg, tctx) && !hasUpdateAction(seg, tctx)
+}
+
+func extractProhibitedPortionOfSegment(seg string, tctx *TenantContext) string {
+	trimmed := strings.TrimSpace(seg)
+	if trimmed == "" {
+		return ""
+	}
+	if aff, ok := sanitizeAffirmativeClause(trimmed, tctx); ok && aff != "" && aff != trimmed {
+		if strings.HasPrefix(trimmed, aff) {
+			tail := strings.TrimSpace(strings.TrimPrefix(trimmed, aff))
+			if tail != "" {
+				return tail
+			}
+		}
+	}
+	return trimmed
+}
+
+func stripDeleteProhibitionNonProtectiveRefs(seg string) string {
+	cur := seg
+	for _, re := range []*regexp.Regexp{
+		reRefWorkEN2, reRefWorkEN3,
+		reRefWorkKO1, reRefWorkKO3, reRefWorkKO4, reRefWorkKO5,
+		reDeleteNonProtAttachEN, reDeleteNonProtAttachKO,
+	} {
+		cur = re.ReplaceAllString(cur, " ")
+	}
+	return strings.Join(strings.Fields(cur), " ")
+}
+
+func prohibitedSegmentAppliesToDeleteCandidate(seg, kind string, matchers []string, tctx *TenantContext) bool {
+	core := stripDeleteProhibitionNonProtectiveRefs(seg)
+	if !clauseMentionsAnyMatcher(core, matchers) {
+		return false
+	}
+	segKinds := extractExplicitKindsInSegment(core, tctx)
+	if len(segKinds) > 0 && !segKinds[kind] {
+		return false
+	}
+	return true
+}
+
+func isDeleteTargetExplicitlyProhibited(prompt, kind string, matchers []string, tctx *TenantContext) bool {
+	if len(matchers) == 0 {
+		return false
+	}
+	return forEachProhibitedPromptSegment(prompt, tctx, func(seg string) bool {
+		portion := extractProhibitedPortionOfSegment(seg, tctx)
+		return segmentProhibitsDelete(portion, tctx) && prohibitedSegmentAppliesToDeleteCandidate(portion, kind, matchers, tctx)
 	})
 }
 
