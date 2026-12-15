@@ -385,6 +385,10 @@ func TestKoreanNegatedDesireAndProgressiveGuardsDeterministic(t *testing.T) {
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않고 web-02 VM만 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지는 않으니 web-02 VM만 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 추가하고 싶지 않고 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 생성하고 싶지도 않아서, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고싶지도 않아서 web-02 VM만 생성해줘",
 	} {
 		txNeg, errNeg := CompileWithContext(context.Background(), CompileInput{
 			Prompt:        negPrompt,
@@ -417,6 +421,11 @@ func TestKoreanNegatedDesireAndProgressiveGuardsDeterministic(t *testing.T) {
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 있는데 dev-vpc VPC(10.50.0.0/16)를 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 있고 dev-vpc VPC(10.50.0.0/16)를 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 추가하고 있거든요 dev-vpc VPC(10.50.0.0/16)를 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 직접 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 지금 직접 만들고 계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 직접 만들고있는데요 app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 지금 직접 만들고 계신데 app-sub 서브넷(10.40.1.0/24)만 생성해줘",
 	}
 	for _, progPrompt := range progRefPrompts {
 		txProg, errProg := CompileWithContext(context.Background(), CompileInput{
@@ -427,5 +436,17 @@ func TestKoreanNegatedDesireAndProgressiveGuardsDeterministic(t *testing.T) {
 		if errProg == nil {
 			t.Fatalf("%q: expected progressive clause error, got ops=%+v", progPrompt, txProg.Operations)
 		}
+	}
+
+	txPos, errPos := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "prod-vpc VPC(10.40.0.0/16)를 생성하고 내부에 있는 app-sub 서브넷을 삭제해줘",
+		TenantID:      "prod-core",
+		TenantContext: &TenantContext{TenantID: "prod-core", Subnets: []SubnetContext{{Name: "app-sub", CIDRBlock: "10.40.1.0/24"}}},
+	}, Config{})
+	if errPos != nil {
+		t.Fatalf("expected non-progressive compound clause to succeed, got %v", errPos)
+	}
+	if len(txPos.Operations) != 2 || txPos.Operations[0].Kind != KindVPC || txPos.Operations[1].Action != ActionDelete || txPos.Operations[1].TargetName != "app-sub" {
+		t.Fatalf("unexpected ops for positive non-progressive prompt: %+v", txPos.Operations)
 	}
 }

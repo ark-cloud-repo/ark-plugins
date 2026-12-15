@@ -1867,6 +1867,10 @@ func TestGeminiKoreanNegatedDesireAndProgressiveGuards(t *testing.T) {
 	for _, badNegDesirePrompt := range []string{
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으니 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 추가하고 싶지 않고 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고 app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 생성하고 싶지도 않아서, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고싶지도 않아서 app-sub 서브넷(10.40.1.0/24)만 생성해줘",
 	} {
 		srvNegDesire := newMockGeminiEnvelopeServer(draft, "gemini-3.5-flash-lite-001")
 		txNegDesire, errNegDesire := CompileWithContext(context.Background(), CompileInput{
@@ -1881,15 +1885,14 @@ func TestGeminiKoreanNegatedDesireAndProgressiveGuards(t *testing.T) {
 			Timeout:                2 * time.Second,
 		})
 		srvNegDesire.Close()
-		if errNegDesire == nil {
-			for _, op := range txNegDesire.Operations {
-				if op.Kind == KindVPC && op.TargetName == "prod-vpc" {
-					t.Fatalf("%q: negated desire prompt must never output CREATE VPC prod-vpc, got ops=%+v", badNegDesirePrompt, txNegDesire.Operations)
-				}
-			}
+		if errNegDesire != nil {
+			t.Fatalf("%q: expected fallback to valid app-sub only, got err=%v", badNegDesirePrompt, errNegDesire)
 		}
 		if txNegDesire.EngineSource == EngineSourceGemini {
 			t.Fatalf("%q: Gemini draft containing prohibited prod-vpc must not succeed as GEMINI, got ops=%+v", badNegDesirePrompt, txNegDesire.Operations)
+		}
+		if len(txNegDesire.Operations) != 1 || txNegDesire.Operations[0].Action != ActionCreate || txNegDesire.Operations[0].Kind != KindSubnet || txNegDesire.Operations[0].TargetName != "app-sub" {
+			t.Fatalf("%q: negated desire fallback must emit ONLY CREATE SUBNET app-sub, got ops=%+v", badNegDesirePrompt, txNegDesire.Operations)
 		}
 	}
 
@@ -1907,6 +1910,11 @@ func TestGeminiKoreanNegatedDesireAndProgressiveGuards(t *testing.T) {
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 계신데요, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 계시는 중인데, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 있고, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 직접 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 지금 직접 만들고 계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 직접 만들고있는데요 app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 지금 직접 만들고 계신데 app-sub 서브넷(10.40.1.0/24)만 생성해줘",
 	}
 	for _, badProgPrompt := range badProgPrompts {
 		srvProg := newMockGeminiEnvelopeServer(draft, "gemini-3.5-flash-lite-001")

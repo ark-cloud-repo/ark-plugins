@@ -227,6 +227,10 @@ func TestSplitClausesKoreanNegatedDesireAndProgressiveGuards(t *testing.T) {
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으니 web-02 VM만 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않고 web-02 VM만 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 추가하고 싶지 않고 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 생성하고 싶지도 않아서, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고싶지도 않아서 web-02 VM만 생성해줘",
 	}
 	for _, prompt := range negatedDesirePrompts {
 		clausesNeg := splitClausesWithContext(prompt, tctx)
@@ -252,6 +256,11 @@ func TestSplitClausesKoreanNegatedDesireAndProgressiveGuards(t *testing.T) {
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 계셨던 예시를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 있고, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 추가하고 있는데, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 직접 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 지금 직접 만들고 계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 직접 만들고있는데요 app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 지금 직접 만들고 계신데 app-sub 서브넷(10.40.1.0/24)만 생성해줘",
 	}
 	for _, prompt := range progRefPrompts {
 		clausesProg := splitClausesWithContext(prompt, tctx)
@@ -260,6 +269,19 @@ func TestSplitClausesKoreanNegatedDesireAndProgressiveGuards(t *testing.T) {
 		}
 		if !hasProgressiveActionAmbiguity(prompt) {
 			t.Fatalf("%q: expected hasProgressiveActionAmbiguity=true", prompt)
+		}
+	}
+
+	for _, posPrompt := range []string{
+		"prod-vpc VPC를 생성하고 내부에 있는 app-sub 서브넷을 삭제해줘",
+		"prod-vpc VPC를 생성하고 보안용 app-sub 서브넷을 생성해줘",
+	} {
+		if hasProgressiveActionAmbiguity(posPrompt) {
+			t.Fatalf("%q: expected hasProgressiveActionAmbiguity=false", posPrompt)
+		}
+		clausesPos := splitClausesWithContext(posPrompt, tctx)
+		if len(clausesPos) != 2 {
+			t.Fatalf("%q: expected 2 affirmative clauses, got %#v", posPrompt, clausesPos)
 		}
 	}
 }

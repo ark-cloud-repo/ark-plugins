@@ -3275,6 +3275,10 @@ func TestSchemaGuardKoreanNegatedDesireAndProgressiveGuards(t *testing.T) {
 	for _, negDesirePrompt := range []string{
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으니 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 추가하고 싶지 않고 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고 app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 생성하고 싶지도 않아서, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고싶지도 않아서 app-sub 서브넷(10.40.1.0/24)만 생성해줘",
 	} {
 		if err := validateCreateCandidate(KindVPC, "prod-vpc", nil, tctx, negDesirePrompt, nil); err == nil {
 			t.Fatalf("%q: expected negated desire prod-vpc rejected for create", negDesirePrompt)
@@ -3297,6 +3301,11 @@ func TestSchemaGuardKoreanNegatedDesireAndProgressiveGuards(t *testing.T) {
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 계신데요, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 계시는 중인데, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 있고, app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 직접 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 지금 직접 만들고 계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 직접 만들고있는데요 app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 지금 직접 만들고 계신데 app-sub 서브넷(10.40.1.0/24)만 생성해줘",
 	} {
 		if _, err := ValidateDecisionOutput(CompileInput{
 			Prompt:        progPrompt,
