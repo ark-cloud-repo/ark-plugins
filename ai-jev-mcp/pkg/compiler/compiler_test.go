@@ -423,4 +423,87 @@ func TestKoreanNegatedDesireAndAuxFollowGuardsDeterministic(t *testing.T) {
 			t.Fatalf("%q: unexpected ops for positive compound prompt: %+v", posPrompt, txPos.Operations)
 		}
 	}
+
+	tctxProd := &TenantContext{
+		TenantID: "prod-core",
+		Workloads: []WorkloadContext{
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 2048},
+		},
+	}
+	for _, tc := range []struct {
+		prompt     string
+		firstKind  string
+		firstTarget string
+	}{
+		{
+			prompt:      "web-02 VM을 생성하고 주요 서비스용 vm-prod VM을 삭제해줘",
+			firstKind:   KindVirtualMachine,
+			firstTarget: "web-02",
+		},
+		{
+			prompt:      "prod-vpc VPC(10.40.0.0/16)를 생성하고 주요 서비스용 vm-prod VM을 삭제해줘",
+			firstKind:   KindVPC,
+			firstTarget: "prod-vpc",
+		},
+		{
+			prompt:      "web-02 VM을 생성하고 보고 서버 vm-prod VM을 삭제해줘",
+			firstKind:   KindVirtualMachine,
+			firstTarget: "web-02",
+		},
+		{
+			prompt:      "web-02 VM을 생성하고 보안용 vm-prod VM을 삭제해줘",
+			firstKind:   KindVirtualMachine,
+			firstTarget: "web-02",
+		},
+	} {
+		txReplace, errReplace := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        tc.prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctxProd,
+		}, Config{})
+		if errReplace != nil {
+			t.Fatalf("%q: unexpected error: %v", tc.prompt, errReplace)
+		}
+		if len(txReplace.Operations) != 2 ||
+			txReplace.Operations[0].Action != ActionCreate ||
+			txReplace.Operations[0].Kind != tc.firstKind ||
+			txReplace.Operations[0].TargetName != tc.firstTarget ||
+			txReplace.Operations[1].Action != ActionDelete ||
+			txReplace.Operations[1].Kind != KindVirtualMachine ||
+			txReplace.Operations[1].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected [CREATE %s %s, DELETE VirtualMachine vm-prod], got %+v", tc.prompt, tc.firstKind, tc.firstTarget, txReplace.Operations)
+		}
+	}
+
+	for _, unsplitPrompt := range []string{
+		"web-02 VM을 생성하고 있는 vm-prod VM을 삭제해줘",
+		"web-02 VM을 만들고 주요 서비스용 vm-prod VM을 삭제해줘",
+	} {
+		txUnsplit, errUnsplit := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        unsplitPrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctxProd,
+		}, Config{})
+		if errUnsplit == nil || len(txUnsplit.Operations) != 0 {
+			t.Fatalf("%q: expected fail-closed rejection on unsplit create+delete clause, got ops=%+v err=%v", unsplitPrompt, txUnsplit.Operations, errUnsplit)
+		}
+	}
+
+	for _, delOnlyPrompt := range []string{
+		"생성된 vm-prod VM을 삭제해줘",
+		"배포용 vm-prod VM을 삭제해줘",
+		"prod-vpc VPC를 만들고 싶지 않으니 vm-prod VM을 삭제해줘",
+	} {
+		txDel, errDel := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        delOnlyPrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctxProd,
+		}, Config{})
+		if errDel != nil {
+			t.Fatalf("%q: unexpected error on valid delete-only prompt: %v", delOnlyPrompt, errDel)
+		}
+		if len(txDel.Operations) != 1 || txDel.Operations[0].Action != ActionDelete || txDel.Operations[0].Kind != KindVirtualMachine || txDel.Operations[0].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected [DELETE VirtualMachine vm-prod], got %+v", delOnlyPrompt, txDel.Operations)
+		}
+	}
 }

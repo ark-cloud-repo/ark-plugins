@@ -253,4 +253,47 @@ func TestSplitClausesKoreanNegatedDesireAndAuxFollowGuards(t *testing.T) {
 			t.Fatalf("%q: expected 2 affirmative clauses, got %#v", posPrompt, clausesPos)
 		}
 	}
+
+	tctxProd := &TenantContext{
+		TenantID: "prod-core",
+		Workloads: []WorkloadContext{
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 2048, SubnetID: "sub-app"},
+		},
+	}
+	for _, tc := range []struct {
+		prompt string
+		want0  string
+		want1  string
+	}{
+		{
+			prompt: "web-02 VM을 생성하고 주요 서비스용 vm-prod VM을 삭제해줘",
+			want0:  "web-02 VM을 생성하고",
+			want1:  "주요 서비스용 vm-prod VM을 삭제해줘",
+		},
+		{
+			prompt: "prod-vpc VPC(10.40.0.0/16)를 생성하고 주요 서비스용 vm-prod VM을 삭제해줘",
+			want0:  "prod-vpc VPC(10.40.0.0/16)를 생성하고",
+			want1:  "주요 서비스용 vm-prod VM을 삭제해줘",
+		},
+		{
+			prompt: "web-02 VM을 생성하고 보고 서버 vm-prod VM을 삭제해줘",
+			want0:  "web-02 VM을 생성하고",
+			want1:  "보고 서버 vm-prod VM을 삭제해줘",
+		},
+		{
+			prompt: "web-02 VM을 생성하고 내면 서비스 vm-prod VM을 삭제해줘",
+			want0:  "web-02 VM을 생성하고",
+			want1:  "내면 서비스 vm-prod VM을 삭제해줘",
+		},
+		{
+			prompt: "web-02 VM을 생성하고 두어 대 중 기존 vm-prod VM을 삭제해줘",
+			want0:  "web-02 VM을 생성하고",
+			want1:  "두어 대 중 기존 vm-prod VM을 삭제해줘",
+		},
+	} {
+		clausesSplit := splitClausesWithContext(tc.prompt, tctxProd)
+		if len(clausesSplit) != 2 || clausesSplit[0] != tc.want0 || clausesSplit[1] != tc.want1 {
+			t.Fatalf("%q: expected [%q %q], got %#v", tc.prompt, tc.want0, tc.want1, clausesSplit)
+		}
+	}
 }

@@ -3300,4 +3300,57 @@ func TestSchemaGuardKoreanNegatedDesireAndAuxFollowGuards(t *testing.T) {
 			t.Fatalf("%q: expected valid compound decision to pass ValidateDecisionOutput, got %v", posPrompt, err)
 		}
 	}
+
+	tctxProd := &TenantContext{
+		TenantID: "prod-core",
+		Workloads: []WorkloadContext{
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 2048},
+		},
+	}
+	replaceInput := CompileInput{
+		Prompt:        "web-02 VM을 생성하고 주요 서비스용 vm-prod VM을 삭제해줘",
+		TenantID:      "prod-core",
+		TenantContext: tctxProd,
+	}
+	if _, err := ValidateDecisionOutput(replaceInput, []TransactionOperation{
+		{OperationID: "op-1", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "web-02", Spec: map[string]any{}},
+		{OperationID: "op-2", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod", Spec: map[string]any{}},
+	}); err != nil {
+		t.Fatalf("expected [CREATE web-02, DELETE vm-prod] to pass ValidateDecisionOutput, got %v", err)
+	}
+	if _, err := ValidateDecisionOutput(replaceInput, []TransactionOperation{
+		{OperationID: "op-1", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod", Spec: map[string]any{}},
+	}); err == nil {
+		t.Fatal("expected delete-only decision to be rejected when web-02 create is requested")
+	}
+
+	for _, unsplitPrompt := range []string{
+		"web-02 VM을 생성하고 있는 vm-prod VM을 삭제해줘",
+		"web-02 VM을 만들고 주요 서비스용 vm-prod VM을 삭제해줘",
+	} {
+		if _, err := ValidateDecisionOutput(CompileInput{
+			Prompt:        unsplitPrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctxProd,
+		}, []TransactionOperation{
+			{OperationID: "op-1", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod", Spec: map[string]any{}},
+		}); err == nil {
+			t.Fatalf("%q: expected unsplit create+delete clause to reject delete-only decision", unsplitPrompt)
+		}
+	}
+
+	for _, delOnlyPrompt := range []string{
+		"생성된 vm-prod VM을 삭제해줘",
+		"배포용 vm-prod VM을 삭제해줘",
+	} {
+		if _, err := ValidateDecisionOutput(CompileInput{
+			Prompt:        delOnlyPrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctxProd,
+		}, []TransactionOperation{
+			{OperationID: "op-1", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod", Spec: map[string]any{}},
+		}); err != nil {
+			t.Fatalf("%q: expected valid delete-only decision to pass, got %v", delOnlyPrompt, err)
+		}
+	}
 }

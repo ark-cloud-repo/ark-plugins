@@ -41,7 +41,8 @@ var (
 	reKoreanProtectiveConj  = regexp.MustCompile(`(\p{Hangul}+지\s*(?:말고|마시고|않고|말며|않으며|않으면서)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|그대로\s+두고|` + koNegatedDesireStemPattern + `(?:으니(?:까(?:요)?)?|고|아(?:서(?:요)?|요)?|으며|으면서|지만|으므로|는데|은데|거든(?:요)?|다면|기\s*때문에|습니다|기에|은지라))(?:,\s*|\s+)`)
 	reSoftCoord             = regexp.MustCompile(`(?i)(?:,\s*|\s+\band\b\s+|\s+및\s+|\s+하고\s+)`)
 	reKoreanVerbHago        = regexp.MustCompile(`(?i)(\p{Hangul}+하고)\s+`)
-	reKoreanAuxFollow       = regexp.MustCompile(`^(?:싶\p{Hangul}*|있\p{Hangul}*|계[시신실셨십셔세]\p{Hangul}*|말(?:고|아|라|자|지|며|면|았\p{Hangul}*|으\p{Hangul}*)|마(?:시\p{Hangul}*|세\p{Hangul}*|라|요|오|십\p{Hangul}*)|않\p{Hangul}*|보(?:고|는|면|자|지|니|나|아|았\p{Hangul}*|여\p{Hangul}*|려\p{Hangul}*|겠\p{Hangul}*|세\p{Hangul}*|시\p{Hangul}*|신|라|요|십\p{Hangul}*)|봐\p{Hangul}*|주(?:고|는|면|자|지|니|세\p{Hangul}*|시\p{Hangul}*|신|어\p{Hangul}*|었\p{Hangul}*|겠\p{Hangul}*|라|요|십\p{Hangul}*)|줘\p{Hangul}*|드리\p{Hangul}*|드려\p{Hangul}*|버리\p{Hangul}*|버려\p{Hangul}*|치우\p{Hangul}*|치워\p{Hangul}*|내(?:고|는|면|니|자|지|어\p{Hangul}*|었\p{Hangul}*|겠\p{Hangul}*|라|요|시\p{Hangul}*|세\p{Hangul}*|서|야|도|줘\p{Hangul}*)|두(?:고|는|면|자|지|어\p{Hangul}*|었\p{Hangul}*|겠\p{Hangul}*|라|요|시\p{Hangul}*|세\p{Hangul}*)|둬\p{Hangul}*)(?:\s|$|[.,;!?])`)
+	reKoreanAuxFollow       = regexp.MustCompile(`^(?:싶\p{Hangul}*|있\p{Hangul}*|계(?:시\p{Hangul}+|신\p{Hangul}*|실\p{Hangul}*|셨\p{Hangul}*|십\p{Hangul}*|셔\p{Hangul}*|세\p{Hangul}*)|말(?:았\p{Hangul}*|겠\p{Hangul}*|고|지|면|자|며|더라|던|아\p{Hangul}*)|않\p{Hangul}*|보(?:니\p{Hangul}*|면|겠\p{Hangul}*|았\p{Hangul}*|였\p{Hangul}*|려\p{Hangul}*|세요|십\p{Hangul}*)|봐\p{Hangul}*|봤\p{Hangul}*)(?:\s|$|[.,;!?])`)
+	reActiveCreateInDeleteClause = regexp.MustCompile(`(?i)(?:(?:생성|추가|배포|구축|설치|할당|발급)하(?:고(?:서)?|며|면서|세요|십시오)|(?:생성|추가|배포|구축|설치|할당|발급)해(?:줘|주세요|서)|만들(?:고(?:서)?|며|면서|어(?:줘|주세요|서))|\b(?:create|add|launch|deploy|provision)\b)`)
 	reStandaloneInstead     = regexp.MustCompile(`(?i)\binstead\b(?:\s*,)?`)
 	reOfPrefix              = regexp.MustCompile(`(?i)^\s+of\b`)
 	reKoreanDaesin          = regexp.MustCompile(`\s+대신(?:에)?(?:\s+|$)`)
@@ -1156,6 +1157,13 @@ func hasCreateAction(segment string, tctx *TenantContext) bool {
 	scan := actionScanText(segment, tctx)
 	return containsAnyWholeWord(scan, "create", "add", "launch", "deploy", "provision", "make") ||
 		containsAny(scan, "생성", "만들", "추가", "배포")
+}
+
+func hasUnresolvedCreateActionInDeleteClause(clause string, tctx *TenantContext) bool {
+	stripped, _, _ := extractExplicitRefs(clause)
+	cleaned := stripNegatedAndKeepPhrases(stripReferenceWorkloadPhrases(stripped))
+	scan := strings.ToLower(maskNamedAndContextResourceNouns(cleaned, tctx))
+	return reActiveCreateInDeleteClause.MatchString(scan)
 }
 
 func hasExplicitActionKeywordWithContext(segment string, tctx *TenantContext) bool {
