@@ -242,6 +242,13 @@ func TestKoreanActionListAndScopeMatrixClauseScope(t *testing.T) {
 		"vm-prod VM을 삭제 목록에 넣지 마세요",
 		"vm-prod VM은 삭제 대상에 포함하지 마",
 		"vm-prod VM을 삭제 목록에 추가해줘",
+		"vm-prod VM을 삭제 목록엔 넣지 마",
+		"vm-prod VM은 삭제 목록엔 남겨둬",
+		"vm-prod VM을 삭제 목록엔 추가해줘",
+		"vm-prod VM을 삭제 목록 안엔 넣지 마",
+		"vm-prod VM은 삭제 대상이 아닙니다",
+		"삭제 대상이 아닌 vm-prod VM 삭제해줘",
+		"삭제 대상이 아닌데 vm-prod VM 삭제해줘",
 	}
 	for _, prompt := range blockedStandalone {
 		if clauses := splitClausesWithContext(prompt, tctx); len(clauses) != 0 {
@@ -252,9 +259,39 @@ func TestKoreanActionListAndScopeMatrixClauseScope(t *testing.T) {
 		}
 	}
 
+	unclassifiedMeta := "vm-prod VM은 삭제 목록엔 표시돼 있어"
+	if hasDeleteAction(unclassifiedMeta, tctx) {
+		t.Fatalf("%q: expected action modifier in action-list noun masked", unclassifiedMeta)
+	}
+	if isDeleteTargetConfirmedInPrompt(unclassifiedMeta, KindVirtualMachine, "vm-prod", nil, tctx) {
+		t.Fatalf("%q: expected unclassified action-list prompt NOT confirmed for delete", unclassifiedMeta)
+	}
+
+	for _, prompt := range []string{
+		"삭제 대상이 아닌 vm-prod VM 삭제해줘",
+		"vm-prod VM은 삭제 대상이 아닌데 vm-prod VM 삭제해줘",
+		"삭제 대상이 아닌데 vm-prod VM 삭제해줘",
+	} {
+		meta := summarizeKOActionMeta(prompt, tctx)
+		if !meta.ExDelete || meta.HasAmbiguous {
+			t.Fatalf("%q: expected ExDelete=true, got %+v", prompt, meta)
+		}
+		if !isDeleteTargetExplicitlyProhibited(prompt, KindVirtualMachine, []string{"vm-prod"}, tctx) {
+			t.Fatalf("%q: expected explicit delete prohibition for vm-prod", prompt)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: expected contradictory delete NOT confirmed for vm-prod", prompt)
+		}
+	}
+
 	ambiguousPrompts := []string{
 		"vm-prod VM은 삭제 목록에서 삭제해줘",
+		"삭제 목록에서 vm-prod VM을 삭제해줘",
+		"생성 목록에서 vm-prod VM을 삭제해줘",
+		"수정 목록에서 vm-prod VM을 삭제해줘",
+		"vm-prod VM을 배포 목록에서 삭제해줘",
 		"vm-prod VM은 삭제 대상에서 제거해줘",
+		"생성 대상에서 vm-prod VM을 삭제해줘",
 	}
 	for _, prompt := range ambiguousPrompts {
 		if _, _, err := splitBoundClausesMaskedWithContext(prompt, tctx); err == nil {
@@ -271,9 +308,18 @@ func TestKoreanActionListAndScopeMatrixClauseScope(t *testing.T) {
 		"vm-prod VM을 삭제 목록에서 제외 안 하고 web-01 VM만 삭제해줘",
 		"vm-prod VM을 삭제 목록에서 지우지 말고 web-01 VM만 삭제해줘",
 		"vm-prod VM을 삭제 목록에 남겨두고 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제 목록엔 넣지 말고 web-01 VM만 삭제해줘",
+		"vm-prod VM은 삭제 목록엔 남겨두고 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제 목록엔 추가하고 web-01 VM만 삭제해줘",
+		"vm-prod VM은 삭제 대상이 아닌데 web-01 VM만 삭제해줘",
 		"vm-prod는 삭제 목록에서 빼고 web-01만 삭제해줘",
 		"vm-prod는 삭제 목록에서 지우고 web-01만 삭제해줘",
 		"vm-prod는 삭제 목록에서 제거하고 web-01만 삭제해줘",
+		"vm-prod VM을 삭제 목록에서 빼고 주요 서비스용 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제 목록에서 지우고 주요 서비스용 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제 목록에서 지워 주고 주요 서비스용 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제 목록에서 지워 주고 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제 목록에서 빼고 시스템 web-01 VM만 삭제해줘",
 		"web-01 VM만 삭제해줘, vm-prod VM을 삭제 목록에서 좀 빼줘",
 		"web-01 VM만 삭제해줘, vm-prod VM은 삭제 목록에서 지워줘",
 		"삭제 대상에서 web-01 VM만 삭제해줘",
@@ -299,6 +345,16 @@ func TestKoreanActionListAndScopeMatrixClauseScope(t *testing.T) {
 	}
 	if isDeleteTargetConfirmedInPrompt(enControl, KindVirtualMachine, "db-01", nil, tctx) {
 		t.Fatalf("%q: protected db-01 must not be confirmed for delete", enControl)
+	}
+
+	crossNotCreate := "생성 대상이 아닌 vm-prod VM 삭제해줘"
+	crossSpans := findKOActionMetaSpans(crossNotCreate, tctx)
+	if len(crossSpans) != 1 || crossSpans[0].Kind != koMetaSpanExclusion || crossSpans[0].Action != ActionCreate || !crossSpans[0].Adnominal {
+		t.Fatalf("%q: expected 1 adnominal create-exclusion meta span, got %+v", crossNotCreate, crossSpans)
+	}
+	crossMeta := summarizeKOActionMeta(crossNotCreate, tctx)
+	if !crossMeta.ExCreate || crossMeta.ExDelete || crossMeta.HasAmbiguous {
+		t.Fatalf("%q: expected ExCreate=true, ExDelete=false, HasAmbiguous=false, got %+v", crossNotCreate, crossMeta)
 	}
 
 	crossActionPrompts := []string{

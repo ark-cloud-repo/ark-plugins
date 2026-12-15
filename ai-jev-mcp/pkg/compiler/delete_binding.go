@@ -317,7 +317,8 @@ func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets 
 	if !ok {
 		return nil
 	}
-	scopeCleaned := maskKOActionMetaNounPhrases(stripKOScopeSelectHeads(aff, tctx))
+	nonExecStripped := stripNonExecutingKOActionMetaSpans(aff, tctx)
+	scopeCleaned := maskKOActionMetaNounPhrases(stripKOScopeSelectHeads(nonExecStripped, tctx))
 	cleaned := stripNegatedAndKeepPhrases(stripDestinationSubnetPhrases(stripReferenceWorkloadPhrases(scopeCleaned), tctx, extraSubnets))
 	if detectActionWithContext(cleaned, tctx) != ActionDelete {
 		return nil
@@ -616,7 +617,8 @@ func extractBoundUpdateTargets(clause string, tctx *TenantContext, extraSubnets 
 	if !ok {
 		return nil
 	}
-	scopeCleaned := maskKOActionMetaNounPhrases(stripKOScopeSelectHeads(aff, tctx))
+	nonExecStripped := stripNonExecutingKOActionMetaSpans(aff, tctx)
+	scopeCleaned := maskKOActionMetaNounPhrases(stripKOScopeSelectHeads(nonExecStripped, tctx))
 	base := stripReferenceWorkloadPhrases(scopeCleaned)
 	noDest := stripDestinationSubnetPhrases(base, tctx, extraSubnets)
 	cleaned := stripNegatedAndKeepPhrases(noDest)

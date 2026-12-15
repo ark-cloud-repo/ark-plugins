@@ -1887,6 +1887,12 @@ func TestKoreanActionListAndScopeMatrixGemini(t *testing.T) {
 		"vm-prod VM을 삭제 목록에 넣지 마세요",
 		"vm-prod VM은 삭제 대상에 포함하지 마",
 		"vm-prod VM을 삭제 목록에 추가해줘",
+		"vm-prod VM을 삭제 목록엔 넣지 마",
+		"vm-prod VM은 삭제 목록엔 남겨둬",
+		"vm-prod VM을 삭제 목록엔 추가해줘",
+		"vm-prod VM을 삭제 목록 안엔 넣지 마",
+		"vm-prod VM은 삭제 목록엔 표시돼 있어",
+		"vm-prod VM은 삭제 대상이 아닙니다",
 	}
 	blockedStandalone := append(append([]string{}, blockedDeleteAndCreate...),
 		"vm-prod VM은 삭제 목록에서 지워줘",
@@ -1898,7 +1904,15 @@ func TestKoreanActionListAndScopeMatrixGemini(t *testing.T) {
 		"vm-prod VM은 삭제 대상 중에선 일단 제외해줘",
 		"vm-prod VM은 삭제 대상이 아니야",
 		"vm-prod VM은 삭제 목록에서 삭제해줘",
+		"삭제 목록에서 vm-prod VM을 삭제해줘",
+		"생성 목록에서 vm-prod VM을 삭제해줘",
+		"수정 목록에서 vm-prod VM을 삭제해줘",
+		"vm-prod VM을 배포 목록에서 삭제해줘",
 		"vm-prod VM은 삭제 대상에서 제거해줘",
+		"생성 대상에서 vm-prod VM을 삭제해줘",
+		"삭제 대상이 아닌 vm-prod VM 삭제해줘",
+		"vm-prod VM은 삭제 대상이 아닌데 vm-prod VM 삭제해줘",
+		"삭제 대상이 아닌데 vm-prod VM 삭제해줘",
 	)
 	for _, prompt := range blockedStandalone {
 		txEmpty, errEmpty := runMock(prompt, []map[string]any{})
@@ -1930,9 +1944,18 @@ func TestKoreanActionListAndScopeMatrixGemini(t *testing.T) {
 		{"vm-prod VM을 삭제 목록에서 제외 안 하고 web-01 VM만 삭제해줘", "vm-prod"},
 		{"vm-prod VM을 삭제 목록에서 지우지 말고 web-01 VM만 삭제해줘", "vm-prod"},
 		{"vm-prod VM을 삭제 목록에 남겨두고 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록엔 넣지 말고 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM은 삭제 목록엔 남겨두고 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록엔 추가하고 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM은 삭제 대상이 아닌데 web-01 VM만 삭제해줘", "vm-prod"},
 		{"vm-prod는 삭제 목록에서 빼고 web-01만 삭제해줘", "vm-prod"},
 		{"vm-prod는 삭제 목록에서 지우고 web-01만 삭제해줘", "vm-prod"},
 		{"vm-prod는 삭제 목록에서 제거하고 web-01만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록에서 빼고 주요 서비스용 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록에서 지우고 주요 서비스용 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록에서 지워 주고 주요 서비스용 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록에서 지워 주고 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록에서 빼고 시스템 web-01 VM만 삭제해줘", "vm-prod"},
 		{"web-01 VM만 삭제해줘, vm-prod VM을 삭제 목록에서 좀 빼줘", "vm-prod"},
 		{"web-01 VM만 삭제해줘, vm-prod VM은 삭제 목록에서 지워줘", "vm-prod"},
 		{"삭제 대상에서 web-01 VM만 삭제해줘", "vm-prod"},
@@ -1979,6 +2002,12 @@ func TestKoreanActionListAndScopeMatrixGemini(t *testing.T) {
 		"생성 목록에서 제외된 vm-prod VM 삭제해줘",
 		"생성 대상이 아닌 vm-prod VM 삭제해줘",
 	} {
+		txBadCre, errBadCre := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+		})
+		if errBadCre != nil || txBadCre.EngineSource != EngineSourceDeterministicFallback || txBadCre.FallbackReason == "" || len(txBadCre.Operations) != 1 || txBadCre.Operations[0].Action != ActionDelete || txBadCre.Operations[0].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected Gemini CREATE vm-prod rejected and fallback to ONLY DELETE vm-prod, got tx=%+v err=%v", prompt, txBadCre, errBadCre)
+		}
 		txOK, errOK := runMock(prompt, []map[string]any{
 			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
 		})

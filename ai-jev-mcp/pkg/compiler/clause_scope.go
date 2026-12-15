@@ -775,6 +775,35 @@ func hasLeadingAffirmativeContinuation(right string, tctx *TenantContext) bool {
 	return ok && hasExplicitActionKeywordWithContext(aff, tctx)
 }
 
+func hasCompoundLatinToken(s string) bool {
+	for _, m := range reKorTarget.FindAllString(strings.ToLower(s), -1) {
+		if isCompoundIdentifier(m) && !isStopToken(m) && !isSpecToken(m) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSubjectlessSameActionMetaConflict(left, right, metaAction string, tctx *TenantContext) bool {
+	trimmedLeft := strings.TrimSpace(left)
+	if segmentMentionsExplicitResourceID(trimmedLeft, tctx) || (tctx == nil && hasCompoundLatinToken(trimmedLeft)) {
+		return false
+	}
+	firstSeg := leadingHardClauseSegment(right, tctx)
+	if firstSeg == "" {
+		return false
+	}
+	subs := splitCommaIfActionClausesWithContext(firstSeg, tctx)
+	if len(subs) == 0 {
+		return false
+	}
+	aff, ok := sanitizeAffirmativeClause(subs[0], tctx)
+	if !ok {
+		return false
+	}
+	return metaAction == "" || detectActionWithContext(aff, tctx) == metaAction
+}
+
 func splitKoreanProtectiveOutsideDelimitersWithContext(cur string, tctx *TenantContext) string {
 	depths := computeDelimiterDepths(cur)
 	metaSpans := findKOActionMetaSpans(cur, tctx)
@@ -785,6 +814,8 @@ func splitKoreanProtectiveOutsideDelimitersWithContext(cur string, tctx *TenantC
 	type splitCand struct {
 		leftEnd    int
 		rightStart int
+		fromMeta   bool
+		metaAction string
 	}
 	var cands []splitCand
 	insideProtectiveMetaSpan := func(pos int) bool {
@@ -832,7 +863,7 @@ func splitKoreanProtectiveOutsideDelimitersWithContext(cur string, tctx *TenantC
 		if !sawSep || rightStart >= len(cur) {
 			continue
 		}
-		cands = append(cands, splitCand{leftEnd: sp.End, rightStart: rightStart})
+		cands = append(cands, splitCand{leftEnd: sp.End, rightStart: rightStart, fromMeta: true, metaAction: sp.Action})
 	}
 	if len(cands) == 0 {
 		return cur
@@ -851,6 +882,9 @@ func splitKoreanProtectiveOutsideDelimitersWithContext(cur string, tctx *TenantC
 		}
 		right := strings.TrimSpace(cur[c.rightStart:])
 		if right == "" || !hasLeadingAffirmativeContinuation(right, tctx) {
+			continue
+		}
+		if c.fromMeta && hasSubjectlessSameActionMetaConflict(cur[last:c.leftEnd], right, c.metaAction, tctx) {
 			continue
 		}
 		b.WriteString(cur[last:c.leftEnd])
