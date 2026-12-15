@@ -376,3 +376,54 @@ func TestDeterministicRejectsIndentedBlockquoteAndQuotedProhibitionLists(t *test
 		}
 	}
 }
+
+func TestKoreanCompoundCreateClausesDeterministic(t *testing.T) {
+	tctx := &TenantContext{TenantID: "prod-core"}
+
+	twoStepPrompts := []string{
+		"운영용 prod-vpc VPC(10.40.0.0/16)를 만들고 그 안에 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16) 만들어서 app-sub 서브넷(10.40.1.0/24) 추가해줘",
+	}
+	for _, prompt := range twoStepPrompts {
+		tx, err := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{})
+		if err != nil {
+			t.Fatalf("%q: unexpected error: %v", prompt, err)
+		}
+		if len(tx.Operations) != 2 {
+			t.Fatalf("%q: expected 2 ops, got %d (%+v)", prompt, len(tx.Operations), tx.Operations)
+		}
+		vpcOp, subOp := tx.Operations[0], tx.Operations[1]
+		if vpcOp.Action != ActionCreate || vpcOp.Kind != KindVPC || vpcOp.TargetName != "prod-vpc" || vpcOp.Spec["cidr_block"] != "10.40.0.0/16" {
+			t.Fatalf("%q: unexpected vpc op %+v", prompt, vpcOp)
+		}
+		if subOp.Action != ActionCreate || subOp.Kind != KindSubnet || subOp.TargetName != "app-sub" || subOp.Spec["cidr_block"] != "10.40.1.0/24" || subOp.Spec["vpc_id"] != "prod-vpc" {
+			t.Fatalf("%q: unexpected subnet op %+v", prompt, subOp)
+		}
+	}
+
+	threeStepPrompt := "prod-vpc VPC(10.40.0.0/16) 생성해서 app-sub 서브넷(10.40.1.0/24) 만든 뒤 web-01 VM 2 vcpu 4gb 추가해줘"
+	tx3, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        threeStepPrompt,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{})
+	if err != nil {
+		t.Fatalf("%q: unexpected error: %v", threeStepPrompt, err)
+	}
+	if len(tx3.Operations) != 3 {
+		t.Fatalf("%q: expected 3 ops, got %d (%+v)", threeStepPrompt, len(tx3.Operations), tx3.Operations)
+	}
+	if tx3.Operations[0].Kind != KindVPC || tx3.Operations[0].TargetName != "prod-vpc" {
+		t.Fatalf("unexpected op[0]: %+v", tx3.Operations[0])
+	}
+	if tx3.Operations[1].Kind != KindSubnet || tx3.Operations[1].TargetName != "app-sub" || tx3.Operations[1].Spec["vpc_id"] != "prod-vpc" {
+		t.Fatalf("unexpected op[1]: %+v", tx3.Operations[1])
+	}
+	if tx3.Operations[2].Kind != KindVirtualMachine || tx3.Operations[2].TargetName != "web-01" || tx3.Operations[2].Spec["vcpu"] != 2 || tx3.Operations[2].Spec["memory_mib"] != 4096 {
+		t.Fatalf("unexpected op[2]: %+v", tx3.Operations[2])
+	}
+}

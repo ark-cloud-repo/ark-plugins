@@ -56,7 +56,7 @@ func TestJevChartRenderedEnvEnforcesAuthOnCompiledServer(t *testing.T) {
 	containers := podSpec["containers"].([]any)
 	c0 := containers[0].(map[string]any)
 	imageRef, _ := c0["image"].(string)
-	if imageRef != "ghcr.io/ark-cloud-repo/ai-jev-mcp:0.6.0" {
+	if imageRef != "ghcr.io/ark-cloud-repo/ai-jev-mcp:0.6.1" {
 		t.Fatalf("unexpected container image %q", imageRef)
 	}
 

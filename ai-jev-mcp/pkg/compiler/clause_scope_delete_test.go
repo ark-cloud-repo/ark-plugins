@@ -209,3 +209,37 @@ func TestClauseScopeIndentedListsBlockquotesAndQuotedSemicolons(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitClausesKoreanCompoundAndReferenceGuards(t *testing.T) {
+	tctx := testDeleteBindingTenantContext()
+
+	clauses := splitClausesWithContext("운영용 prod-vpc VPC(10.40.0.0/16)를 만들고 그 안에 app-sub 서브넷(10.40.1.0/24)을 생성해줘", tctx)
+	if len(clauses) != 2 {
+		t.Fatalf("expected 2 clauses, got %#v", clauses)
+	}
+
+	clausesAfter := splitClausesWithContext("prod-vpc VPC(10.40.0.0/16) 만들어서 app-sub 서브넷(10.40.1.0/24) 추가해줘", tctx)
+	if len(clausesAfter) != 2 {
+		t.Fatalf("expected 2 clauses for 만들어서, got %#v", clausesAfter)
+	}
+
+	clausesThree := splitClausesWithContext("prod-vpc VPC(10.40.0.0/16) 생성해서 app-sub 서브넷(10.40.1.0/24) 만든 뒤 web-01 VM 2 vcpu 4gb 추가해줘", tctx)
+	if len(clausesThree) != 3 {
+		t.Fatalf("expected 3 clauses for 생성해서/만든 뒤, got %#v", clausesThree)
+	}
+
+	clausesRef := splitClausesWithContext("vm-ref 참고해서 vm-new 생성해줘", tctx)
+	if len(clausesRef) != 1 {
+		t.Fatalf("expected 1 clause for 참고해서, got %#v", clausesRef)
+	}
+
+	clausesProhib := splitClausesWithContext("새 VPC를 만들지 말고 app-sub 서브넷만 생성해줘", tctx)
+	if len(clausesProhib) != 1 || clausesProhib[0] != "app-sub 서브넷만 생성해줘" {
+		t.Fatalf("expected only affirmative subnet clause, got %#v", clausesProhib)
+	}
+
+	clausesMixedProhib := splitClausesWithContext("prod-vpc VPC를 만들고 app-sub 서브넷은 만들지 마", tctx)
+	if len(clausesMixedProhib) != 1 || clausesMixedProhib[0] != "prod-vpc VPC를 만들고" {
+		t.Fatalf("expected only affirmative VPC clause, got %#v", clausesMixedProhib)
+	}
+}

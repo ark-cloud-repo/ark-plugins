@@ -150,7 +150,7 @@ func NewHandlerWithConfig(defaultTenant string, cfg Config) http.Handler {
 					"protocolVersion": "2024-11-05",
 					"serverInfo": map[string]string{
 						"name":    "ai-jev-mcp",
-						"version": "0.6.0",
+						"version": "0.6.1",
 					},
 					"capabilities": map[string]any{
 						"tools": map[string]bool{"listChanged": false},

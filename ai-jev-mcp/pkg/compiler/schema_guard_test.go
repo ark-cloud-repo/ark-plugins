@@ -3260,3 +3260,70 @@ func TestSchemaGuardR8ImagePortSlotAndMultilineFieldBinding(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateDecisionOutputKoreanCompoundCreateAndNegativeSafety(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID:  "prod-core",
+		Workloads: []WorkloadContext{{ID: "vm-ref", Name: "vm-ref", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096}},
+	}
+
+	compoundPrompt := "운영용 prod-vpc VPC(10.40.0.0/16)를 만들고 그 안에 app-sub 서브넷(10.40.1.0/24)을 생성해줘"
+	validated, err := ValidateDecisionOutput(CompileInput{
+		Prompt:        compoundPrompt,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, []TransactionOperation{
+		{
+			OperationID: "op-1",
+			Action:      ActionCreate,
+			Kind:        KindVPC,
+			TargetName:  "prod-vpc",
+			Spec:        map[string]any{"cidr_block": "10.40.0.0/16", "mtu": 1400},
+		},
+		{
+			OperationID: "op-2",
+			Action:      ActionCreate,
+			Kind:        KindSubnet,
+			TargetName:  "app-sub",
+			Spec:        map[string]any{"vpc_id": "prod-vpc", "cidr_block": "10.40.1.0/24", "gateway_ip": "10.40.1.1"},
+		},
+	})
+	if err != nil || len(validated) != 2 || validated[1].Spec["vpc_id"] != "prod-vpc" {
+		t.Fatalf("%q: expected ValidateDecisionOutput pass, got ops=%+v err=%v", compoundPrompt, validated, err)
+	}
+
+	prohibPrompt1 := "새 VPC를 만들지 말고 app-sub 서브넷만 생성해줘"
+	if err := validateCreateCandidate(KindVPC, "prod-vpc", nil, tctx, prohibPrompt1, nil); err == nil {
+		t.Fatalf("%q: expected prohibited VPC rejected", prohibPrompt1)
+	}
+	if err := validateCreateCandidate(KindSubnet, "app-sub", nil, tctx, prohibPrompt1, nil); err != nil {
+		t.Fatalf("%q: expected app-sub subnet allowed, got %v", prohibPrompt1, err)
+	}
+
+	prohibPrompt2 := "prod-vpc VPC를 만들고 app-sub 서브넷은 만들지 마"
+	if err := validateCreateCandidate(KindVPC, "prod-vpc", nil, tctx, prohibPrompt2, nil); err != nil {
+		t.Fatalf("%q: expected prod-vpc allowed, got %v", prohibPrompt2, err)
+	}
+	if err := validateCreateCandidate(KindSubnet, "app-sub", nil, tctx, prohibPrompt2, nil); err == nil {
+		t.Fatalf("%q: expected prohibited app-sub rejected", prohibPrompt2)
+	}
+
+	disjPrompt := "prod-vpc VPC 만들고 app-sub 서브넷 또는 edge-sub 서브넷 생성"
+	if _, err := ValidateDecisionOutput(CompileInput{
+		Prompt:        disjPrompt,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, []TransactionOperation{
+		{OperationID: "op-disj", Action: ActionCreate, Kind: KindVPC, TargetName: "prod-vpc", Spec: map[string]any{"cidr_block": "10.40.0.0/16"}},
+	}); err == nil {
+		t.Fatalf("%q: expected disjunctive prompt rejected", disjPrompt)
+	}
+
+	refPrompt := "vm-ref 참고해서 vm-new 생성해줘"
+	if err := validateCreateCandidate(KindVirtualMachine, "vm-ref", nil, tctx, refPrompt, nil); err == nil {
+		t.Fatalf("%q: expected reference vm-ref rejected for create", refPrompt)
+	}
+	if err := validateCreateCandidate(KindVirtualMachine, "vm-new", nil, tctx, refPrompt, nil); err != nil {
+		t.Fatalf("%q: expected vm-new allowed for create, got %v", refPrompt, err)
+	}
+}

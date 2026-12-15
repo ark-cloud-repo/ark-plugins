@@ -210,7 +210,7 @@ func TestValidatePluginManifestsAgainstSchema(t *testing.T) {
 			id:           "ai-jev-mcp",
 			routePath:    "/extensions/jev-assistant",
 			targetDomain: "workload",
-			version:      "0.6.0",
+			version:      "0.6.1",
 		},
 	}
 
@@ -301,7 +301,7 @@ func TestParseHelmChartsAndValues(t *testing.T) {
 		},
 		{
 			plugin:    "ai-jev-mcp",
-			version:   "0.6.0",
+			version:   "0.6.1",
 			templates: []string{"deployment.yaml", "service.yaml", "networkpolicy.yaml"},
 		},
 	}
@@ -385,7 +385,7 @@ func TestParseHelmChartsAndValues(t *testing.T) {
 	jevValues := decodeYAMLMap(t, filepath.Join(root, "ai-jev-mcp", "charts", "ai-jev-mcp", "values.yaml"))
 	jevPlugin := decodeYAMLMap(t, filepath.Join(root, "ai-jev-mcp", "plugin.yaml"))
 	jevImage, _ := jevValues["image"].(map[string]any)
-	wantTag := "0.6.0"
+	wantTag := "0.6.1"
 	if jevChart["version"] != wantTag || jevChart["appVersion"] != wantTag {
 		t.Fatalf("expected Chart version/appVersion=%s, got version=%v appVersion=%v", wantTag, jevChart["version"], jevChart["appVersion"])
 	}

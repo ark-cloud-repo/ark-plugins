@@ -1846,3 +1846,48 @@ func TestPublicCompileNumericDisjunctionAndUntaggedImages(t *testing.T) {
 		}
 	}
 }
+
+func TestGeminiKoreanCompoundCreateClausesNoFallback(t *testing.T) {
+	tctx := &TenantContext{TenantID: "prod-core"}
+	draft := []map[string]any{
+		{
+			"action":      "OPERATION_ACTION_CREATE",
+			"kind":        "RESOURCE_KIND_VPC",
+			"target_name": "prod-vpc",
+			"spec":        map[string]any{"cidr_block": "10.40.0.0/16", "mtu": 1400},
+		},
+		{
+			"action":      "OPERATION_ACTION_CREATE",
+			"kind":        "RESOURCE_KIND_SUBNET",
+			"target_name": "app-sub",
+			"spec":        map[string]any{"vpc_id": "prod-vpc", "cidr_block": "10.40.1.0/24", "gateway_ip": "10.40.1.1", "nat_outgoing": true},
+		},
+	}
+	for _, prompt := range []string{
+		"운영용 prod-vpc VPC(10.40.0.0/16)를 만들고 그 안에 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16) 만들어서 app-sub 서브넷(10.40.1.0/24) 추가해줘",
+	} {
+		srv := newMockGeminiEnvelopeServer(draft, "gemini-3.5-flash-lite-001")
+		tx, err := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srv.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srv.Close()
+		if err != nil {
+			t.Fatalf("%q: unexpected error: %v", prompt, err)
+		}
+		if tx.EngineSource != EngineSourceGemini {
+			t.Fatalf("%q: expected %s, got %s (reason=%s)", prompt, EngineSourceGemini, tx.EngineSource, tx.FallbackReason)
+		}
+		if len(tx.Operations) != 2 || tx.Operations[0].TargetName != "prod-vpc" || tx.Operations[1].TargetName != "app-sub" {
+			t.Fatalf("%q: unexpected ops: %+v", prompt, tx.Operations)
+		}
+	}
+}

@@ -105,7 +105,7 @@ jobs:
           file: ark-plugins/ai-jev-mcp/Dockerfile
           push: true
           tags: |
-            ghcr.io/ark-cloud-repo/ai-jev-mcp:0.6.0
+            ghcr.io/ark-cloud-repo/ai-jev-mcp:0.6.1
             ghcr.io/ark-cloud-repo/ai-jev-mcp:${{ steps.meta.outputs.tag }}
             ghcr.io/ark-cloud-repo/ai-jev-mcp:latest
 

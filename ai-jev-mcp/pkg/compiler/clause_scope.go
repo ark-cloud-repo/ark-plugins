@@ -40,7 +40,8 @@ var (
 	reHardClauseSplit       = regexp.MustCompile(`(?i)\s*(?:;|&&|\bthen\b|\bbut\b|\bhowever\b|\bwhereas\b|\bwhile\b|\.\s+|\s+그리고\s+|\s+하지만\s+|\s+그러나\s+)\s*`)
 	reKoreanProtectiveConj  = regexp.MustCompile(`(\p{Hangul}+지\s*(?:말고|마시고|않고|말며|않으며|않으면서)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|그대로\s+두고)\s+`)
 	reSoftCoord             = regexp.MustCompile(`(?i)(?:,\s*|\s+\band\b\s+|\s+및\s+|\s+하고\s+)`)
-	reKoreanVerbHago        = regexp.MustCompile(`(?i)(\p{Hangul}+하고)\s+`)
+	reKoreanVerbConnective  = regexp.MustCompile(`(?i)(만들(?:고|어서)|만든\s*(?:뒤(?:에)?|후(?:에)?|다음(?:에)?)|(?:생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|수정|변경|확장|이동|연결|재배치)(?:하고|해서|하여|한\s*(?:뒤(?:에)?|후(?:에)?|다음(?:에)?))|\p{Hangul}+하고)\s+`)
+	reKoreanCreateAfter     = regexp.MustCompile(`만든\s*(?:뒤|후|다음)`)
 	reStandaloneInstead     = regexp.MustCompile(`(?i)\binstead\b(?:\s*,)?`)
 	reOfPrefix              = regexp.MustCompile(`(?i)^\s+of\b`)
 	reKoreanDaesin          = regexp.MustCompile(`\s+대신(?:에)?(?:\s+|$)`)
@@ -917,7 +918,7 @@ func splitCommaIfActionClausesWithContext(segment string, tctx *TenantContext) [
 				break
 			}
 		}
-		for _, m := range reKoreanVerbHago.FindAllStringSubmatchIndex(cur, -1) {
+		for _, m := range reKoreanVerbConnective.FindAllStringSubmatchIndex(cur, -1) {
 			if len(m) < 4 {
 				continue
 			}
@@ -1151,7 +1152,8 @@ func hasUpdateAction(segment string, tctx *TenantContext) bool {
 func hasCreateAction(segment string, tctx *TenantContext) bool {
 	scan := actionScanText(segment, tctx)
 	return containsAnyWholeWord(scan, "create", "add", "launch", "deploy", "provision", "make") ||
-		containsAny(scan, "생성", "만들", "추가", "배포")
+		containsAny(scan, "생성", "만들", "추가", "배포") ||
+		reKoreanCreateAfter.MatchString(scan)
 }
 
 func hasExplicitActionKeywordWithContext(segment string, tctx *TenantContext) bool {
