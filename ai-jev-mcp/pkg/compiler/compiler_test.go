@@ -529,3 +529,110 @@ func TestKoreanActionListAndScopeMatrixDeterministic(t *testing.T) {
 		t.Fatalf("expected ONLY CREATE web-02, got ops=%+v err=%v", txCreateAdv.Operations, errCreateAdv)
 	}
 }
+
+func TestKoreanNegatedDesireMatrixDeterministic(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "web-01", Name: "web-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+		},
+	}
+
+	var blocked []string
+	for _, lead := range []string{"삭제하고 싶지 않다는", "삭제하고 싶지 않으셨던", "삭제하고 싶지 않다고 한"} {
+		for _, tail := range []string{
+			"vm-prod VM은 삭제 대상에서 제외해줘",
+			"vm-prod VM은 삭제 목록에서 제외해줘",
+			"vm-prod VM을 삭제 목록에서 빼줘",
+		} {
+			blocked = append(blocked, lead+" "+tail)
+		}
+	}
+	blocked = append(blocked,
+		"삭제하고 싶지 않아 보이는 vm-prod VM은 삭제 대상에서 일단 제외해줘",
+		"삭제하고 싶지 않아 하던 vm-prod VM은 삭제 목록에서 빼줘",
+		"삭제하고 싶지 않으니 vm-prod VM을 삭제 목록에서 좀 빼줘",
+		"삭제하고 싶지 않아서 vm-prod VM은 삭제 대상에서 일단 제외해줘",
+		"삭제하고 싶지 않으니 vm-prod VM은 삭제 목록에서 지워줘",
+		"삭제하고 싶지 않으니 vm-prod VM은 삭제 목록에서 제거해줘",
+		"삭제하고 싶지 않으니 vm-prod VM은 삭제 대상에서 삭제해줘",
+		"삭제하고 싶지 않으니, vm-prod VM은 정리 목록에서 제거해줘",
+		"삭제하고 싶지 않아서 vm-prod VM은 목록에서 제거해줘",
+		"vm-prod VM 삭제해줘, 삭제하고 싶지 않으니",
+	)
+	for _, prompt := range blocked {
+		tx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if err == nil || len(tx.Operations) != 0 {
+			t.Fatalf("%q: expected error and 0 ops, got ops=%+v err=%v", prompt, tx.Operations, err)
+		}
+	}
+
+	allowWebOnly := []string{
+		"삭제하고 싶지 않으니 vm-prod VM을 삭제 목록에서 좀 빼고 web-01 VM만 삭제해줘",
+		"삭제하고 싶지 않아서 vm-prod VM은 삭제 대상에서 일단 제외하고 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제 목록에서 빼고 싶지 않으니 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제하고 싶지 않으니 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제하고 싶지 않아 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제하고 싶지 않으셨으니 web-01 VM만 삭제해줘",
+		"삭제하고 싶지 않은 vm-prod VM은 건드리지 말고 web-01 VM만 삭제해줘",
+	}
+	for _, prompt := range allowWebOnly {
+		tx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].Action != ActionDelete || tx.Operations[0].TargetName != "web-01" {
+			t.Fatalf("%q: expected ONLY DELETE web-01, got ops=%+v err=%v", prompt, tx.Operations, err)
+		}
+	}
+
+	allowCreateWeb02 := []string{
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으니 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶진 않으니깐 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶질 않기에 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고, web-02 VM만 생성해줘",
+		"삭제하고 싶지 않으니 web-02 VM만 생성해줘",
+	}
+	for _, prompt := range allowCreateWeb02 {
+		tx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].Action != ActionCreate || tx.Operations[0].TargetName != "web-02" {
+			t.Fatalf("%q: expected ONLY CREATE web-02, got ops=%+v err=%v", prompt, tx.Operations, err)
+		}
+	}
+
+	positiveCompound := []string{
+		"web-02 VM을 생성하고 주요 서비스용 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 내부에 있는 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 이미 있는 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 보안용 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 싶고 vm-prod VM은 삭제해줘",
+	}
+	for _, prompt := range positiveCompound {
+		tx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if err != nil || len(tx.Operations) != 2 ||
+			tx.Operations[0].Action != ActionCreate || tx.Operations[0].TargetName != "web-02" ||
+			tx.Operations[1].Action != ActionDelete || tx.Operations[1].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected [CREATE web-02, DELETE vm-prod], got ops=%+v err=%v", prompt, tx.Operations, err)
+		}
+	}
+}
