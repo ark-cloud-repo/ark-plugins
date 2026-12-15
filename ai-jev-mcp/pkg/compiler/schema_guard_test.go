@@ -3260,3 +3260,75 @@ func TestSchemaGuardR8ImagePortSlotAndMultilineFieldBinding(t *testing.T) {
 		}
 	}
 }
+
+func TestSchemaGuardKoreanNegatedDesireGuards(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs:     []VPCContext{{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"}},
+		Subnets:  []SubnetContext{{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101}},
+		Workloads: []WorkloadContext{
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 2048, SubnetID: "sub-app"},
+		},
+	}
+
+	for _, prompt := range []string{
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으니 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으시니 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않은 채로 web-02 VM만 생성해줘",
+	} {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-prohib-vpc", Action: ActionCreate, Kind: KindVPC, TargetName: "prod-vpc", Spec: map[string]any{"cidr_block": "10.40.0.0/16"}},
+			{OperationID: "op-ok-vm", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "web-02", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "ubuntu-24.04-cloudimg"}},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject prohibited CREATE prod-vpc", prompt)
+		}
+		validated, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-ok-vm", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "web-02", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "ubuntu-24.04-cloudimg"}},
+		})
+		if err != nil || len(validated) != 1 || validated[0].TargetName != "web-02" {
+			t.Fatalf("%q: expected sibling CREATE web-02 to pass, got %+v err=%v", prompt, validated, err)
+		}
+	}
+
+	if _, err := ValidateDecisionOutput(CompileInput{
+		Prompt:        "web-02 VM은 만들고 싶지 않으니 vm-prod VM만 삭제해줘",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, []TransactionOperation{
+		{OperationID: "op-prohib-create", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "web-02", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "ubuntu-24.04-cloudimg"}},
+		{OperationID: "op-del-prod", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+	}); err == nil {
+		t.Fatal("expected ValidateDecisionOutput to reject prohibited CREATE web-02")
+	}
+
+	if _, err := ValidateDecisionOutput(CompileInput{
+		Prompt:        "vm-prod VM은 삭제하고 싶지 않으니 web-02 VM만 생성해줘",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, []TransactionOperation{
+		{OperationID: "op-prohib-del", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+		{OperationID: "op-create-web", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "web-02", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "ubuntu-24.04-cloudimg"}},
+	}); err == nil {
+		t.Fatal("expected ValidateDecisionOutput to reject prohibited DELETE vm-prod")
+	}
+
+	for _, posPrompt := range []string{
+		"web-02 VM을 생성하고 주요 서비스용 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 내부에 있는 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 싶고 vm-prod VM은 삭제해줘",
+	} {
+		validated, err := ValidateDecisionOutput(CompileInput{
+			Prompt:        posPrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, []TransactionOperation{
+			{OperationID: "op-create", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "web-02", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "ubuntu-24.04-cloudimg"}},
+			{OperationID: "op-delete", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+		})
+		if err != nil || len(validated) != 2 {
+			t.Fatalf("%q: expected positive 2-op draft to pass, got %+v err=%v", posPrompt, validated, err)
+		}
+	}
+}

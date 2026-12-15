@@ -376,3 +376,82 @@ func TestDeterministicRejectsIndentedBlockquoteAndQuotedProhibitionLists(t *test
 		}
 	}
 }
+
+func TestKoreanNegatedDesireGuardsDeterministic(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs:     []VPCContext{{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"}},
+		Subnets:  []SubnetContext{{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101}},
+		Workloads: []WorkloadContext{
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 2048, SubnetID: "sub-app"},
+			{ID: "web-01", Name: "web-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 2048, SubnetID: "sub-app"},
+		},
+	}
+
+	for _, prompt := range []string{
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으니 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지는 않아서요, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶진 않으니깐 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶질 않기에 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않습니다, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않은지라 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않은데 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않은 채로 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으시니 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고싶지도 않아서 web-02 VM만 생성해줘",
+	} {
+		tx, err := CompileDeterministicWithContext(CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}, "test")
+		if err != nil {
+			t.Fatalf("%q: unexpected error: %v", prompt, err)
+		}
+		if len(tx.Operations) != 1 || tx.Operations[0].Action != ActionCreate || tx.Operations[0].Kind != KindVirtualMachine || tx.Operations[0].TargetName != "web-02" {
+			t.Fatalf("%q: expected ONLY CREATE VM web-02, got %+v", prompt, tx.Operations)
+		}
+	}
+
+	txDel, err := CompileDeterministicWithContext(CompileInput{
+		Prompt:        "web-02 VM은 만들고 싶지 않으니 vm-prod VM만 삭제해줘",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, "test")
+	if err != nil || len(txDel.Operations) != 1 || txDel.Operations[0].Action != ActionDelete || txDel.Operations[0].TargetName != "vm-prod" {
+		t.Fatalf("expected ONLY DELETE vm-prod, got ops=%+v err=%v", txDel.Operations, err)
+	}
+
+	txCreate, err := CompileDeterministicWithContext(CompileInput{
+		Prompt:        "vm-prod VM은 삭제하고 싶지 않으니 web-02 VM만 생성해줘",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, "test")
+	if err != nil || len(txCreate.Operations) != 1 || txCreate.Operations[0].Action != ActionCreate || txCreate.Operations[0].TargetName != "web-02" {
+		t.Fatalf("expected ONLY CREATE web-02, got ops=%+v err=%v", txCreate.Operations, err)
+	}
+
+	for _, prompt := range []string{
+		"삭제하고 싶지 않은 vm-prod VM은 건드리지 말고 web-01 VM만 삭제해줘",
+		"삭제하고 싶지 않으신 vm-prod VM은 건드리지 말고 web-01 VM만 삭제해줘",
+	} {
+		txAdnom, err := CompileDeterministicWithContext(CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}, "test")
+		if err != nil || len(txAdnom.Operations) != 1 || txAdnom.Operations[0].Action != ActionDelete || txAdnom.Operations[0].TargetName != "web-01" {
+			t.Fatalf("%q: expected ONLY DELETE web-01, got ops=%+v err=%v", prompt, txAdnom.Operations, err)
+		}
+	}
+
+	for _, prompt := range []string{
+		"web-02 VM을 생성하고 주요 서비스용 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 내부에 있는 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 이미 있는 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 싶고 vm-prod VM은 삭제해줘",
+	} {
+		txPos, err := CompileDeterministicWithContext(CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}, "test")
+		if err != nil {
+			t.Fatalf("%q: unexpected error: %v", prompt, err)
+		}
+		if len(txPos.Operations) != 2 ||
+			txPos.Operations[0].Action != ActionCreate || txPos.Operations[0].TargetName != "web-02" ||
+			txPos.Operations[1].Action != ActionDelete || txPos.Operations[1].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected [CREATE web-02, DELETE vm-prod], got %+v", prompt, txPos.Operations)
+		}
+	}
+}

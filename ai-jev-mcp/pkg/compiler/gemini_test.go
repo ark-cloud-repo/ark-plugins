@@ -1846,3 +1846,114 @@ func TestPublicCompileNumericDisjunctionAndUntaggedImages(t *testing.T) {
 		}
 	}
 }
+
+func TestGeminiKoreanNegatedDesireGuards(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs:     []VPCContext{{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"}},
+		Subnets:  []SubnetContext{{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101}},
+		Workloads: []WorkloadContext{
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 2048, SubnetID: "sub-app"},
+		},
+	}
+
+	for _, prompt := range []string{
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으니 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으시니 web-02 VM만 생성해줘",
+	} {
+		srvProhib := newMockGeminiEnvelopeServer([]map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VPC", "target_name": "prod-vpc", "spec": map[string]any{"cidr_block": "10.40.0.0/16"}},
+		}, "gemini-3.5-flash-lite-001")
+		txProhib, errProhib := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srvProhib.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srvProhib.Close()
+		if errProhib != nil || txProhib.EngineSource != EngineSourceDeterministicFallback || txProhib.FallbackReason == "" || len(txProhib.Operations) != 1 || txProhib.Operations[0].Action != ActionCreate || txProhib.Operations[0].TargetName != "web-02" {
+			t.Fatalf("%q: expected prohibited Gemini CREATE rejected and fallback to ONLY web-02, got tx=%+v err=%v", prompt, txProhib, errProhib)
+		}
+
+		srvEmpty := newMockGeminiEnvelopeServer([]map[string]any{}, "gemini-3.5-flash-lite-001")
+		txEmpty, errEmpty := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srvEmpty.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srvEmpty.Close()
+		if errEmpty != nil || len(txEmpty.Operations) != 1 || txEmpty.Operations[0].TargetName != "web-02" {
+			t.Fatalf("%q: expected empty-Gemini fallback to ONLY web-02, got tx=%+v err=%v", prompt, txEmpty, errEmpty)
+		}
+
+		srvOK := newMockGeminiEnvelopeServer([]map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "web-02", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "ubuntu-24.04-cloudimg"}},
+		}, "gemini-3.5-flash-lite-001")
+		txOK, errOK := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srvOK.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+		srvOK.Close()
+		if errOK != nil || txOK.EngineSource != EngineSourceGemini || len(txOK.Operations) != 1 || txOK.Operations[0].TargetName != "web-02" {
+			t.Fatalf("%q: expected valid sibling Gemini draft to succeed, got tx=%+v err=%v", prompt, txOK, errOK)
+		}
+	}
+
+	srvAlone := newMockGeminiEnvelopeServer([]map[string]any{
+		{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+	}, "gemini-3.5-flash-lite-001")
+	txAlone, errAlone := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "vm-prod VM은 삭제하고 싶지 않아요",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvAlone.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvAlone.Close()
+	if errAlone == nil || len(txAlone.Operations) != 0 {
+		t.Fatalf("expected standalone negated desire to fail closed with 0 ops, got tx=%+v err=%v", txAlone, errAlone)
+	}
+
+	srvPos := newMockGeminiEnvelopeServer([]map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "web-02", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "ubuntu-24.04-cloudimg"}},
+		{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+	}, "gemini-3.5-flash-lite-001")
+	txPos, errPos := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "web-02 VM을 생성하고 주요 서비스용 vm-prod VM을 삭제해줘",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvPos.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvPos.Close()
+	if errPos != nil || txPos.EngineSource != EngineSourceGemini || len(txPos.Operations) != 2 {
+		t.Fatalf("expected positive compound Gemini draft to succeed, got tx=%+v err=%v", txPos, errPos)
+	}
+}

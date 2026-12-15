@@ -209,3 +209,89 @@ func TestClauseScopeIndentedListsBlockquotesAndQuotedSemicolons(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitClausesKoreanNegatedDesireGuards(t *testing.T) {
+	tctx := testDeleteBindingTenantContext()
+
+	negatedCreatePrompts := []string{
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으니 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않고 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 추가하고 싶지 않고 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 생성하고 싶지도 않아서, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고싶지도 않아서 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지가 않아서, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않습니다, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않아요, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶진 않고 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶질 않기에 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않은지라 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않은데 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않은 채로 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으시니 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지는 않아서요, web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으니깐 web-02 VM만 생성해줘",
+	}
+	for _, prompt := range negatedCreatePrompts {
+		got := splitClausesWithContext(prompt, tctx)
+		if len(got) != 1 || got[0] != "web-02 VM만 생성해줘" {
+			t.Fatalf("%q: expected only web-02 affirmative clause, got %#v", prompt, got)
+		}
+	}
+
+	tctxProd := &TenantContext{
+		TenantID: "prod-core",
+		Workloads: []WorkloadContext{
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 2048, SubnetID: "sub-app"},
+			{ID: "web-02", Name: "web-02", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 2048, SubnetID: "sub-app"},
+		},
+	}
+	for _, prompt := range []string{
+		"삭제하고 싶지 않은 vm-prod VM은 건드리지 말고 web-02 VM만 삭제해줘",
+		"삭제하고 싶지 않으신 vm-prod VM은 건드리지 말고 web-02 VM만 삭제해줘",
+		"vm-prod VM은 삭제하고 싶지 않은 채로 web-02 VM만 삭제해줘",
+	} {
+		got := splitClausesWithContext(prompt, tctxProd)
+		if len(got) != 1 || got[0] != "web-02 VM만 삭제해줘" {
+			t.Fatalf("%q: expected only web-02 delete clause, got %#v", prompt, got)
+		}
+	}
+
+	for _, tc := range []struct {
+		prompt string
+		want0  string
+		want1  string
+	}{
+		{
+			prompt: "web-02 VM을 생성하고 주요 서비스용 vm-prod VM을 삭제해줘",
+			want0:  "web-02 VM을 생성하고",
+			want1:  "주요 서비스용 vm-prod VM을 삭제해줘",
+		},
+		{
+			prompt: "web-02 VM을 생성하고 내부에 있는 vm-prod VM을 삭제해줘",
+			want0:  "web-02 VM을 생성하고",
+			want1:  "내부에 있는 vm-prod VM을 삭제해줘",
+		},
+		{
+			prompt: "web-02 VM을 생성하고 이미 있는 vm-prod VM을 삭제해줘",
+			want0:  "web-02 VM을 생성하고",
+			want1:  "이미 있는 vm-prod VM을 삭제해줘",
+		},
+		{
+			prompt: "web-02 VM을 생성하고 싶고 vm-prod VM은 삭제해줘",
+			want0:  "web-02 VM을 생성하고",
+			want1:  "싶고 vm-prod VM은 삭제해줘",
+		},
+		{
+			prompt: "prod-vpc VPC를 생성하고 보안용 app-sub 서브넷을 생성해줘",
+			want0:  "prod-vpc VPC를 생성하고",
+			want1:  "보안용 app-sub 서브넷을 생성해줘",
+		},
+	} {
+		got := splitClausesWithContext(tc.prompt, tctxProd)
+		if len(got) != 2 || got[0] != tc.want0 || got[1] != tc.want1 {
+			t.Fatalf("%q: expected [%q %q], got %#v", tc.prompt, tc.want0, tc.want1, got)
+		}
+	}
+}
