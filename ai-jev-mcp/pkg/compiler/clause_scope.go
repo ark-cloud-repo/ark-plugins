@@ -39,7 +39,7 @@ var (
 	reMutKOObj              = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:을|를)(?:\s|$|[.,;])`)
 	reResourceNounID        = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|container|function|workload|instance|vpc|subnet|volume|disk|pvc|storage|floating[\s-]+ip|fip)\s+([a-z0-9][a-z0-9._-]*)\b`)
 	reHardClauseSplit       = regexp.MustCompile(`(?i)\s*(?:;|&&|\bthen\b|\bbut\b|\bhowever\b|\bwhereas\b|\bwhile\b|\.\s+|\s+그리고\s+|\s+하지만\s+|\s+그러나\s+)\s*`)
-	reKoreanProtectiveConj  = regexp.MustCompile(`(\p{Hangul}+지\s*(?:말고|마시고|않고|말며|않으며|않으면서)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|그대로\s+두고|\p{Hangul}+고\s*싶지\s*않(?:으니(?:까)?|고|아(?:서)?|으며|으면서|지만|으므로|는데))\s+`)
+	reKoreanProtectiveConj  = regexp.MustCompile(`(\p{Hangul}+지\s*(?:말고|마시고|않고|말며|않으며|않으면서)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|그대로\s+두고|\p{Hangul}+고\s*싶(?:지(?:는)?|진)\s*않(?:으니(?:까)?|고|아(?:서)?|으며|으면서|지만|으므로|는데|은데|다면|기\s*때문에))\s+`)
 	reSoftCoord             = regexp.MustCompile(`(?i)(?:,\s*|\s+\band\b\s+|\s+및\s+|\s+하고\s+)`)
 	reKoreanVerbConnective  = regexp.MustCompile(`(?i)(만들(?:고(?:\s+나서)?|어서)|만든\s*(?:뒤(?:에)?|후(?:에)?|다음(?:에)?)|(?:생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|수정|변경|확장|이동|연결|재배치)(?:하고(?:\s+나서)?|해서|하여|한\s*(?:뒤(?:에)?|후(?:에)?|다음(?:에)?)))\s+`)
 	reKoreanCreateAfter     = regexp.MustCompile(`만든\s*(?:뒤|후|다음)`)

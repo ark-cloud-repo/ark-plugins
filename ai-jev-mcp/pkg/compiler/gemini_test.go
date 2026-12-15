@@ -1919,6 +1919,7 @@ func TestGeminiKoreanCompoundCreateClausesNoFallback(t *testing.T) {
 	badProgPrompts := []string{
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 있던 예시를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 있는 예시를 비교해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있던 문서를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
 	}
 	for _, badProgPrompt := range badProgPrompts {
 		srvProg := newMockGeminiEnvelopeServer(draft, "gemini-3.5-flash-lite-001")

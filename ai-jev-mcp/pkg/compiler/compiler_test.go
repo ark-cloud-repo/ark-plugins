@@ -430,6 +430,7 @@ func TestKoreanCompoundCreateClausesDeterministic(t *testing.T) {
 	for _, negPrompt := range []string{
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으니 web-02 VM만 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않고 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지는 않으니 web-02 VM만 생성해줘",
 	} {
 		txNeg, errNeg := CompileWithContext(context.Background(), CompileInput{
 			Prompt:        negPrompt,
@@ -448,6 +449,7 @@ func TestKoreanCompoundCreateClausesDeterministic(t *testing.T) {
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 있던 예시를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 있는 예시를 비교해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 있던 예시를 참조해서 web-02 VM을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있던 문서를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
 	}
 	for _, progPrompt := range progRefPrompts {
 		txProg, errProg := CompileWithContext(context.Background(), CompileInput{

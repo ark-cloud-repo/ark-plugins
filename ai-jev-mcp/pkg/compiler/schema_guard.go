@@ -16,8 +16,14 @@ func ValidateDecisionOutput(input CompileInput, ops []TransactionOperation) ([]T
 		return nil, fmt.Errorf("prompt contains ambiguous disjunctive choices; specify exact target operations")
 	}
 	if strings.TrimSpace(input.Prompt) != "" {
-		if _, _, err := splitBoundClausesMaskedWithContext(input.Prompt, input.TenantContext); err != nil {
+		clauses, _, err := splitBoundClausesMaskedWithContext(input.Prompt, input.TenantContext)
+		if err != nil {
 			return nil, err
+		}
+		for _, c := range clauses {
+			if reDetProgressiveRefClause.MatchString(c) {
+				return nil, fmt.Errorf("ambiguous progressive reference scope in create clause")
+			}
 		}
 	}
 
