@@ -426,6 +426,12 @@ func TestKoreanNegatedDesireAndProgressiveGuardsDeterministic(t *testing.T) {
 		"prod-vpc VPC(10.40.0.0/16)를 만들고계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 직접 만들고있는데요 app-sub 서브넷(10.40.1.0/24)만 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 지금 직접 만들고 계신데 app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod(10.40.0.0/16)를 만들고 계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod를 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod(10.40.0.0/16) 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod를 만드시고 계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"새 환경 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
 	}
 	for _, progPrompt := range progRefPrompts {
 		txProg, errProg := CompileWithContext(context.Background(), CompileInput{
@@ -433,20 +439,25 @@ func TestKoreanNegatedDesireAndProgressiveGuardsDeterministic(t *testing.T) {
 			TenantID:      "prod-core",
 			TenantContext: tctx,
 		}, Config{})
-		if errProg == nil {
-			t.Fatalf("%q: expected progressive clause error, got ops=%+v", progPrompt, txProg.Operations)
+		if errProg == nil || len(txProg.Operations) != 0 {
+			t.Fatalf("%q: expected progressive clause error with 0 operations, got ops=%+v err=%v", progPrompt, txProg.Operations, errProg)
 		}
 	}
 
-	txPos, errPos := CompileWithContext(context.Background(), CompileInput{
-		Prompt:        "prod-vpc VPC(10.40.0.0/16)를 생성하고 내부에 있는 app-sub 서브넷을 삭제해줘",
-		TenantID:      "prod-core",
-		TenantContext: &TenantContext{TenantID: "prod-core", Subnets: []SubnetContext{{Name: "app-sub", CIDRBlock: "10.40.1.0/24"}}},
-	}, Config{})
-	if errPos != nil {
-		t.Fatalf("expected non-progressive compound clause to succeed, got %v", errPos)
-	}
-	if len(txPos.Operations) != 2 || txPos.Operations[0].Kind != KindVPC || txPos.Operations[1].Action != ActionDelete || txPos.Operations[1].TargetName != "app-sub" {
-		t.Fatalf("unexpected ops for positive non-progressive prompt: %+v", txPos.Operations)
+	for _, posPrompt := range []string{
+		"prod-vpc VPC(10.40.0.0/16)를 생성하고 내부에 있는 app-sub 서브넷을 삭제해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 생성하고 이미 있는 app-sub 서브넷을 삭제해줘",
+	} {
+		txPos, errPos := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        posPrompt,
+			TenantID:      "prod-core",
+			TenantContext: &TenantContext{TenantID: "prod-core", Subnets: []SubnetContext{{Name: "app-sub", CIDRBlock: "10.40.1.0/24"}}},
+		}, Config{})
+		if errPos != nil {
+			t.Fatalf("%q: expected non-progressive compound clause to succeed, got %v", posPrompt, errPos)
+		}
+		if len(txPos.Operations) != 2 || txPos.Operations[0].Kind != KindVPC || txPos.Operations[1].Action != ActionDelete || txPos.Operations[1].TargetName != "app-sub" {
+			t.Fatalf("%q: unexpected ops for positive non-progressive prompt: %+v", posPrompt, txPos.Operations)
+		}
 	}
 }

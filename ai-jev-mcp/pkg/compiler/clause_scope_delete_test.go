@@ -261,6 +261,12 @@ func TestSplitClausesKoreanNegatedDesireAndProgressiveGuards(t *testing.T) {
 		"prod-vpc VPC(10.40.0.0/16)를 만들고계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 직접 만들고있는데요 app-sub 서브넷(10.40.1.0/24)만 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 지금 직접 만들고 계신데 app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod(10.40.0.0/16)를 만들고 계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod를 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod(10.40.0.0/16) 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod를 만드시고 계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"새 환경 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
 	}
 	for _, prompt := range progRefPrompts {
 		clausesProg := splitClausesWithContext(prompt, tctx)
@@ -274,6 +280,7 @@ func TestSplitClausesKoreanNegatedDesireAndProgressiveGuards(t *testing.T) {
 
 	for _, posPrompt := range []string{
 		"prod-vpc VPC를 생성하고 내부에 있는 app-sub 서브넷을 삭제해줘",
+		"prod-vpc VPC를 생성하고 이미 있는 app-sub 서브넷을 삭제해줘",
 		"prod-vpc VPC를 생성하고 보안용 app-sub 서브넷을 생성해줘",
 	} {
 		if hasProgressiveActionAmbiguity(posPrompt) {

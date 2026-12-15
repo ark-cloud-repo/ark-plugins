@@ -30,8 +30,7 @@ var (
 	reRefWorkKO4            = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:의)?\s*(?:서브넷|네트워크|vpc)(?:으로|로|에|에서|과|와)`)
 	reRefWorkKO5            = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:을|를)\s*(?:참고|기준|비교|따라|복제|미러링)\S*`)
 	reRefWorkKO6            = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:\([^)]*\))?(?:\s*(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume))?(?:\([^)]*\))?(?:은|는|이|가|을|를|만|도)?\s*(?:(?:지금|현재|이미|새로|먼저|계속|따로|함께|직접)\s+)*(?:만들|생성하|추가하|배포하|구축하|설정하|쓰|사용하)고(?:는|도|만)?\s*(?:(?:지금|현재|계속|아직|이미|열심히)\s+)*(?:있\p{Hangul}*|계[시신실셨십셔세]\p{Hangul}*)\s+(?:예시|예제|샘플|템플릿|구성|설정|초안|버전|기존|안|것|문서|자료|가이드|코드|명세|스펙)(?:을|를)?\s*(?:참고|참조|비교|기준|따라|복제|모방|활용|기반)\S*`)
-	reKOProgressiveVerbAux     = regexp.MustCompile(`(?:만들|생성하|추가하|배포하|구축하|설치하|할당하|발급하|수정하|변경하|삭제하|제거하|설정하)고(?:는|도|만)?\s*(?:(?:지금|현재|계속|아직|이미|열심히|직접|따로|함께)\s+)*(?:있\p{Hangul}*|계[시신실셨십셔세]\p{Hangul}*)(?:\s|[.,;!?]|$)`)
-	reKOProgressiveResourceCue = regexp.MustCompile(`(?i)(?:\b(?:vpc|vm|pod|subnet|volume|floating[\s-]+ip|fip)\b|(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크)|[` + "`" + `"'“‘][a-z0-9][a-z0-9._-]*[` + "`" + `"'”’]|[a-z0-9]+[-_][a-z0-9._-]+|[a-z0-9][a-z0-9._-]*(?:은|는|이|가|을|를|만|도)(?:\s|$))`)
+	reKOProgressiveVerbAux     = regexp.MustCompile(`(?:만들|만드시|생성하시?|추가하시?|배포하시?|구축하시?|설치하시?|할당하시?|발급하시?|수정하시?|변경하시?|확장하시?|이동하시?|연결하시?|재배치하시?|삭제하시?|제거하시?|해제하시?|폐기하시?|설정하시?)고(?:는|도|만)?\s*(?:(?:지금|현재|계속|아직|열심히|직접|따로|함께)\s+)*(?:있\p{Hangul}*|계[시신실셨십셔세]\p{Hangul}*)(?:\s|[.,;!?]|$)`)
 	reSameSubWLEN           = regexp.MustCompile(`(?i)(?:same\s+(?:subnet|network)\s+(?:as|like)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)|(?:using|to|into)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)'s\s+(?:subnet|network))\b`)
 	reSameSubWLKO           = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:과|와|랑|이랑)\s*(?:같은|동일한)\s*(?:서브넷|네트워크)|([a-z0-9][a-z0-9_-]*)(?:이|가)\s*(?:있는|속한|사용하는|쓰는|연결된)\s*(?:서브넷|네트워크)|([a-z0-9][a-z0-9_-]*)(?:의)?\s*(?:서브넷|네트워크)`)
 	reMutENVerb             = regexp.MustCompile(`(?i)\b(?:move|rewire|update|patch|modify|change|attach|migrate|switch|reconnect|rebind|assign|set|resize|scale(?:\s+(?:up|down))?|expand|extend|grow|shrink|edit|configure)\s+(?:(?:the|this|that|my|existing|current)\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)(?:'s)?\b`)
@@ -882,28 +881,7 @@ func canSplitActionCoordination(left, right string, tctx *TenantContext) bool {
 }
 
 func hasProgressiveActionAmbiguity(text string) bool {
-	norm := normalizePromptText(text)
-	depths := computeDelimiterDepths(norm)
-	for _, m := range reKOProgressiveVerbAux.FindAllStringIndex(norm, -1) {
-		start := 0
-		for i := m[0] - 1; i >= 0; i-- {
-			if i < len(depths) && depths[i] > 0 {
-				continue
-			}
-			if norm[i] == '\n' || norm[i] == ',' || norm[i] == ';' {
-				start = i + 1
-				break
-			}
-			if norm[i] == '.' && i+1 < m[0] && (norm[i+1] == ' ' || norm[i+1] == '\t') {
-				start = i + 2
-				break
-			}
-		}
-		if reKOProgressiveResourceCue.MatchString(norm[start:m[0]]) {
-			return true
-		}
-	}
-	return false
+	return reKOProgressiveVerbAux.MatchString(normalizePromptText(text))
 }
 
 func splitCommaIfActionClausesWithContext(segment string, tctx *TenantContext) []string {

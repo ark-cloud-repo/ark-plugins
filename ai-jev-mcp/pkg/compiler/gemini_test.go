@@ -1973,4 +1973,93 @@ func TestGeminiKoreanNegatedDesireAndProgressiveGuards(t *testing.T) {
 			t.Fatalf("%q: expected Gemini reject for same-kind progressive clause, got ops=%+v err=%v", badSameKind, txSame.Operations, errSame)
 		}
 	}
+
+	bareProdDrafts := [][]map[string]any{
+		{
+			{
+				"action":      "OPERATION_ACTION_CREATE",
+				"kind":        "RESOURCE_KIND_VPC",
+				"target_name": "prod",
+				"spec":        map[string]any{"cidr_block": "10.40.0.0/16", "mtu": 1400},
+			},
+			{
+				"action":      "OPERATION_ACTION_CREATE",
+				"kind":        "RESOURCE_KIND_SUBNET",
+				"target_name": "app-sub",
+				"spec":        map[string]any{"vpc_id": "prod", "cidr_block": "10.40.1.0/24", "gateway_ip": "10.40.1.1", "nat_outgoing": true},
+			},
+		},
+		{
+			{
+				"action":      "OPERATION_ACTION_CREATE",
+				"kind":        "RESOURCE_KIND_VIRTUAL_MACHINE",
+				"target_name": "prod",
+				"spec":        map[string]any{"vcpu": 2, "memory_mib": 4096},
+			},
+			{
+				"action":      "OPERATION_ACTION_CREATE",
+				"kind":        "RESOURCE_KIND_SUBNET",
+				"target_name": "app-sub",
+				"spec":        map[string]any{"vpc_id": "vpc-default", "cidr_block": "10.40.1.0/24", "gateway_ip": "10.40.1.1", "nat_outgoing": true},
+			},
+		},
+	}
+	for _, barePrompt := range []string{
+		"prod 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod(10.40.0.0/16)를 만들고 계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod를 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod(10.40.0.0/16) 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod를 만드시고 계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"새 환경 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+	} {
+		for _, candDraft := range bareProdDrafts {
+			srvBare := newMockGeminiEnvelopeServer(candDraft, "gemini-3.5-flash-lite-001")
+			txBare, errBare := CompileWithContext(context.Background(), CompileInput{
+				Prompt:        barePrompt,
+				TenantID:      "prod-core",
+				TenantContext: tctx,
+			}, Config{
+				APIKey:                 "test-key",
+				Model:                  DefaultGeminiModel,
+				BaseURL:                srvBare.URL,
+				AllowLocalTestEndpoint: true,
+				Timeout:                2 * time.Second,
+			})
+			srvBare.Close()
+			if errBare == nil || len(txBare.Operations) != 0 {
+				t.Fatalf("%q: expected Gemini reject without fallback creation, got ops=%+v err=%v", barePrompt, txBare.Operations, errBare)
+			}
+		}
+	}
+
+	posDraft := []map[string]any{
+		{
+			"action":      "OPERATION_ACTION_CREATE",
+			"kind":        "RESOURCE_KIND_VPC",
+			"target_name": "prod-vpc",
+			"spec":        map[string]any{"cidr_block": "10.40.0.0/16", "mtu": 1400},
+		},
+		{
+			"action":      "OPERATION_ACTION_DELETE",
+			"kind":        "RESOURCE_KIND_SUBNET",
+			"target_name": "app-sub",
+			"spec":        map[string]any{},
+		},
+	}
+	srvPos := newMockGeminiEnvelopeServer(posDraft, "gemini-3.5-flash-lite-001")
+	txPos, errPos := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "prod-vpc VPC(10.40.0.0/16)를 생성하고 내부에 있는 app-sub 서브넷을 삭제해줘",
+		TenantID:      "prod-core",
+		TenantContext: &TenantContext{TenantID: "prod-core", Subnets: []SubnetContext{{Name: "app-sub", CIDRBlock: "10.40.1.0/24"}}},
+	}, Config{
+		APIKey:                 "test-key",
+		Model:                  DefaultGeminiModel,
+		BaseURL:                srvPos.URL,
+		AllowLocalTestEndpoint: true,
+		Timeout:                2 * time.Second,
+	})
+	srvPos.Close()
+	if errPos != nil || len(txPos.Operations) != 2 || txPos.Operations[0].Kind != KindVPC || txPos.Operations[1].Action != ActionDelete || txPos.Operations[1].TargetName != "app-sub" {
+		t.Fatalf("expected valid compound Gemini prompt to succeed, got ops=%+v err=%v", txPos.Operations, errPos)
+	}
 }

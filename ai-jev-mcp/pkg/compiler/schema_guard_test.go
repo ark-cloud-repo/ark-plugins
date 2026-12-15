@@ -3337,4 +3337,38 @@ func TestSchemaGuardKoreanNegatedDesireAndProgressiveGuards(t *testing.T) {
 			t.Fatalf("%q: expected ValidateDecisionOutput rejection for same-kind progressive clause", sameKindPrompt)
 		}
 	}
+
+	for _, bareProdPrompt := range []string{
+		"prod 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod(10.40.0.0/16)를 만들고 계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod를 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod(10.40.0.0/16) 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod를 만드시고 계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"새 환경 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+	} {
+		for _, prodKind := range []string{KindVPC, KindVirtualMachine} {
+			if _, err := ValidateDecisionOutput(CompileInput{
+				Prompt:        bareProdPrompt,
+				TenantID:      "prod-core",
+				TenantContext: tctx,
+			}, []TransactionOperation{
+				{OperationID: "op-1", Action: ActionCreate, Kind: prodKind, TargetName: "prod", Spec: map[string]any{}},
+				{OperationID: "op-2", Action: ActionCreate, Kind: KindSubnet, TargetName: "app-sub", Spec: map[string]any{"vpc_id": "prod", "cidr_block": "10.40.1.0/24", "gateway_ip": "10.40.1.1"}},
+			}); err == nil {
+				t.Fatalf("%q (%s): expected ValidateDecisionOutput rejection for bare/parenthesized progressive clause", bareProdPrompt, prodKind)
+			}
+		}
+	}
+
+	posInput := CompileInput{
+		Prompt:        "prod-vpc VPC(10.40.0.0/16)를 생성하고 내부에 있는 app-sub 서브넷을 삭제해줘",
+		TenantID:      "prod-core",
+		TenantContext: &TenantContext{TenantID: "prod-core", Subnets: []SubnetContext{{Name: "app-sub", CIDRBlock: "10.40.1.0/24"}}},
+	}
+	if _, err := ValidateDecisionOutput(posInput, []TransactionOperation{
+		{OperationID: "op-1", Action: ActionCreate, Kind: KindVPC, TargetName: "prod-vpc", Spec: map[string]any{"cidr_block": "10.40.0.0/16", "mtu": 1400}},
+		{OperationID: "op-2", Action: ActionDelete, Kind: KindSubnet, TargetName: "app-sub", Spec: map[string]any{}},
+	}); err != nil {
+		t.Fatalf("expected valid compound decision to pass ValidateDecisionOutput, got %v", err)
+	}
 }
