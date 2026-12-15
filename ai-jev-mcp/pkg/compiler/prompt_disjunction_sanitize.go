@@ -36,7 +36,7 @@ func extractAffirmativeGroupText(inner string, tctx *TenantContext) string {
 		return ""
 	}
 	var kept []string
-	protected := splitKoreanProtectiveOutsideDelimiters(trimmed)
+	protected := splitKoreanProtectiveOutsideDelimitersWithContext(trimmed, tctx)
 	for _, rl := range strings.Split(protected, "\n") {
 		line := strings.TrimSpace(rl)
 		if line == "" {

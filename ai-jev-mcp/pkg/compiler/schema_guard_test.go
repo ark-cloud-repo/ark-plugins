@@ -3260,3 +3260,210 @@ func TestSchemaGuardR8ImagePortSlotAndMultilineFieldBinding(t *testing.T) {
 		}
 	}
 }
+
+func TestKoreanActionListAndScopeMatrixSchemaGuard(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "web-01", Name: "web-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "db-01", Name: "db-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+		},
+	}
+
+	blockedDeleteAndCreate := []string{
+		"vm-prod VM을 삭제 목록에서 빼지 마",
+		"vm-prod VM을 삭제 목록에서 제외하지 마",
+		"vm-prod VM을 삭제 목록에서 지우지 마",
+		"vm-prod VM을 삭제 목록에 남겨둬",
+		"vm-prod VM을 삭제 목록에 넣지 마세요",
+		"vm-prod VM은 삭제 대상에 포함하지 마",
+		"vm-prod VM을 삭제 목록에 추가해줘",
+		"vm-prod VM을 삭제 목록엔 넣지 마",
+		"vm-prod VM은 삭제 목록엔 남겨둬",
+		"vm-prod VM을 삭제 목록엔 추가해줘",
+		"vm-prod VM을 삭제 목록 안엔 넣지 마",
+		"vm-prod VM은 삭제 목록엔 표시돼 있어",
+		"vm-prod VM은 삭제 대상이 아닙니다",
+		"vm-prod VM을 삭제 목록에 추가로 넣지 마",
+		"vm-prod VM을 삭제 목록에 추가로 추가해줘",
+		"vm-prod VM은 삭제 대상이 전혀 아니야",
+		"vm-prod VM은 삭제 대상이 분명히 아닙니다",
+	}
+	blockedDeleteOnly := append(append([]string{}, blockedDeleteAndCreate...),
+		"vm-prod VM은 삭제 목록에서 지워줘",
+		"vm-prod VM은 삭제 목록에서 제거해줘",
+		"vm-prod VM을 삭제 목록에서 당분간 좀 빼 줘",
+		"vm-prod VM은 삭제 대상에서 이번에는 먼저 일단 제외해줘",
+		"삭제 목록에서 vm-prod VM을 좀 빼줘",
+		"vm-prod VM을 삭제 목록에선 좀 뺄게요",
+		"vm-prod VM은 삭제 대상 중에선 일단 제외해줘",
+		"vm-prod VM은 삭제 대상이 아니야",
+		"vm-prod VM은 삭제 목록에서 삭제해줘",
+		"삭제 목록에서 vm-prod VM을 삭제해줘",
+		"생성 목록에서 vm-prod VM을 삭제해줘",
+		"수정 목록에서 vm-prod VM을 삭제해줘",
+		"수정 목록에서 추가로 vm-prod VM을 삭제해줘",
+		"vm-prod VM을 배포 목록에서 삭제해줘",
+		"vm-prod VM은 삭제 대상에서 제거해줘",
+		"생성 대상에서 vm-prod VM을 삭제해줘",
+		"삭제 대상이 아닌 vm-prod VM 삭제해줘",
+		"vm-prod VM은 삭제 대상이 아닌데 vm-prod VM 삭제해줘",
+		"삭제 대상이 아닌데 vm-prod VM 삭제해줘",
+		"삭제 목록에서 vm-prod VM을 추가로 제거해줘",
+		"vm-prod VM은 삭제 목록에서 추가로 제외해줘",
+		"삭제 목록에서 vm-prod VM을 추가적으로 제거해줘",
+		"추가로 vm-prod VM은 삭제 목록에서 제외해줘",
+		"삭제 목록에서 vm-prod VM을 생성해줘",
+		"삭제 목록에서 배포용 vm-prod VM을 제거해줘",
+		"삭제 대상이 아닌데, vm-prod VM 삭제해줘",
+		"삭제 대상이 아니고, vm-prod VM 삭제해줘",
+		"삭제 목록에서 제외하고, vm-prod VM 삭제해줘",
+		"삭제 대상이 아닌 것 같은데, vm-prod VM 삭제해줘",
+		"vm-prod VM 삭제해줘, 삭제 대상이 아닌데",
+		"vm-prod VM은 삭제 대상이 아닌데, vm-prod VM 삭제해줘",
+		"삭제 대상이 전혀 아닌 vm-prod VM 삭제해줘",
+		"삭제 대상이 절대 아닌 vm-prod VM 삭제해줘",
+		"삭제 대상이 분명히 아닌 vm-prod VM 삭제해줘",
+		"삭제 대상이 전혀 아닌데, vm-prod VM 삭제해줘",
+	)
+	for _, prompt := range blockedDeleteOnly {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-bad-del", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE vm-prod", prompt)
+		}
+	}
+	for _, prompt := range append(append([]string{}, blockedDeleteAndCreate...),
+		"삭제 목록에서 vm-prod VM을 추가로 제거해줘",
+		"수정 목록에서 추가로 vm-prod VM을 삭제해줘",
+		"vm-prod VM은 삭제 목록에서 추가로 제외해줘",
+		"삭제 목록에서 vm-prod VM을 추가적으로 제거해줘",
+		"추가로 vm-prod VM은 삭제 목록에서 제외해줘",
+		"삭제 목록에서 vm-prod VM을 생성해줘",
+		"삭제 목록에서 배포용 vm-prod VM을 제거해줘",
+		"삭제 대상이 아닌데, vm-prod VM 삭제해줘",
+		"삭제 대상이 아니고, vm-prod VM 삭제해줘",
+		"삭제 목록에서 제외하고, vm-prod VM 삭제해줘",
+		"삭제 대상이 아닌 것 같은데, vm-prod VM 삭제해줘",
+		"vm-prod VM 삭제해줘, 삭제 대상이 아닌데",
+		"vm-prod VM은 삭제 대상이 아닌데, vm-prod VM 삭제해줘",
+		"삭제 대상이 전혀 아닌 vm-prod VM 삭제해줘",
+		"삭제 대상이 절대 아닌 vm-prod VM 삭제해줘",
+		"삭제 대상이 분명히 아닌 vm-prod VM 삭제해줘",
+		"삭제 대상이 전혀 아닌데, vm-prod VM 삭제해줘",
+	) {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-bad-cre", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "vm-prod", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject CREATE vm-prod", prompt)
+		}
+	}
+
+	deleteWeb01Cases := []struct {
+		prompt    string
+		badTarget string
+	}{
+		{"vm-prod VM을 삭제 목록에서 빼지 말고 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록에서 제외하지 않고 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록에서 제외 안 하고 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록에서 지우지 말고 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록에 남겨두고 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록엔 넣지 말고 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM은 삭제 목록엔 남겨두고 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록엔 추가하고 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM은 삭제 대상이 아닌데 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod는 삭제 목록에서 빼고 web-01만 삭제해줘", "vm-prod"},
+		{"vm-prod는 삭제 목록에서 지우고 web-01만 삭제해줘", "vm-prod"},
+		{"vm-prod는 삭제 목록에서 제거하고 web-01만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록에서 빼고 주요 서비스용 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록에서 지우고 주요 서비스용 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록에서 지워 주고 주요 서비스용 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록에서 지워 주고 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록에서 빼고 시스템 web-01 VM만 삭제해줘", "vm-prod"},
+		{"web-01 VM만 삭제해줘, vm-prod VM을 삭제 목록에서 좀 빼줘", "vm-prod"},
+		{"web-01 VM만 삭제해줘, vm-prod VM은 삭제 목록에서 지워줘", "vm-prod"},
+		{"삭제 대상에서 web-01 VM만 삭제해줘", "vm-prod"},
+		{"삭제 후보 중에서 web-01 VM만 삭제해줘", "vm-prod"},
+		{"web-01 VM만 삭제 대상에서 삭제해줘", "vm-prod"},
+		{"삭제 대상에서 빼어난 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM은 삭제 목록에서 추가로 제외하고 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록에서 추가로 빼지 말고 web-01 VM만 삭제해줘", "vm-prod"},
+		{"삭제 대상에서 추가로 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM은 삭제 대상이 아닌데, web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록에서 빼고, web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM은 삭제 대상이 전혀 아닌데, web-01 VM만 삭제해줘", "vm-prod"},
+		{"삭제 대상이 web-01 VM이고 db-01 VM은 아니야. web-01 VM 삭제해줘", "vm-prod"},
+		{"Delete vm web-01 instead of deleting vm db-01", "db-01"},
+	}
+	for _, tc := range deleteWeb01Cases {
+		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-bad-single", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: tc.badTarget},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE %s", tc.prompt, tc.badTarget)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-bad-mix-1", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: tc.badTarget},
+			{OperationID: "op-bad-mix-2", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "web-01"},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject mixed [DELETE %s, DELETE web-01]", tc.prompt, tc.badTarget)
+		}
+		validated, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-ok-web", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "web-01"},
+		})
+		if err != nil || len(validated) != 1 || validated[0].Action != ActionDelete || validated[0].TargetName != "web-01" {
+			t.Fatalf("%q: expected ValidateDecisionOutput to accept DELETE web-01, got %+v err=%v", tc.prompt, validated, err)
+		}
+	}
+
+	crossCreateRemove := "web-02 VM은 생성 목록에서 제거하고 vm-prod VM만 삭제해줘"
+	crossInput := CompileInput{Prompt: crossCreateRemove, TenantID: "prod-core", TenantContext: tctx}
+	if _, err := ValidateDecisionOutput(crossInput, []TransactionOperation{
+		{OperationID: "op-bad-cre-web02", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "web-02", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+	}); err == nil {
+		t.Fatalf("%q: expected ValidateDecisionOutput to reject CREATE web-02", crossCreateRemove)
+	}
+	if _, err := ValidateDecisionOutput(crossInput, []TransactionOperation{
+		{OperationID: "op-bad-mix-cre", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "web-02", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+		{OperationID: "op-bad-mix-del", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+	}); err == nil {
+		t.Fatalf("%q: expected ValidateDecisionOutput to reject mixed [CREATE web-02, DELETE vm-prod]", crossCreateRemove)
+	}
+	for _, prompt := range []string{
+		crossCreateRemove,
+		"생성 목록에서 제외된 vm-prod VM 삭제해줘",
+		"생성 대상이 아닌 vm-prod VM 삭제해줘",
+		"생성 대상이 전혀 아닌 vm-prod VM 삭제해줘",
+		"생성 대상이 분명히 아닌 vm-prod VM 삭제해줘",
+	} {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-bad-cre-prod", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "vm-prod", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject CREATE vm-prod", prompt)
+		}
+		validated, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-ok-prod", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+		})
+		if err != nil || len(validated) != 1 || validated[0].Action != ActionDelete || validated[0].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected ValidateDecisionOutput to accept DELETE vm-prod, got %+v err=%v", prompt, validated, err)
+		}
+	}
+
+	createAdvInput := CompileInput{Prompt: "추가로 web-02 VM을 생성해줘", TenantID: "prod-core", TenantContext: tctx}
+	validatedCreate, errCreate := ValidateDecisionOutput(createAdvInput, []TransactionOperation{
+		{OperationID: "op-ok-cre-web02", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "web-02", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+	})
+	if errCreate != nil || len(validatedCreate) != 1 || validatedCreate[0].Action != ActionCreate || validatedCreate[0].TargetName != "web-02" {
+		t.Fatalf("expected ValidateDecisionOutput to accept CREATE web-02, got %+v err=%v", validatedCreate, errCreate)
+	}
+}

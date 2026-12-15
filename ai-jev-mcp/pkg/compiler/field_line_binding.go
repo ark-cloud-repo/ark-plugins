@@ -291,8 +291,14 @@ func splitBoundClausesMaskedWithContext(prompt string, tctx *TenantContext) ([]s
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s", restoreExplicitWorkloadImagePlaceholders(err.Error(), imgTable))
 	}
+	if hasAmbiguousKOActionMetaClause(joined, tctx) {
+		return nil, nil, fmt.Errorf("ambiguous action-list operation in prompt; specify exact resource target action")
+	}
 	clauses := splitClausesWithContext(joined, tctx)
 	for _, c := range clauses {
+		if hasAmbiguousKOActionMetaClause(c, tctx) {
+			return nil, nil, fmt.Errorf("ambiguous action-list operation in prompt; specify exact resource target action")
+		}
 		if isField, _ := isStandaloneSpecFieldClause(c, tctx); isField {
 			return nil, nil, fmt.Errorf("standalone field clause %q is not bound to a create target", restoreExplicitWorkloadImagePlaceholders(c, imgTable))
 		}
