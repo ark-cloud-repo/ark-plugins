@@ -425,6 +425,27 @@ func TestKoreanActionListAndScopeMatrixDeterministic(t *testing.T) {
 		"vm-prod VM은 삭제 대상이 아닌데 vm-prod VM 삭제해줘",
 		"삭제 대상이 아닌데 vm-prod VM 삭제해줘",
 		"vm-prod VM은 삭제 대상이 아닙니다",
+		"삭제 목록에서 vm-prod VM을 추가로 제거해줘",
+		"수정 목록에서 추가로 vm-prod VM을 삭제해줘",
+		"vm-prod VM은 삭제 목록에서 추가로 제외해줘",
+		"삭제 목록에서 vm-prod VM을 추가적으로 제거해줘",
+		"vm-prod VM을 삭제 목록에 추가로 넣지 마",
+		"vm-prod VM을 삭제 목록에 추가로 추가해줘",
+		"추가로 vm-prod VM은 삭제 목록에서 제외해줘",
+		"삭제 목록에서 vm-prod VM을 생성해줘",
+		"삭제 목록에서 배포용 vm-prod VM을 제거해줘",
+		"삭제 대상이 아닌데, vm-prod VM 삭제해줘",
+		"삭제 대상이 아니고, vm-prod VM 삭제해줘",
+		"삭제 목록에서 제외하고, vm-prod VM 삭제해줘",
+		"삭제 대상이 아닌 것 같은데, vm-prod VM 삭제해줘",
+		"vm-prod VM 삭제해줘, 삭제 대상이 아닌데",
+		"vm-prod VM은 삭제 대상이 아닌데, vm-prod VM 삭제해줘",
+		"삭제 대상이 전혀 아닌 vm-prod VM 삭제해줘",
+		"삭제 대상이 절대 아닌 vm-prod VM 삭제해줘",
+		"삭제 대상이 분명히 아닌 vm-prod VM 삭제해줘",
+		"삭제 대상이 전혀 아닌데, vm-prod VM 삭제해줘",
+		"vm-prod VM은 삭제 대상이 전혀 아니야",
+		"vm-prod VM은 삭제 대상이 분명히 아닙니다",
 	}
 	for _, prompt := range blockedStandalone {
 		tx, err := CompileDeterministicWithContext(CompileInput{
@@ -461,6 +482,13 @@ func TestKoreanActionListAndScopeMatrixDeterministic(t *testing.T) {
 		"삭제 후보 중에서 web-01 VM만 삭제해줘",
 		"web-01 VM만 삭제 대상에서 삭제해줘",
 		"삭제 대상에서 빼어난 web-01 VM만 삭제해줘",
+		"vm-prod VM은 삭제 목록에서 추가로 제외하고 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제 목록에서 추가로 빼지 말고 web-01 VM만 삭제해줘",
+		"삭제 대상에서 추가로 web-01 VM만 삭제해줘",
+		"vm-prod VM은 삭제 대상이 아닌데, web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제 목록에서 빼고, web-01 VM만 삭제해줘",
+		"vm-prod VM은 삭제 대상이 전혀 아닌데, web-01 VM만 삭제해줘",
+		"삭제 대상이 web-01 VM이고 db-01 VM은 아니야. web-01 VM 삭제해줘",
 		"Delete vm web-01 instead of deleting vm db-01",
 	}
 	for _, prompt := range deleteWeb01Cases {
@@ -478,6 +506,8 @@ func TestKoreanActionListAndScopeMatrixDeterministic(t *testing.T) {
 		"web-02 VM은 생성 목록에서 제거하고 vm-prod VM만 삭제해줘",
 		"생성 목록에서 제외된 vm-prod VM 삭제해줘",
 		"생성 대상이 아닌 vm-prod VM 삭제해줘",
+		"생성 대상이 전혀 아닌 vm-prod VM 삭제해줘",
+		"생성 대상이 분명히 아닌 vm-prod VM 삭제해줘",
 	}
 	for _, prompt := range crossActionCases {
 		tx, err := CompileDeterministicWithContext(CompileInput{
@@ -488,5 +518,14 @@ func TestKoreanActionListAndScopeMatrixDeterministic(t *testing.T) {
 		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].Action != ActionDelete || tx.Operations[0].TargetName != "vm-prod" {
 			t.Fatalf("%q: expected ONLY DELETE vm-prod, got ops=%+v err=%v", prompt, tx.Operations, err)
 		}
+	}
+
+	txCreateAdv, errCreateAdv := CompileDeterministicWithContext(CompileInput{
+		Prompt:        "추가로 web-02 VM을 생성해줘",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, "test")
+	if errCreateAdv != nil || len(txCreateAdv.Operations) != 1 || txCreateAdv.Operations[0].Action != ActionCreate || txCreateAdv.Operations[0].TargetName != "web-02" {
+		t.Fatalf("expected ONLY CREATE web-02, got ops=%+v err=%v", txCreateAdv.Operations, errCreateAdv)
 	}
 }

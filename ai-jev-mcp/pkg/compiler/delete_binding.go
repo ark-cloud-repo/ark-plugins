@@ -281,7 +281,8 @@ func stripTrailingSubordinateNegatedOrKeep(clause string, tctx *TenantContext) s
 				if head != "" && tail != "" &&
 					hasExplicitActionKeywordWithContext(head, tctx) &&
 					!isClauseNegatedOrProtective(head, tctx) &&
-					isClauseNegatedOrProtective(tail, tctx) {
+					isClauseNegatedOrProtective(tail, tctx) &&
+					!hasSubjectlessSameActionMetaConflict(tail, head, tctx) {
 					cur = head
 					break
 				}

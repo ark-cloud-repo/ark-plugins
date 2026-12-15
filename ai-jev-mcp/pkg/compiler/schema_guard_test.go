@@ -3291,6 +3291,10 @@ func TestKoreanActionListAndScopeMatrixSchemaGuard(t *testing.T) {
 		"vm-prod VM을 삭제 목록 안엔 넣지 마",
 		"vm-prod VM은 삭제 목록엔 표시돼 있어",
 		"vm-prod VM은 삭제 대상이 아닙니다",
+		"vm-prod VM을 삭제 목록에 추가로 넣지 마",
+		"vm-prod VM을 삭제 목록에 추가로 추가해줘",
+		"vm-prod VM은 삭제 대상이 전혀 아니야",
+		"vm-prod VM은 삭제 대상이 분명히 아닙니다",
 	}
 	blockedDeleteOnly := append(append([]string{}, blockedDeleteAndCreate...),
 		"vm-prod VM은 삭제 목록에서 지워줘",
@@ -3305,12 +3309,29 @@ func TestKoreanActionListAndScopeMatrixSchemaGuard(t *testing.T) {
 		"삭제 목록에서 vm-prod VM을 삭제해줘",
 		"생성 목록에서 vm-prod VM을 삭제해줘",
 		"수정 목록에서 vm-prod VM을 삭제해줘",
+		"수정 목록에서 추가로 vm-prod VM을 삭제해줘",
 		"vm-prod VM을 배포 목록에서 삭제해줘",
 		"vm-prod VM은 삭제 대상에서 제거해줘",
 		"생성 대상에서 vm-prod VM을 삭제해줘",
 		"삭제 대상이 아닌 vm-prod VM 삭제해줘",
 		"vm-prod VM은 삭제 대상이 아닌데 vm-prod VM 삭제해줘",
 		"삭제 대상이 아닌데 vm-prod VM 삭제해줘",
+		"삭제 목록에서 vm-prod VM을 추가로 제거해줘",
+		"vm-prod VM은 삭제 목록에서 추가로 제외해줘",
+		"삭제 목록에서 vm-prod VM을 추가적으로 제거해줘",
+		"추가로 vm-prod VM은 삭제 목록에서 제외해줘",
+		"삭제 목록에서 vm-prod VM을 생성해줘",
+		"삭제 목록에서 배포용 vm-prod VM을 제거해줘",
+		"삭제 대상이 아닌데, vm-prod VM 삭제해줘",
+		"삭제 대상이 아니고, vm-prod VM 삭제해줘",
+		"삭제 목록에서 제외하고, vm-prod VM 삭제해줘",
+		"삭제 대상이 아닌 것 같은데, vm-prod VM 삭제해줘",
+		"vm-prod VM 삭제해줘, 삭제 대상이 아닌데",
+		"vm-prod VM은 삭제 대상이 아닌데, vm-prod VM 삭제해줘",
+		"삭제 대상이 전혀 아닌 vm-prod VM 삭제해줘",
+		"삭제 대상이 절대 아닌 vm-prod VM 삭제해줘",
+		"삭제 대상이 분명히 아닌 vm-prod VM 삭제해줘",
+		"삭제 대상이 전혀 아닌데, vm-prod VM 삭제해줘",
 	)
 	for _, prompt := range blockedDeleteOnly {
 		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
@@ -3320,7 +3341,25 @@ func TestKoreanActionListAndScopeMatrixSchemaGuard(t *testing.T) {
 			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE vm-prod", prompt)
 		}
 	}
-	for _, prompt := range blockedDeleteAndCreate {
+	for _, prompt := range append(append([]string{}, blockedDeleteAndCreate...),
+		"삭제 목록에서 vm-prod VM을 추가로 제거해줘",
+		"수정 목록에서 추가로 vm-prod VM을 삭제해줘",
+		"vm-prod VM은 삭제 목록에서 추가로 제외해줘",
+		"삭제 목록에서 vm-prod VM을 추가적으로 제거해줘",
+		"추가로 vm-prod VM은 삭제 목록에서 제외해줘",
+		"삭제 목록에서 vm-prod VM을 생성해줘",
+		"삭제 목록에서 배포용 vm-prod VM을 제거해줘",
+		"삭제 대상이 아닌데, vm-prod VM 삭제해줘",
+		"삭제 대상이 아니고, vm-prod VM 삭제해줘",
+		"삭제 목록에서 제외하고, vm-prod VM 삭제해줘",
+		"삭제 대상이 아닌 것 같은데, vm-prod VM 삭제해줘",
+		"vm-prod VM 삭제해줘, 삭제 대상이 아닌데",
+		"vm-prod VM은 삭제 대상이 아닌데, vm-prod VM 삭제해줘",
+		"삭제 대상이 전혀 아닌 vm-prod VM 삭제해줘",
+		"삭제 대상이 절대 아닌 vm-prod VM 삭제해줘",
+		"삭제 대상이 분명히 아닌 vm-prod VM 삭제해줘",
+		"삭제 대상이 전혀 아닌데, vm-prod VM 삭제해줘",
+	) {
 		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
 		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
 			{OperationID: "op-bad-cre", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "vm-prod", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
@@ -3356,6 +3395,13 @@ func TestKoreanActionListAndScopeMatrixSchemaGuard(t *testing.T) {
 		{"삭제 후보 중에서 web-01 VM만 삭제해줘", "vm-prod"},
 		{"web-01 VM만 삭제 대상에서 삭제해줘", "vm-prod"},
 		{"삭제 대상에서 빼어난 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM은 삭제 목록에서 추가로 제외하고 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록에서 추가로 빼지 말고 web-01 VM만 삭제해줘", "vm-prod"},
+		{"삭제 대상에서 추가로 web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM은 삭제 대상이 아닌데, web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM을 삭제 목록에서 빼고, web-01 VM만 삭제해줘", "vm-prod"},
+		{"vm-prod VM은 삭제 대상이 전혀 아닌데, web-01 VM만 삭제해줘", "vm-prod"},
+		{"삭제 대상이 web-01 VM이고 db-01 VM은 아니야. web-01 VM 삭제해줘", "vm-prod"},
 		{"Delete vm web-01 instead of deleting vm db-01", "db-01"},
 	}
 	for _, tc := range deleteWeb01Cases {
@@ -3396,6 +3442,8 @@ func TestKoreanActionListAndScopeMatrixSchemaGuard(t *testing.T) {
 		crossCreateRemove,
 		"생성 목록에서 제외된 vm-prod VM 삭제해줘",
 		"생성 대상이 아닌 vm-prod VM 삭제해줘",
+		"생성 대상이 전혀 아닌 vm-prod VM 삭제해줘",
+		"생성 대상이 분명히 아닌 vm-prod VM 삭제해줘",
 	} {
 		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
 		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
@@ -3409,5 +3457,13 @@ func TestKoreanActionListAndScopeMatrixSchemaGuard(t *testing.T) {
 		if err != nil || len(validated) != 1 || validated[0].Action != ActionDelete || validated[0].TargetName != "vm-prod" {
 			t.Fatalf("%q: expected ValidateDecisionOutput to accept DELETE vm-prod, got %+v err=%v", prompt, validated, err)
 		}
+	}
+
+	createAdvInput := CompileInput{Prompt: "추가로 web-02 VM을 생성해줘", TenantID: "prod-core", TenantContext: tctx}
+	validatedCreate, errCreate := ValidateDecisionOutput(createAdvInput, []TransactionOperation{
+		{OperationID: "op-ok-cre-web02", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "web-02", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+	})
+	if errCreate != nil || len(validatedCreate) != 1 || validatedCreate[0].Action != ActionCreate || validatedCreate[0].TargetName != "web-02" {
+		t.Fatalf("expected ValidateDecisionOutput to accept CREATE web-02, got %+v err=%v", validatedCreate, errCreate)
 	}
 }

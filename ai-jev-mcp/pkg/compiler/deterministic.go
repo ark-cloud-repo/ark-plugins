@@ -66,6 +66,11 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 	rawOps := make([]TransactionOperation, 0, len(clauses))
 	nextOpIndex := 1
 	for _, clause := range clauses {
+		if reKOActionMetaNP.MatchString(clause) &&
+			!hasExplicitActionKeywordWithContext(clause, input.TenantContext) &&
+			!hasPositiveCreateIntent(clause, clause, input.TenantContext) {
+			continue
+		}
 		clauseOps, err := compileClauseOpsWithImageTable(
 			nextOpIndex,
 			clause,
@@ -80,6 +85,9 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 		}
 		rawOps = append(rawOps, clauseOps...)
 		nextOpIndex += len(clauseOps)
+	}
+	if len(rawOps) == 0 {
+		return TransactionRequest{}, fmt.Errorf("prompt contains no affirmative infrastructure operation")
 	}
 
 	ops, err := ValidateDecisionOutput(input, rawOps)
@@ -189,7 +197,6 @@ func workloadPrimarySubnetID(wl *WorkloadContext) string {
 	}
 	return ""
 }
-
 
 func maskOtherWorkloadNICSpans(cleaned string, others []string) string {
 	cur := cleaned
@@ -401,7 +408,6 @@ func resolveVPCRefOrDefault(tctx *TenantContext, refs *batchRefs, vpcRef string)
 	}
 	return defaultVPCID(tctx), nil
 }
-
 
 func pickClauseIP(clause string) string {
 	withoutCIDR := reCIDR.ReplaceAllString(clause, "")

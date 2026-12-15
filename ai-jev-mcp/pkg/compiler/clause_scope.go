@@ -784,24 +784,80 @@ func hasCompoundLatinToken(s string) bool {
 	return false
 }
 
-func hasSubjectlessSameActionMetaConflict(left, right, metaAction string, tctx *TenantContext) bool {
-	trimmedLeft := strings.TrimSpace(left)
-	if segmentMentionsExplicitResourceID(trimmedLeft, tctx) || (tctx == nil && hasCompoundLatinToken(trimmedLeft)) {
+func isSubjectlessSegment(seg string, tctx *TenantContext) bool {
+	trimmed := strings.TrimSpace(seg)
+	return trimmed != "" && !segmentMentionsExplicitResourceID(trimmed, tctx) && !(tctx == nil && hasCompoundLatinToken(trimmed))
+}
+
+func firstNonRecursiveRightClause(right string, tctx *TenantContext) string {
+	trimmed := strings.TrimSpace(right)
+	if trimmed == "" {
+		return ""
+	}
+	depths := computeDelimiterDepths(trimmed)
+	cut := len(trimmed)
+	for i := 0; i < len(trimmed); i++ {
+		if depths[i] > 0 {
+			continue
+		}
+		c := trimmed[i]
+		if c == '\n' || c == ';' {
+			cut = i
+			break
+		}
+		if c == '.' && i+1 < len(trimmed) && (trimmed[i+1] == ' ' || trimmed[i+1] == '\t') {
+			cut = i
+			break
+		}
+		if c == ',' && hasActionOrProtectiveCue(strings.TrimSpace(trimmed[:i]), tctx) {
+			cut = i
+			break
+		}
+	}
+	for _, re := range []*regexp.Regexp{reHardClauseSplit, reAndOrThenWhile, reKoreanDaesin, reStandaloneInstead} {
+		for _, m := range re.FindAllStringIndex(trimmed[:cut], -1) {
+			if m[0] < len(depths) && depths[m[0]] > 0 {
+				continue
+			}
+			if re == reStandaloneInstead && reOfPrefix.MatchString(trimmed[m[1]:]) {
+				continue
+			}
+			if m[0] < cut {
+				cut = m[0]
+			}
+			break
+		}
+	}
+	return strings.TrimSpace(trimmed[:cut])
+}
+
+func hasSubjectlessSameActionMetaConflictForAction(left, right, metaAction string, tctx *TenantContext) bool {
+	if !isSubjectlessSegment(left, tctx) {
 		return false
 	}
-	firstSeg := leadingHardClauseSegment(right, tctx)
-	if firstSeg == "" {
+	firstRight := firstNonRecursiveRightClause(right, tctx)
+	if firstRight == "" {
 		return false
 	}
-	subs := splitCommaIfActionClausesWithContext(firstSeg, tctx)
-	if len(subs) == 0 {
-		return false
-	}
-	aff, ok := sanitizeAffirmativeClause(subs[0], tctx)
+	aff, ok := sanitizeAffirmativeClause(firstRight, tctx)
 	if !ok {
 		return false
 	}
 	return metaAction == "" || detectActionWithContext(aff, tctx) == metaAction
+}
+
+func hasSubjectlessSameActionMetaConflict(left, right string, tctx *TenantContext) bool {
+	if !isSubjectlessSegment(left, tctx) || !isClauseNegatedOrProtective(left, tctx) {
+		return false
+	}
+	for _, sp := range findKOActionMetaSpans(left, tctx) {
+		if sp.Kind == koMetaSpanExclusion || sp.Kind == koMetaSpanRetention {
+			if hasSubjectlessSameActionMetaConflictForAction(left, right, sp.Action, tctx) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func splitKoreanProtectiveOutsideDelimitersWithContext(cur string, tctx *TenantContext) string {
@@ -884,7 +940,7 @@ func splitKoreanProtectiveOutsideDelimitersWithContext(cur string, tctx *TenantC
 		if right == "" || !hasLeadingAffirmativeContinuation(right, tctx) {
 			continue
 		}
-		if c.fromMeta && hasSubjectlessSameActionMetaConflict(cur[last:c.leftEnd], right, c.metaAction, tctx) {
+		if c.fromMeta && hasSubjectlessSameActionMetaConflictForAction(cur[last:c.leftEnd], right, c.metaAction, tctx) {
 			continue
 		}
 		b.WriteString(cur[last:c.leftEnd])
@@ -1005,6 +1061,9 @@ func canSplitActionCoordination(left, right string, tctx *TenantContext) bool {
 		return false
 	}
 	if !hasOpenEnglishNegationScope(right, tctx) && hasDisjunctiveActionList(right, tctx) {
+		return false
+	}
+	if hasSubjectlessSameActionMetaConflict(left, right, tctx) {
 		return false
 	}
 	return true
@@ -1257,7 +1316,7 @@ func maskNamedAndContextResourceNouns(text string, tctx *TenantContext) string {
 func rawActionScanText(segment string, tctx *TenantContext) string {
 	cleaned := stripReferenceWorkloadPhrases(segment)
 	masked := maskNamedAndContextResourceNouns(cleaned, tctx)
-	return strings.ToLower(masked)
+	return strings.ToLower(maskNonActionKOAdverbs(masked))
 }
 
 func actionScanText(segment string, tctx *TenantContext) string {
