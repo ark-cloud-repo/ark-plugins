@@ -140,6 +140,145 @@ func hasEnglishProhibitionTail(tail string) bool {
 		containsAnyWholeWord(tail, "prohibited", "forbidden", "disallowed")
 }
 
+func hasUnresolvedEnglishNegation(scan string) bool {
+	return containsAny(scan, "do not", "does not", "did not", "must not", "should not", "will not", "would not", "could not", "may not", "might not", "refrain from", "stop from", "prevent from", "under no circumstances", "on no account", "in no case") ||
+		containsAnyWholeWord(scan, "don't", "doesn't", "didn't", "dont", "cannot", "can't", "cant", "mustn't", "shouldn't", "won't", "wont", "wouldn't", "couldn't", "never", "forbid", "forbidding", "prohibit", "prohibiting", "disallow", "refrain", "avoid", "avoiding", "prevent", "preventing")
+}
+
+func isENActionNounHomonym(word string) bool {
+	switch word {
+	case "issue", "issues", "request", "requests", "boot", "boots",
+		"change", "update", "patch", "release", "drop", "scale", "move", "touch", "make":
+		return true
+	default:
+		return false
+	}
+}
+
+func isENNounIntroPrep(tok string) bool {
+	switch tok {
+	case "for", "per", "on", "at", "in", "of", "after", "before", "during",
+		"about", "regarding", "concerning", "following", "under", "over",
+		"through", "via", "by", "despite", "with":
+		return true
+	default:
+		return false
+	}
+}
+
+func isENVerbAuxOrBarrier(tok string) bool {
+	switch tok {
+	case "be", "been", "being", "is", "are", "was", "were",
+		"have", "has", "had", "do", "does", "did",
+		"not", "never", "don't", "doesn't", "didn't", "dont",
+		"cannot", "can't", "cant", "mustn't", "shouldn't", "won't", "wont", "wouldn't", "couldn't",
+		"must", "should", "will", "would", "could", "may", "might", "can",
+		"avoid", "skip", "stop", "cease", "prevent", "forbid", "prohibit", "disallow",
+		"without", "instead", "rather", "nor", "neither", "and", "or", "but", "then", "please":
+		return true
+	default:
+		return false
+	}
+}
+
+func isENDeterminer(tok string) bool {
+	switch tok {
+	case "a", "an", "the", "this", "that", "these", "those",
+		"my", "our", "your", "his", "her", "its", "their",
+		"any", "some", "each", "every", "another", "such", "same", "one":
+		return true
+	default:
+		return false
+	}
+}
+
+func isENActionVerbNounUse(scan string, start, end int) bool {
+	word := strings.TrimSpace(scan[start:end])
+	if word == "" || strings.HasSuffix(word, "ing") || strings.Contains(word, " ") {
+		return false
+	}
+	nounHomonym := isENActionNounHomonym(word)
+	if !nounHomonym && !strings.HasSuffix(word, "ed") {
+		return false
+	}
+	cut := strings.LastIndexAny(scan[:start], ",;:([{\"`\n.!?")
+	localBefore := scan[:start]
+	if cut >= 0 {
+		localBefore = scan[cut+1 : start]
+	}
+	localBefore = strings.TrimSpace(localBefore)
+	if localBefore == "" || hasUnresolvedEnglishNegation(localBefore) {
+		return false
+	}
+	fields := strings.Fields(localBefore)
+	if len(fields) == 0 {
+		return false
+	}
+	last := strings.Trim(fields[len(fields)-1], "'\"")
+	if isENVerbAuxOrBarrier(last) || last == "to" {
+		return false
+	}
+	limit := len(fields)
+	if limit > 4 {
+		limit = 4
+	}
+	for step := 1; step <= limit; step++ {
+		idx := len(fields) - step
+		rawTok := fields[idx]
+		tok := strings.Trim(rawTok, "'\"")
+		if isENVerbAuxOrBarrier(tok) {
+			return false
+		}
+		if isENDeterminer(tok) || strings.HasSuffix(rawTok, "'s") || (len(rawTok) > 2 && strings.HasSuffix(rawTok, "s'")) {
+			return true
+		}
+		if tok == "no" && nounHomonym && idx > 0 && isENNounIntroPrep(strings.Trim(fields[idx-1], "'\"")) {
+			return true
+		}
+		if nounHomonym && step <= 3 && isENNounIntroPrep(tok) {
+			return true
+		}
+		if nounHomonym && step <= 3 && tok == "to" && idx > 0 {
+			prev := strings.Trim(fields[idx-1], "'\"")
+			if prev == "due" || prev == "prior" || prev == "related" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasNegatedEnglishActionVerb(scan string) bool {
+	for _, loc := range reENActionOrTouchVerb.FindAllStringIndex(scan, -1) {
+		if isENActionVerbNounUse(scan, loc[0], loc[1]) {
+			continue
+		}
+		return hasEnglishNegationPrefix(scan[:loc[0]])
+	}
+	return false
+}
+
+func hasAnyActionableENVerb(scan string) bool {
+	for _, loc := range reENActionOrTouchVerb.FindAllStringIndex(scan, -1) {
+		if !isENActionVerbNounUse(scan, loc[0], loc[1]) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasEnglishActionProhibitionTail(scan string) bool {
+	allLocs := reENActionOrTouchVerb.FindAllStringIndex(scan, -1)
+	for i := len(allLocs) - 1; i >= 0; i-- {
+		loc := allLocs[i]
+		if isENActionVerbNounUse(scan, loc[0], loc[1]) {
+			continue
+		}
+		return hasEnglishProhibitionTail(scan[loc[1]:])
+	}
+	return false
+}
+
 func hasOpenEnglishNegationScope(segment string, tctx *TenantContext) bool {
 	normalized := strings.ReplaceAll(strings.TrimSpace(segment), "’", "'")
 	if normalized == "" {
@@ -149,10 +288,8 @@ func hasOpenEnglishNegationScope(segment string, tctx *TenantContext) bool {
 	if reColonProhibitionIntro.MatchString(scan) {
 		return true
 	}
-	if loc := reENActionOrTouchVerb.FindStringIndex(scan); len(loc) == 2 {
-		if hasEnglishNegationPrefix(scan[:loc[0]]) {
-			return true
-		}
+	if hasNegatedEnglishActionVerb(scan) {
+		return true
 	}
 	if containsAny(scan, "hands off") {
 		return true
@@ -184,8 +321,7 @@ func hasTrailingClauseFinalProhibition(segment string, tctx *TenantContext) bool
 	if hasProtectiveKOActionMetaSpan(normalized, tctx) {
 		return true
 	}
-	allLocs := reENActionOrTouchVerb.FindAllStringIndex(scan, -1)
-	if len(allLocs) > 0 && hasEnglishProhibitionTail(scan[allLocs[len(allLocs)-1][1]:]) {
+	if hasEnglishActionProhibitionTail(scan) {
 		return true
 	}
 	return false
@@ -214,18 +350,16 @@ func isClauseNegatedOrProtective(clause string, tctx *TenantContext) bool {
 	if hasProtectiveKOActionMetaSpan(normalized, tctx) {
 		return true
 	}
-	if allLocs := reENActionOrTouchVerb.FindAllStringIndex(scan, -1); len(allLocs) > 0 {
-		if hasEnglishNegationPrefix(scan[:allLocs[0][0]]) {
-			return true
-		}
-		if hasEnglishProhibitionTail(scan[allLocs[len(allLocs)-1][1]:]) {
-			return true
-		}
+	if hasNegatedEnglishActionVerb(scan) || hasEnglishActionProhibitionTail(scan) {
+		return true
 	}
 	if !hasExplicitActionKeywordWithContext(normalized, tctx) {
 		if containsAny(scan, "hands off") ||
 			containsAnyWholeWord(scan, "keep", "keeping", "preserve", "preserving", "retain", "retaining", "protect", "protecting", "leave", "leaving", "untouched", "touch", "hands") ||
 			containsAny(scan, "유지", "보존", "남기", "남겨", "놔두", "그대로", "보호", "제외", "건드리지", "금지", "불가") {
+			return true
+		}
+		if hasUnresolvedEnglishNegation(scan) || hasEnglishProhibitionTail(scan) || (!hasAnyActionableENVerb(scan) && containsAnyWholeWord(scan, "not", "neither", "nor")) {
 			return true
 		}
 	}

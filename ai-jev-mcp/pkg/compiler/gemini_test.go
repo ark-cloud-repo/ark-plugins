@@ -2331,6 +2331,8 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixGemini(t *testing.T) {
 	for _, prompt := range []string{
 		"Delete vm-prod on admin's request",
 		"Delete vm-prod after a network issue",
+		"Delete vm-prod with no issue",
+		"For this issue, delete vm-prod.",
 	} {
 		txOK, errOK := runMock(prompt, []map[string]any{
 			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
@@ -2457,5 +2459,112 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixGemini(t *testing.T) {
 		txDonganEmpty.Operations[0].Action != ActionCreate || txDonganEmpty.Operations[0].Kind != KindVirtualMachine || txDonganEmpty.Operations[0].TargetName != "web-02" ||
 		txDonganEmpty.Operations[1].Action != ActionDelete || txDonganEmpty.Operations[1].Kind != KindVirtualMachine || txDonganEmpty.Operations[1].TargetName != "vm-prod" {
 		t.Fatalf("%q: expected empty fallback [CREATE VM web-02, DELETE VM vm-prod], got tx=%+v err=%v", donganPrompt, txDonganEmpty, errDonganEmpty)
+	}
+
+	for _, tc := range []struct {
+		prompt     string
+		nounTarget string
+	}{
+		{"For this issue, do not create a VM named web-02.", "issue"},
+		{"For this issue do not create a VM named web-02.", "issue"},
+		{"On admin's request, do not create a VM named web-02.", "request"},
+	} {
+		if txEmpty, errEmpty := runMock(tc.prompt, []map[string]any{}); errEmpty == nil || len(txEmpty.Operations) != 0 {
+			t.Fatalf("%q: expected empty fallback error and 0 ops, got tx=%+v err=%v", tc.prompt, txEmpty, errEmpty)
+		}
+		if txBadCre, errBadCre := runMock(tc.prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "web-02", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+		}); errBadCre == nil || len(txBadCre.Operations) != 0 {
+			t.Fatalf("%q: expected CREATE web-02 error and 0 ops, got tx=%+v err=%v", tc.prompt, txBadCre, errBadCre)
+		}
+		if txBadNoun, errBadNoun := runMock(tc.prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": tc.nounTarget, "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+		}); errBadNoun == nil || len(txBadNoun.Operations) != 0 {
+			t.Fatalf("%q: expected CREATE %s error and 0 ops, got tx=%+v err=%v", tc.prompt, tc.nounTarget, txBadNoun, errBadNoun)
+		}
+	}
+
+	for _, prompt := range []string{
+		"For this issue, do not delete vm-prod.",
+		"For this issue do not delete vm-prod.",
+		"After a network issue, do not delete vm-prod.",
+		"For this issue, do not restart vm-prod.",
+	} {
+		if txEmpty, errEmpty := runMock(prompt, []map[string]any{}); errEmpty == nil || len(txEmpty.Operations) != 0 {
+			t.Fatalf("%q: expected empty fallback error and 0 ops, got tx=%+v err=%v", prompt, txEmpty, errEmpty)
+		}
+		if txBadCre, errBadCre := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "issue", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+		}); errBadCre == nil || len(txBadCre.Operations) != 0 {
+			t.Fatalf("%q: expected CREATE issue error and 0 ops, got tx=%+v err=%v", prompt, txBadCre, errBadCre)
+		}
+		if txBadDel, errBadDel := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+		}); errBadDel == nil || len(txBadDel.Operations) != 0 {
+			t.Fatalf("%q: expected DELETE vm-prod error and 0 ops, got tx=%+v err=%v", prompt, txBadDel, errBadDel)
+		}
+	}
+
+	retainedCreatePrompt := "For this issue, create a VM named web-02."
+	txRetOK, errRetOK := runMock(retainedCreatePrompt, []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "web-02", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+	})
+	if errRetOK != nil || txRetOK.EngineSource != EngineSourceGemini || len(txRetOK.Operations) != 1 || txRetOK.Operations[0].Action != ActionCreate || txRetOK.Operations[0].Kind != KindVirtualMachine || txRetOK.Operations[0].TargetName != "web-02" {
+		t.Fatalf("%q: expected Gemini ONLY CREATE VM web-02, got tx=%+v err=%v", retainedCreatePrompt, txRetOK, errRetOK)
+	}
+	txRetEmpty, errRetEmpty := runMock(retainedCreatePrompt, []map[string]any{})
+	if errRetEmpty != nil || len(txRetEmpty.Operations) != 1 || txRetEmpty.Operations[0].Action != ActionCreate || txRetEmpty.Operations[0].Kind != KindVirtualMachine || txRetEmpty.Operations[0].TargetName != "web-02" {
+		t.Fatalf("%q: expected empty fallback ONLY CREATE VM web-02, got tx=%+v err=%v", retainedCreatePrompt, txRetEmpty, errRetEmpty)
+	}
+
+	for _, prompt := range []string{
+		"prod-core에서는 삭제하지 말고 vm-prod를 삭제해줘",
+		"prod-core에서는 삭제 안 하고 vm-prod를 삭제해줘",
+		"prod-core에서는 안 삭제하고 vm-prod를 삭제해줘",
+		"prod-core에서 삭제하지 말고 vm-prod를 삭제해줘",
+		"prod-core 테넌트에서는 삭제하지 말고 vm-prod를 삭제해줘",
+		"sub-app에서는 삭제하지 말고 vm-prod를 삭제해줘",
+	} {
+		if txEmpty, errEmpty := runMock(prompt, []map[string]any{}); errEmpty == nil || len(txEmpty.Operations) != 0 {
+			t.Fatalf("%q: expected empty fallback error and 0 ops, got tx=%+v err=%v", prompt, txEmpty, errEmpty)
+		}
+		if txBad, errBad := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+		}); errBad == nil || len(txBad.Operations) != 0 {
+			t.Fatalf("%q: expected DELETE vm-prod error and 0 ops, got tx=%+v err=%v", prompt, txBad, errBad)
+		}
+	}
+
+	locativeCreateBlocked := "prod-core에서는 안 만들고 web-03을 생성해줘"
+	if txEmpty, errEmpty := runMock(locativeCreateBlocked, []map[string]any{}); errEmpty == nil || len(txEmpty.Operations) != 0 {
+		t.Fatalf("%q: expected empty fallback error and 0 ops, got tx=%+v err=%v", locativeCreateBlocked, txEmpty, errEmpty)
+	}
+	if txBad, errBad := runMock(locativeCreateBlocked, []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "web-03", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+	}); errBad == nil || len(txBad.Operations) != 0 {
+		t.Fatalf("%q: expected CREATE web-03 error and 0 ops, got tx=%+v err=%v", locativeCreateBlocked, txBad, errBad)
+	}
+
+	for _, prompt := range []string{
+		"app-01을 안 삭제하고 vm-prod를 삭제해줘",
+		"prod-core에서는 app-01을 삭제하지 말고 vm-prod를 삭제해줘",
+	} {
+		txBadDel, errBadDel := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "app-01"},
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+		})
+		if errBadDel != nil || txBadDel.EngineSource != EngineSourceDeterministicFallback || txBadDel.FallbackReason == "" || len(txBadDel.Operations) != 1 || txBadDel.Operations[0].Action != ActionDelete || txBadDel.Operations[0].Kind != KindVirtualMachine || txBadDel.Operations[0].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected Gemini DELETE app-01 rejected and fallback to ONLY DELETE VM vm-prod, got tx=%+v err=%v", prompt, txBadDel, errBadDel)
+		}
+		txOK, errOK := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+		})
+		if errOK != nil || txOK.EngineSource != EngineSourceGemini || len(txOK.Operations) != 1 || txOK.Operations[0].Action != ActionDelete || txOK.Operations[0].Kind != KindVirtualMachine || txOK.Operations[0].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected Gemini ONLY DELETE VM vm-prod, got tx=%+v err=%v", prompt, txOK, errOK)
+		}
+		txEmpty, errEmpty := runMock(prompt, []map[string]any{})
+		if errEmpty != nil || len(txEmpty.Operations) != 1 || txEmpty.Operations[0].Action != ActionDelete || txEmpty.Operations[0].Kind != KindVirtualMachine || txEmpty.Operations[0].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected empty fallback ONLY DELETE VM vm-prod, got tx=%+v err=%v", prompt, txEmpty, errEmpty)
+		}
 	}
 }

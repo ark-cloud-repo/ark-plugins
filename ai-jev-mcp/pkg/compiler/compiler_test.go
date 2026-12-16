@@ -694,6 +694,10 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixDeterministic(t *testin
 		{"Delete vm-prod without issuing fip-2.", "vm-prod"},
 		{"Delete vm-prod on admin's request", "vm-prod"},
 		{"Delete vm-prod after a network issue", "vm-prod"},
+		{"Delete vm-prod with no issue", "vm-prod"},
+		{"For this issue, delete vm-prod.", "vm-prod"},
+		{"app-01을 안 삭제하고 vm-prod를 삭제해줘", "vm-prod"},
+		{"prod-core에서는 app-01을 삭제하지 말고 vm-prod를 삭제해줘", "vm-prod"},
 	}
 	for _, tc := range allowedDeleteOnly {
 		tx, err := CompileDeterministicWithContext(CompileInput{
@@ -714,6 +718,20 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixDeterministic(t *testin
 		"web-02 [안 만들고 vm-prod 삭제]",
 		"web-02 \"안 만들고 vm-prod 삭제\"",
 		"web-02 (안 만들고 vm-prod 삭제)",
+		"For this issue, do not create a VM named web-02.",
+		"For this issue do not create a VM named web-02.",
+		"For this issue, do not delete vm-prod.",
+		"For this issue do not delete vm-prod.",
+		"For this issue, do not restart vm-prod.",
+		"On admin's request, do not create a VM named web-02.",
+		"After a network issue, do not delete vm-prod.",
+		"prod-core에서는 삭제하지 말고 vm-prod를 삭제해줘",
+		"prod-core에서는 삭제 안 하고 vm-prod를 삭제해줘",
+		"prod-core에서는 안 삭제하고 vm-prod를 삭제해줘",
+		"prod-core에서 삭제하지 말고 vm-prod를 삭제해줘",
+		"prod-core 테넌트에서는 삭제하지 말고 vm-prod를 삭제해줘",
+		"sub-app에서는 삭제하지 말고 vm-prod를 삭제해줘",
+		"prod-core에서는 안 만들고 web-03을 생성해줘",
 	}
 	for _, prompt := range failClosedZeroOps {
 		tx, err := CompileDeterministicWithContext(CompileInput{
@@ -746,5 +764,15 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixDeterministic(t *testin
 		txDongan.Operations[0].Action != ActionCreate || txDongan.Operations[0].Kind != KindVirtualMachine || txDongan.Operations[0].TargetName != "web-02" ||
 		txDongan.Operations[1].Action != ActionDelete || txDongan.Operations[1].Kind != KindVirtualMachine || txDongan.Operations[1].TargetName != "vm-prod" {
 		t.Fatalf("%q: expected [CREATE VM web-02, DELETE VM vm-prod], got ops=%+v err=%v", donganPrompt, txDongan.Operations, errDongan)
+	}
+
+	retainedCreatePrompt := "For this issue, create a VM named web-02."
+	txRetainedCreate, errRetainedCreate := CompileDeterministicWithContext(CompileInput{
+		Prompt:        retainedCreatePrompt,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, "test")
+	if errRetainedCreate != nil || len(txRetainedCreate.Operations) != 1 || txRetainedCreate.Operations[0].Action != ActionCreate || txRetainedCreate.Operations[0].Kind != KindVirtualMachine || txRetainedCreate.Operations[0].TargetName != "web-02" {
+		t.Fatalf("%q: expected ONLY CREATE VM web-02, got ops=%+v err=%v", retainedCreatePrompt, txRetainedCreate.Operations, errRetainedCreate)
 	}
 }

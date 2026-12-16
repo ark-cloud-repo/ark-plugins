@@ -59,6 +59,11 @@ var (
 	reKOHanunDaesin                = regexp.MustCompile(`하는$`)
 	reKOConnectiveGo               = regexp.MustCompile(`\p{Hangul}+고$`)
 	reAndOrThenWhile               = regexp.MustCompile(`(?i)\s+(?:then|while)\s+|\s+&&\s+|\s+그리고\s+`)
+	reKOLocativeScopeQualifier     = regexp.MustCompile(`(?i)(?:^|[\s,;(\[{"“'‘` + "`" + `])((?:(?:테넌트|환경|네임스페이스|클러스터|리전|존|서브넷|vpc|subnet)\s+)?([a-z0-9][a-z0-9._-]*)(?:\s*(?:테넌트|환경|네임스페이스|클러스터|리전|존|서브넷|vpc|subnet|내|안))?(?:에서는|에서도|에서만|에서))(?:\s|$|[.,;])`)
+	reKOOwnedResourceKind          = regexp.MustCompile(`(?i)(?:공인\s*ip|플로팅\s*ip|플로팅|floating[\s-]+ip|fip|볼륨|디스크|volume|disk|pvc|storage|nic|인터페이스|interface)`)
+	reKORefusedActionParticleObj   = regexp.MustCompile(`(?i)(?:^|[\s,;(\[{"“'‘` + "`" + `])([a-z0-9][a-z0-9._-]*)(?:을|를|은|는|만|도)\s*(?:\p{Hangul}+\s+){0,2}(?:(?:안|못)\s*)?(?:만들|만드|생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|지우|지워|없애|날리|수정|변경|확장|이동|연결|재배치|건드리|유지|보존|남기|남겨|놔두|그대로|제외|배제|금지|불가)`)
+	reKORefusedActionBareObj       = regexp.MustCompile(`(?i)(?:^|[\s,;(\[{"“'‘` + "`" + `])([a-z0-9][a-z0-9._-]*)\s+(?:(?:지금|바로|즉시|완전히|영구|우선|먼저|다시|절대|절대로|결코|따로|새로|아직|당분간|일단)\s+)*(?:(?:안|못)\s*(?:만들|만드|생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|지우|지워|없애|날리|수정|변경|확장|이동|연결|재배치|건드리)|(?:만들|만드|생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|지우|지워|없애|날리|수정|변경|확장|이동|연결|재배치|건드리)(?:하지\s*(?:말|마|않)|지\s*(?:말|마|않)|고\s*싶|면\s*안|(?:은|는|도|만)?\s*안\s*하|\s*(?:금지|불가|제외|배제))|(?:유지|보존|남기|남겨|놔두|그대로|제외|배제))`)
+	reENRefusedActionObj           = regexp.MustCompile(`(?i)\b(?:delete|deleting|remove|removing|destroy|destroying|drop|dropping|release|releasing|terminate|terminating|purge|purging|create|creating|deploy|deploying|add|adding|launch|launching|provision|provisioning|make|making|allocate|allocating|spin\s+up|spinning\s+up|request|requesting|issue|issuing|boot|booting|update|updating|modify|modifying|change|changing|resize|resizing|scale|scaling|move|moving|touch|touching|keep|keeping|preserve|preserving|retain|retaining|leave|leaving)\s+(?:(?:the|this|that|my|a|an|new|existing|attached|old|unused|orphaned|current|target|specified)\s+)*([a-z0-9][a-z0-9._-]*)\b`)
 )
 
 func normalizePromptText(prompt string) string {
@@ -787,9 +792,60 @@ func hasCompoundLatinToken(s string) bool {
 	return false
 }
 
+func stripKoreanLocativeQualifiers(seg string, tctx *TenantContext) string {
+	matches := reKOLocativeScopeQualifier.FindAllStringSubmatchIndex(seg, -1)
+	if len(matches) == 0 {
+		return seg
+	}
+	var b strings.Builder
+	b.Grow(len(seg))
+	last := 0
+	for _, m := range matches {
+		if len(m) < 6 || m[2] < last {
+			continue
+		}
+		tok := strings.ToLower(strings.TrimSpace(seg[m[4]:m[5]]))
+		if tctx != nil && findWorkloadContext(tctx, tok) != nil && reKOOwnedResourceKind.MatchString(seg[m[3]:]) {
+			continue
+		}
+		b.WriteString(seg[last:m[2]])
+		b.WriteByte(' ')
+		last = m[3]
+	}
+	b.WriteString(seg[last:])
+	return strings.TrimSpace(b.String())
+}
+
+func hasCompoundObjectOfRefusedAction(seg string, tctx *TenantContext) bool {
+	isTenantIDOnly := func(tok string) bool {
+		return tctx != nil && strings.TrimSpace(tctx.TenantID) != "" &&
+			strings.EqualFold(tok, strings.TrimSpace(tctx.TenantID)) &&
+			!isContextKnownResourceName(tok, tctx)
+	}
+	checkCandidate := func(raw string) bool {
+		low := strings.ToLower(strings.TrimSpace(raw))
+		return low != "" && isCompoundIdentifier(low) && !isStopToken(low) && !isSpecToken(low) && !isTenantIDOnly(low)
+	}
+	for _, re := range []*regexp.Regexp{reKORefusedActionParticleObj, reKORefusedActionBareObj, reENRefusedActionObj} {
+		for _, m := range re.FindAllStringSubmatch(seg, -1) {
+			if len(m) >= 2 && checkCandidate(m[1]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func isSubjectlessSegment(seg string, tctx *TenantContext) bool {
 	trimmed := strings.TrimSpace(seg)
-	return trimmed != "" && !segmentMentionsExplicitResourceID(trimmed, tctx) && !hasCompoundLatinToken(trimmed)
+	if trimmed == "" {
+		return false
+	}
+	objSeg := stripKoreanLocativeQualifiers(trimmed, tctx)
+	if objSeg == "" {
+		return true
+	}
+	return !segmentMentionsExplicitResourceID(objSeg, tctx) && !hasCompoundObjectOfRefusedAction(objSeg, tctx)
 }
 
 func firstNonRecursiveRightClause(right string, tctx *TenantContext) string {
