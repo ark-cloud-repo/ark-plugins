@@ -1074,7 +1074,37 @@ func TestENDeleteTargetGrammarAndPossessiveFailClosedClauseScope(t *testing.T) {
 		{"Delete the newly created VM vm-prod's floating IP on VM app-01's nic", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, false},
 		{"Delete the newly created VM vm-prod's floating IP in sub-db", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, false},
 		{"Delete the newly created VM vm-prod's floating IP, not VM vm-prod", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, false},
-		{"Delete the newly created VM vm-prod's floating IP (do not delete floating IP 203.0.113.10)", "vm-prod", "vm-prod", "203.0.113.10", "", "", true, false},
+		{"Delete the newly created VM vm-prod's floating IP (do not delete floating IP 203.0.113.10)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP (do not delete the floating IP)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating IP on VM vm-prod (do not delete the floating IP)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP (keep the floating IP)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating IP on VM vm-prod (keep the floating IP)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP (do not delete it)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating IP on VM vm-prod (do not delete it)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP, do not delete the floating IP", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP, keep the floating IP", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP (FIP 삭제 금지)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating IP on VM vm-prod (FIP 삭제 금지)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP (not on VM vm-prod, do not create a VM)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating IP on VM vm-prod (not on VM vm-prod, do not create a VM)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP (keep it)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating IP on VM vm-prod (keep it)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP (do not create a VM, not on VM vm-prod)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP (not on VM vm-prod do not create a VM)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP (do not create a VM, keep it)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP (삭제 금지)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP (공인 IP 유지)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP, FIP 삭제 금지", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (keep it)'s floating IP", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (203.0.113.11/32)'s floating IP", "vm-prod", "vm-prod", "203.0.113.11", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (203.0.113.10/32)'s floating IP", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (203.0.113.11)'s floating IP", "vm-prod", "vm-prod", "203.0.113.11", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (203.0.113.10)'s floating IP", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (primary/203.0.113.11)'s floating IP", "vm-prod", "vm-prod", "203.0.113.11", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (app-01/primary)'s floating IP", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (2001:db8::1/128)'s floating IP", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating IP on VM vm-prod (203.0.113.11/32)", "vm-prod", "vm-prod", "203.0.113.11", "", "app-01", false, true},
+		{"Delete the newly created floating IP on VM vm-prod (203.0.113.10/32)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
 		{"Delete the newly created VM vm-prod(203.0.113.11)'s floating IP", "vm-prod", "vm-prod", "203.0.113.11", "", "app-01", false, false},
 		{"Delete the newly created VM vm-prod(app-01)'s floating IP", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, false},
 		{"Delete the newly created VM vm-prod(Pod)'s floating IP", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, false},
@@ -1097,6 +1127,12 @@ func TestENDeleteTargetGrammarAndPossessiveFailClosedClauseScope(t *testing.T) {
 				stripped := stripReferenceWorkloadPhrases(stripNegatedParentheticals(tc.prompt, tctx))
 				if boundClean := extractBoundDeleteTargets(stripped, tctx, nil); len(boundClean) != 0 {
 					t.Fatalf("%q (cleaned %q): expected 0 bound delete targets, got %+v", tc.prompt, stripped, boundClean)
+				}
+				if tc.checkFIP != "" && isDeleteTargetConfirmedInPrompt(stripped, KindFloatingIP, tc.checkFIP, map[string]any{"workload_id": tc.checkFIP}, tctx) {
+					t.Fatalf("%q (cleaned %q): must not confirm DELETE FLOATING_IP %s", tc.prompt, stripped, tc.checkFIP)
+				}
+				if tc.extraOwner != "" && isDeleteTargetConfirmedInPrompt(stripped, KindFloatingIP, tc.extraOwner, map[string]any{"workload_id": tc.extraOwner}, tctx) {
+					t.Fatalf("%q (cleaned %q): must not confirm DELETE FLOATING_IP %s", tc.prompt, stripped, tc.extraOwner)
 				}
 			}
 		}
@@ -1152,6 +1188,7 @@ func TestENDeleteTargetGrammarAndPossessiveFailClosedClauseScope(t *testing.T) {
 		{"Delete the newly created Pod pod-edge's floating IP", KindFloatingIP, "pod-edge", KindPod},
 		{"Delete the newly created floating IP on Pod pod-edge", KindFloatingIP, "pod-edge", KindPod},
 		{"Delete the newly created VM vm-prod's floating IP (do not create a VM named web-02).", KindFloatingIP, "vm-prod", KindVirtualMachine},
+		{"Delete the newly created floating IP on VM vm-prod (do not create a VM named web-02).", KindFloatingIP, "vm-prod", KindVirtualMachine},
 		{"Delete the newly created VM vm-prod's floating IP, do not create a VM named web-02.", KindFloatingIP, "vm-prod", KindVirtualMachine},
 		{"Delete the newly created VM vm-prod", KindVirtualMachine, "vm-prod", KindFloatingIP},
 		{"Delete the newly created VM named vm-prod", KindVirtualMachine, "vm-prod", KindFloatingIP},
@@ -1240,6 +1277,42 @@ func TestScanENBoundDeleteTargetsRepeatedAdjunctsLinear(t *testing.T) {
 		if fipBlocked || len(fipMatches) != 1 || fipMatches[0].Kind != KindFloatingIP || fipMatches[0].Target != "vm-prod" {
 			t.Fatalf("reps=%d: expected 1 unblocked FIP match vm-prod, got blocked=%v matches=%+v", reps, fipBlocked, fipMatches)
 		}
+	}
+}
+
+func TestStripNegatedParentheticalsRepeatedLinear(t *testing.T) {
+	tctx := testENDeleteGrammarTenantContext()
+	for _, n := range []int{100, 200, 400, 800} {
+		prompt := "Delete vm-prod " + strings.Repeat("tag ", n) + strings.Repeat("(keep vol-1) ", n)
+		got := stripNegatedParentheticals(prompt, tctx)
+		want := "Delete vm-prod " + strings.Repeat("tag ", n)
+		if strings.Join(strings.Fields(got), " ") != strings.Join(strings.Fields(want), " ") {
+			t.Fatalf("n=%d: unexpected stripped result: %q", n, got)
+		}
+	}
+	keepFIPPrompt := "Delete the newly created VM vm-prod's floating IP (keep it)"
+	if got := stripNegatedParentheticals(keepFIPPrompt, tctx); !strings.Contains(got, "(keep it)") {
+		t.Fatalf("expected (keep it) preserved, got %q", got)
+	}
+	indepFIPPrompt := "Delete the newly created VM vm-prod's floating IP (do not create a VM named web-02)."
+	if got := stripNegatedParentheticals(indepFIPPrompt, tctx); strings.Contains(got, "web-02") {
+		t.Fatalf("expected independent creation instruction stripped, got %q", got)
+	}
+}
+
+func BenchmarkStripNegatedParentheticalsRepeated(b *testing.B) {
+	tctx := testENDeleteGrammarTenantContext()
+	for _, n := range []int{100, 200, 400, 800} {
+		prompt := "Delete vm-prod " + strings.Repeat("tag ", n) + strings.Repeat("(keep vol-1) ", n)
+		b.Run(fmt.Sprintf("n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				got := stripNegatedParentheticals(prompt, tctx)
+				if strings.Contains(got, "keep vol-1") {
+					b.Fatalf("expected (keep vol-1) stripped, got %q", got)
+				}
+			}
+		})
 	}
 }
 

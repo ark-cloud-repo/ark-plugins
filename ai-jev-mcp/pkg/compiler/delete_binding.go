@@ -61,9 +61,10 @@ var (
 	reKOSubordinateLead           = regexp.MustCompile(`\s+(?:단,?\s*|대신(?:에)?\s+|다만\s*|단독으로\s*)`)
 	reKOSubordinateExclusionStart = regexp.MustCompile(`(?i)\s+(?:(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume)\s+[a-z0-9][a-z0-9._-]*|[a-z0-9][a-z0-9._-]*(?:\s*(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume))?)(?:\s*(?:은|는|이|가|을|를|도|만))?\s*$`)
 
-	reDelKOObjKind = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9._-]*)(?:의)?\s*(공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:을|를|이|가|만|은|는|도|의)?\s*(?:(?:지금|바로|즉시|완전히|영구|우선|먼저|다시)\s+)*(?:삭제|제거|해제|폐기)`)
-	reDelKOKindObj = regexp.MustCompile(`(?i)(?:^|[\s(])(공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:\s*:\s*|\s+)([a-z0-9][a-z0-9._-]*)(?:을|를|이|가|만|은|는|도|의)?\s*(?:(?:지금|바로|즉시|완전히|영구|우선|먼저|다시)\s+)*(?:삭제|제거|해제|폐기)`)
-	reDelKOBare    = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9._-]*)(?:을|를|이|가|만|의)?\s*(?:(?:지금|바로|즉시|완전히|영구|우선|먼저|다시)\s+)*(?:삭제|제거|해제|폐기)`)
+	reFIPInnerSubclauseSep = regexp.MustCompile(`(?i)(?:^|\s)(?:and|or|nor|but|while|yet|whereas|although|though|unless|except|excluding|instead\s+of|rather\s+than)(?:\s|$)|(?:^|\s)(?:및|그리고|또는|혹은|하지만|그러나|다만|단|대신(?:에)?)(?:\s|$)`)
+	reDelKOObjKind         = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9._-]*)(?:의)?\s*(공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:을|를|이|가|만|은|는|도|의)?\s*(?:(?:지금|바로|즉시|완전히|영구|우선|먼저|다시)\s+)*(?:삭제|제거|해제|폐기)`)
+	reDelKOKindObj         = regexp.MustCompile(`(?i)(?:^|[\s(])(공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:\s*:\s*|\s+)([a-z0-9][a-z0-9._-]*)(?:을|를|이|가|만|은|는|도|의)?\s*(?:(?:지금|바로|즉시|완전히|영구|우선|먼저|다시)\s+)*(?:삭제|제거|해제|폐기)`)
+	reDelKOBare            = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9._-]*)(?:을|를|이|가|만|의)?\s*(?:(?:지금|바로|즉시|완전히|영구|우선|먼저|다시)\s+)*(?:삭제|제거|해제|폐기)`)
 
 	reKODelVerb     = regexp.MustCompile(`(?:삭제|제거|해제|폐기)`)
 	reKOAccKindObj  = regexp.MustCompile(`(?i)(?:^|[\s(])(공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:\s*:\s*|\s+)([a-z0-9][a-z0-9._-]*)(?:을|를)(?:\s|$|[.,;])`)
@@ -459,6 +460,9 @@ func clauseMentionsFloatingIPOrLiteralIP(s string) bool {
 		if addr, err := netip.ParseAddr(tok); err == nil && addr.Is6() {
 			return true
 		}
+		if _, err := netip.ParsePrefix(tok); err == nil {
+			return true
+		}
 	}
 	return false
 }
@@ -484,13 +488,278 @@ func hasENRelationalOrOwnershipCue(scan string) bool {
 	)
 }
 
-func isStrippableProtectiveParenthetical(inner, outerClause string, tctx *TenantContext) bool {
+func splitFIPParentheticalSubclauses(normInner string) ([]string, bool) {
+	trimmed := strings.TrimSpace(normInner)
+	if trimmed == "" || strings.ContainsAny(trimmed, ":=()[]{}") {
+		return nil, false
+	}
+	var hardPieces []string
+	last := 0
+	for i := 0; i < len(trimmed); i++ {
+		sepLen := 0
+		switch trimmed[i] {
+		case ',', ';', '\n', '\r', '/', '|':
+			sepLen = 1
+		case '&':
+			if i+1 < len(trimmed) && trimmed[i+1] == '&' {
+				sepLen = 2
+			} else {
+				sepLen = 1
+			}
+		case '.':
+			if i+1 < len(trimmed) && (trimmed[i+1] == ' ' || trimmed[i+1] == '\t') {
+				sepLen = 2
+			}
+		}
+		if sepLen > 0 {
+			hardPieces = append(hardPieces, trimmed[last:i])
+			i += sepLen - 1
+			last = i + 1
+		}
+	}
+	hardPieces = append(hardPieces, trimmed[last:])
+
+	var out []string
+	for _, hp := range hardPieces {
+		for _, sub := range reFIPInnerSubclauseSep.Split(hp, -1) {
+			piece := strings.TrimSpace(strings.TrimRight(strings.TrimSpace(sub), ".!?"))
+			if piece == "" {
+				return nil, false
+			}
+			out = append(out, piece)
+		}
+	}
+	return out, len(out) > 0
+}
+
+func consumeFirstASCIIWordSpan(s string, pos int) (string, int, int, bool) {
+	for pos < len(s) && (s[pos] == ' ' || s[pos] == '\t') {
+		pos++
+	}
+	if pos >= len(s) {
+		return "", 0, 0, false
+	}
+	start := pos
+	for pos < len(s) {
+		b := s[pos]
+		if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '\'' {
+			pos++
+			continue
+		}
+		break
+	}
+	if pos == start {
+		return "", 0, 0, false
+	}
+	if pos < len(s) && s[pos] != ' ' && s[pos] != '\t' {
+		return "", 0, 0, false
+	}
+	return strings.ToLower(s[start:pos]), start, pos, true
+}
+
+func stripENIndependentInstructionLead(seg string) (string, bool) {
+	trimmed := strings.TrimSpace(seg)
+	if trimmed == "" {
+		return "", false
+	}
+	w1, _, w1End, ok1 := consumeFirstASCIIWordSpan(trimmed, 0)
+	if !ok1 {
+		return "", false
+	}
+	afterLead := func(leadEnd int) (string, bool) {
+		if leadEnd >= len(trimmed) || (trimmed[leadEnd] != ' ' && trimmed[leadEnd] != '\t') {
+			return "", false
+		}
+		rem := strings.TrimSpace(trimmed[leadEnd:])
+		if rem == "" {
+			return "", false
+		}
+		return rem, true
+	}
+	isBaseVerb := func(v string) bool {
+		switch v {
+		case "create", "add", "launch", "deploy", "provision", "make", "boot",
+			"delete", "remove", "destroy", "drop", "release", "terminate", "purge", "erase", "wipe",
+			"update", "modify", "change", "resize", "scale", "patch", "move", "rewire", "migrate",
+			"touch", "restart", "reboot":
+			return true
+		default:
+			return false
+		}
+	}
+	isGerundVerb := func(v string) bool {
+		switch v {
+		case "creating", "adding", "launching", "deploying", "provisioning", "making", "booting",
+			"deleting", "removing", "destroying", "dropping", "releasing", "terminating", "purging", "erasing", "wiping",
+			"updating", "modifying", "changing", "resizing", "scaling", "patching", "moving", "rewiring", "migrating",
+			"touching", "restarting", "rebooting":
+			return true
+		default:
+			return false
+		}
+	}
+
+	switch w1 {
+	case "keep", "keeping", "preserve", "preserving", "retain", "retaining", "protect", "protecting", "leave", "leaving":
+		return afterLead(w1End)
+	case "hands":
+		w2, _, w2End, ok2 := consumeFirstASCIIWordSpan(trimmed, w1End)
+		if ok2 && w2 == "off" {
+			return afterLead(w2End)
+		}
+		return "", false
+	}
+
+	verbPos := 0
+	requireGerund := false
+	switch w1 {
+	case "do", "must", "should", "will":
+		w2, _, w2End, ok2 := consumeFirstASCIIWordSpan(trimmed, w1End)
+		if !ok2 || w2 != "not" {
+			return "", false
+		}
+		verbPos = w2End
+	case "don't", "dont", "never", "mustn't", "shouldn't", "cannot", "can't", "cant", "won't", "wont":
+		verbPos = w1End
+	case "without", "avoid", "skip", "not":
+		verbPos = w1End
+		requireGerund = true
+	case "stop":
+		w2, _, w2End, ok2 := consumeFirstASCIIWordSpan(trimmed, w1End)
+		if ok2 && isGerundVerb(w2) {
+			return afterLead(w2End)
+		}
+		if ok2 && w2 == "spinning" {
+			w3, _, w3End, ok3 := consumeFirstASCIIWordSpan(trimmed, w2End)
+			if ok3 && w3 == "up" {
+				return afterLead(w3End)
+			}
+		}
+		return afterLead(w1End)
+	case "refrain":
+		w2, _, w2End, ok2 := consumeFirstASCIIWordSpan(trimmed, w1End)
+		if !ok2 || w2 != "from" {
+			return "", false
+		}
+		verbPos = w2End
+		requireGerund = true
+	default:
+		return "", false
+	}
+
+	vWord, _, vEnd, okV := consumeFirstASCIIWordSpan(trimmed, verbPos)
+	if !okV {
+		return "", false
+	}
+	if requireGerund {
+		if isGerundVerb(vWord) {
+			return afterLead(vEnd)
+		}
+		if vWord == "spinning" {
+			wNext, _, nextEnd, okNext := consumeFirstASCIIWordSpan(trimmed, vEnd)
+			if okNext && wNext == "up" {
+				return afterLead(nextEnd)
+			}
+		}
+		return "", false
+	}
+	if isBaseVerb(vWord) {
+		return afterLead(vEnd)
+	}
+	if vWord == "spin" {
+		wNext, _, nextEnd, okNext := consumeFirstASCIIWordSpan(trimmed, vEnd)
+		if okNext && wNext == "up" {
+			return afterLead(nextEnd)
+		}
+	}
+	return "", false
+}
+
+func isSingleIndependentFIPOuterInstruction(seg string, tctx *TenantContext) bool {
+	trimmed := strings.TrimSpace(seg)
+	if trimmed == "" || clauseMentionsFloatingIPOrLiteralIP(trimmed) {
+		return false
+	}
+	if !isClauseNegatedOrProtective(trimmed, tctx) {
+		return false
+	}
+	if hasHangul(trimmed) {
+		lowSeg := strings.ToLower(trimmed)
+		scanSeg := strings.ToLower(maskNamedAndContextResourceNouns(trimmed, tctx))
+		if containsAny(lowSeg, "아이피", "주소", "그것", "이것", "저것", "그거", "이거", "저거", "해당", "소유", "속한", "아닌", "아님", "아니라", "아니고", "아닌지", "없는", "없음", "부착", "연결", "할당") ||
+			containsAnyWholeWord(scanSeg, "ip", "ips", "ipv4", "ipv6", "addr", "address", "cidr") {
+			return false
+		}
+		if containsAny(trimmed, "말고 ", "고 ", "며 ", "면서 ", "지만 ", "는데 ", "거나 ") {
+			return false
+		}
+		segKinds := extractExplicitKindsInSegment(trimmed, tctx)
+		if len(segKinds) == 0 || segKinds[KindFloatingIP] {
+			return false
+		}
+		return containsAny(scanSeg, "생성", "만들", "추가", "배포", "구축", "설치", "삭제", "제거", "폐기", "수정", "변경", "확장", "이동", "유지", "보존", "남기", "남겨", "놔두", "보호", "건드리지")
+	}
+
+	remainder, ok := stripENIndependentInstructionLead(trimmed)
+	if !ok {
+		return false
+	}
+	scanRem := strings.ToLower(maskNamedAndContextResourceNouns(remainder, tctx))
+	for _, f := range strings.Fields(scanRem) {
+		if strings.HasSuffix(strings.Trim(f, "'\"`“”‘’.,;!?"), "n't") {
+			return false
+		}
+	}
+	if containsAnyWholeWord(
+		scanRem,
+		"not", "no", "never", "neither", "nor", "none", "without", "avoid", "avoiding", "skip", "skipping", "refrain",
+		"forbid", "forbidding", "forbidden", "prohibit", "prohibiting", "prohibited", "disallow", "disallowed", "prevent", "preventing", "stop", "cease",
+		"keep", "keeping", "preserve", "preserving", "retain", "retaining", "protect", "protecting", "leave", "leaving",
+		"delete", "deleting", "remove", "removing", "destroy", "destroying", "drop", "dropping", "release", "releasing", "terminate", "terminating", "purge", "purging", "erase", "erasing", "wipe", "wiping",
+		"create", "creating", "deploy", "deploying", "launch", "launching", "provision", "provisioning", "add", "adding", "make", "making",
+		"update", "updating", "modify", "modifying", "change", "changing", "resize", "resizing", "scale", "scaling", "patch", "patching", "move", "moving", "rewire", "rewiring", "migrate", "migrating",
+		"touch", "touching", "restart", "restarting", "reboot", "rebooting", "do", "does", "did",
+		"it", "its", "itself", "this", "that", "these", "those", "them", "they", "their", "theirs",
+		"one", "ones", "same", "resource", "resources", "target", "targets", "object", "objects", "item", "items", "entry", "entries", "record", "records",
+		"ip", "ips", "ipv4", "ipv6", "address", "addresses", "addr", "cidr",
+		"owned", "own", "owns", "owner", "owners", "belong", "belongs", "belonged", "belonging",
+		"have", "has", "had", "having", "which", "who", "whom", "whose", "where",
+		"longer", "currently", "presently", "previously", "formerly", "former", "wrong", "different", "another", "other", "unlike", "besides",
+		"assigned", "associated", "mapped", "pinned", "hosted", "located", "routed", "used", "held", "claimed", "served",
+		"workload_id", "vm_id", "pod_id", "owner_kind", "floating_ip",
+		"is", "are", "was", "were", "be", "been", "being", "on", "of", "by",
+	) {
+		return false
+	}
+	remKinds := extractExplicitKindsInSegment(remainder, tctx)
+	return len(remKinds) > 0 && !remKinds[KindFloatingIP]
+}
+
+func isIndependentFIPOuterInstruction(normInner string, tctx *TenantContext) bool {
+	if normInner == "" || clauseMentionsFloatingIPOrLiteralIP(normInner) {
+		return false
+	}
+	subclauses, ok := splitFIPParentheticalSubclauses(normInner)
+	if !ok {
+		return false
+	}
+	for _, sc := range subclauses {
+		if !isSingleIndependentFIPOuterInstruction(sc, tctx) {
+			return false
+		}
+	}
+	return true
+}
+
+func isStrippableProtectiveParentheticalWithOuterFIP(inner string, outerIsFIP bool, tctx *TenantContext) bool {
 	normInner := strings.ReplaceAll(strings.TrimSpace(inner), "’", "'")
 	if normInner == "" {
 		return false
 	}
+	if outerIsFIP {
+		return isIndependentFIPOuterInstruction(normInner, tctx)
+	}
 	scanInner := strings.ToLower(maskNamedAndContextResourceNouns(normInner, tctx))
-	outerIsFIP := clauseMentionsFloatingIPOrLiteralIP(outerClause)
 
 	if reKONegatedOrProhib.MatchString(scanInner) ||
 		hasProtectiveKOActionMetaSpan(normInner, tctx) ||
@@ -499,9 +768,6 @@ func isStrippableProtectiveParenthetical(inner, outerClause string, tctx *Tenant
 	}
 	if containsAny(scanInner, "hands off") ||
 		containsAnyWholeWord(scanInner, "keep", "keeping", "preserve", "preserving", "retain", "retaining", "protect", "protecting", "leave", "leaving", "untouched") {
-		if outerIsFIP && clauseMentionsFloatingIPOrLiteralIP(normInner) {
-			return false
-		}
 		return true
 	}
 	hasImperativeOrGerundAction := hasExplicitActionKeywordWithContext(normInner, tctx) ||
@@ -513,23 +779,13 @@ func isStrippableProtectiveParenthetical(inner, outerClause string, tctx *Tenant
 			"touch", "touching", "restart", "restarting", "reboot", "rebooting",
 		)
 	if hasImperativeOrGerundAction && (hasNegatedEnglishActionVerb(scanInner) || hasEnglishActionProhibitionTail(scanInner)) {
-		if outerIsFIP {
-			if clauseMentionsFloatingIPOrLiteralIP(normInner) {
-				return false
-			}
-			if hasDeleteAction(normInner, tctx) || containsAnyWholeWord(scanInner, "deleting", "removing", "destroying", "dropping", "releasing", "terminating", "purging") {
-				segKinds := extractExplicitKindsInSegment(normInner, tctx)
-				if len(segKinds) == 0 || segKinds[KindFloatingIP] {
-					return false
-				}
-			}
-		}
 		return true
 	}
-	if outerIsFIP {
-		return false
-	}
 	return !hasENRelationalOrOwnershipCue(scanInner)
+}
+
+func isStrippableProtectiveParenthetical(inner, outerClause string, tctx *TenantContext) bool {
+	return isStrippableProtectiveParentheticalWithOuterFIP(inner, clauseMentionsFloatingIPOrLiteralIP(outerClause), tctx)
 }
 
 func stripNegatedParentheticals(clause string, tctx *TenantContext) string {
@@ -596,9 +852,10 @@ func stripNegatedParentheticals(clause string, tctx *TenantContext) string {
 		b.WriteString(clause[pos:cEnd])
 		outerStr := b.String()
 		if hasAffirmativeOuterAction(outerStr, tctx) {
+			outerIsFIP := clauseMentionsFloatingIPOrLiteralIP(outerStr)
 			for k := gStart; k < gEnd; k++ {
 				inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(clause[negSpans[k].start:negSpans[k].end], "("), ")"))
-				if isStrippableProtectiveParenthetical(inner, outerStr, tctx) {
+				if isStrippableProtectiveParentheticalWithOuterFIP(inner, outerIsFIP, tctx) {
 					stripMask[k] = true
 				}
 			}
@@ -680,6 +937,9 @@ func stripTrailingSubordinateNegatedOrKeep(clause string, tctx *TenantContext) s
 			for _, idx := range splitIndices {
 				head := strings.TrimSpace(cur[:idx])
 				tail := strings.TrimSpace(strings.TrimLeft(cur[idx:], ", \t"))
+				if clauseMentionsFloatingIPOrLiteralIP(head) && !isStrippableProtectiveParentheticalWithOuterFIP(tail, true, tctx) {
+					continue
+				}
 				if head != "" && tail != "" &&
 					hasExplicitActionKeywordWithContext(head, tctx) &&
 					!isClauseNegatedOrProtective(head, tctx) &&
@@ -694,7 +954,9 @@ func stripTrailingSubordinateNegatedOrKeep(clause string, tctx *TenantContext) s
 	}
 	if loc := reSubordinateKOMarker.FindStringIndex(cur); len(loc) == 2 {
 		head := strings.TrimSpace(cur[:loc[0]])
-		if hasExplicitActionKeywordWithContext(head, tctx) && !isClauseNegatedOrProtective(head, tctx) {
+		tail := strings.TrimSpace(cur[loc[0]:])
+		if !(clauseMentionsFloatingIPOrLiteralIP(head) && !isStrippableProtectiveParentheticalWithOuterFIP(tail, true, tctx)) &&
+			hasExplicitActionKeywordWithContext(head, tctx) && !isClauseNegatedOrProtective(head, tctx) {
 			cur = head
 		}
 	}
@@ -718,7 +980,9 @@ func stripLeafTrailingSubordinate(clause string, tctx *TenantContext) string {
 	}
 	if loc := reSubordinateKOMarker.FindStringIndex(cur); len(loc) == 2 {
 		head := strings.TrimSpace(cur[:loc[0]])
-		if hasExplicitActionKeywordWithContext(head, tctx) && !isClauseNegatedOrProtective(head, tctx) {
+		tail := strings.TrimSpace(cur[loc[0]:])
+		if !(clauseMentionsFloatingIPOrLiteralIP(head) && !isStrippableProtectiveParentheticalWithOuterFIP(tail, true, tctx)) &&
+			hasExplicitActionKeywordWithContext(head, tctx) && !isClauseNegatedOrProtective(head, tctx) {
 			cur = head
 		}
 	}
@@ -759,7 +1023,6 @@ func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets 
 	}
 	nonExecStripped := stripNonExecutingKOActionMetaSpans(aff, tctx)
 	scopeCleaned := maskKOActionMetaNounPhrases(stripKOScopeSelectHeads(nonExecStripped, tctx))
-	rawScope := stripNegatedAndKeepPhrases(scopeCleaned)
 	cleaned := stripNegatedAndKeepPhrases(stripDestinationSubnetPhrases(stripReferenceWorkloadPhrases(scopeCleaned), tctx, extraSubnets))
 	if detectActionWithContext(cleaned, tctx) != ActionDelete {
 		return nil
@@ -816,7 +1079,7 @@ func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets 
 		})
 	}
 
-	enMatches, enBlocked := scanENBoundDeleteTargetsWithRawScope(cleaned, rawScope, tctx)
+	enMatches, enBlocked := scanENBoundDeleteTargetsWithRawScope(cleaned, aff, tctx)
 	if enBlocked {
 		return nil
 	}

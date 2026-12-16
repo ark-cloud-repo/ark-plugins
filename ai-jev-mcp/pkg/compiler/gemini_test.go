@@ -2787,7 +2787,37 @@ func TestENDeleteTargetGrammarAndPossessiveGeminiParity(t *testing.T) {
 		{"Delete the newly created VM vm-prod's floating IP on VM app-01's nic", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
 		{"Delete the newly created VM vm-prod's floating IP in sub-db", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
 		{"Delete the newly created VM vm-prod's floating IP, not VM vm-prod", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
-		{"Delete the newly created VM vm-prod's floating IP (do not delete floating IP 203.0.113.10)", "vm-prod", "vm-prod", "203.0.113.10", "", "", ""},
+		{"Delete the newly created VM vm-prod's floating IP (do not delete floating IP 203.0.113.10)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod's floating IP (do not delete the floating IP)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created floating IP on VM vm-prod (do not delete the floating IP)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod's floating IP (keep the floating IP)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created floating IP on VM vm-prod (keep the floating IP)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod's floating IP (do not delete it)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created floating IP on VM vm-prod (do not delete it)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod's floating IP, do not delete the floating IP", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod's floating IP, keep the floating IP", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod's floating IP (FIP 삭제 금지)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created floating IP on VM vm-prod (FIP 삭제 금지)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod's floating IP (not on VM vm-prod, do not create a VM)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created floating IP on VM vm-prod (not on VM vm-prod, do not create a VM)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod's floating IP (keep it)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created floating IP on VM vm-prod (keep it)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod's floating IP (do not create a VM, not on VM vm-prod)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod's floating IP (not on VM vm-prod do not create a VM)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod's floating IP (do not create a VM, keep it)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod's floating IP (삭제 금지)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod's floating IP (공인 IP 유지)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod's floating IP, FIP 삭제 금지", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod (keep it)'s floating IP", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod (203.0.113.11/32)'s floating IP", "vm-prod", "vm-prod", "203.0.113.11", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod (203.0.113.10/32)'s floating IP", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod (203.0.113.11)'s floating IP", "vm-prod", "vm-prod", "203.0.113.11", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod (203.0.113.10)'s floating IP", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod (primary/203.0.113.11)'s floating IP", "vm-prod", "vm-prod", "203.0.113.11", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod (app-01/primary)'s floating IP", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod (2001:db8::1/128)'s floating IP", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created floating IP on VM vm-prod (203.0.113.11/32)", "vm-prod", "vm-prod", "203.0.113.11", "", "", "app-01"},
+		{"Delete the newly created floating IP on VM vm-prod (203.0.113.10/32)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
 		{"Delete the newly created VM vm-prod(203.0.113.11)'s floating IP", "vm-prod", "vm-prod", "203.0.113.11", "", "", "app-01"},
 		{"Delete the newly created VM vm-prod(app-01)'s floating IP", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
 		{"Delete the newly created VM vm-prod(Pod)'s floating IP", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
@@ -2859,6 +2889,57 @@ func TestENDeleteTargetGrammarAndPossessiveGeminiParity(t *testing.T) {
 		}
 	}
 
+	r1CleanedPrompts := []string{
+		"Delete the newly created VM vm-prod's floating IP (do not delete the floating IP)",
+		"Delete the newly created floating IP on VM vm-prod (do not delete the floating IP)",
+		"Delete the newly created VM vm-prod's floating IP (keep the floating IP)",
+		"Delete the newly created floating IP on VM vm-prod (keep the floating IP)",
+		"Delete the newly created VM vm-prod's floating IP (do not delete it)",
+		"Delete the newly created floating IP on VM vm-prod (do not delete it)",
+		"Delete the newly created VM vm-prod's floating IP, do not delete the floating IP",
+		"Delete the newly created VM vm-prod's floating IP, keep the floating IP",
+		"Delete the newly created VM vm-prod's floating IP (FIP 삭제 금지)",
+		"Delete the newly created floating IP on VM vm-prod (FIP 삭제 금지)",
+		"Delete the newly created VM vm-prod's floating IP (not on VM vm-prod, do not create a VM)",
+		"Delete the newly created floating IP on VM vm-prod (not on VM vm-prod, do not create a VM)",
+		"Delete the newly created VM vm-prod's floating IP (keep it)",
+		"Delete the newly created floating IP on VM vm-prod (keep it)",
+		"Delete the newly created VM vm-prod's floating IP (do not create a VM, not on VM vm-prod)",
+		"Delete the newly created VM vm-prod's floating IP (not on VM vm-prod do not create a VM)",
+		"Delete the newly created VM vm-prod's floating IP (do not create a VM, keep it)",
+		"Delete the newly created VM vm-prod's floating IP (삭제 금지)",
+		"Delete the newly created VM vm-prod's floating IP (공인 IP 유지)",
+		"Delete the newly created VM vm-prod's floating IP, FIP 삭제 금지",
+		"Delete the newly created VM vm-prod (keep it)'s floating IP",
+		"Delete the newly created VM vm-prod (203.0.113.11/32)'s floating IP",
+		"Delete the newly created VM vm-prod (203.0.113.10/32)'s floating IP",
+		"Delete the newly created VM vm-prod (203.0.113.11)'s floating IP",
+		"Delete the newly created VM vm-prod (203.0.113.10)'s floating IP",
+		"Delete the newly created VM vm-prod (primary/203.0.113.11)'s floating IP",
+		"Delete the newly created VM vm-prod (app-01/primary)'s floating IP",
+		"Delete the newly created VM vm-prod (2001:db8::1/128)'s floating IP",
+		"Delete the newly created floating IP on VM vm-prod (203.0.113.11/32)",
+		"Delete the newly created floating IP on VM vm-prod (203.0.113.10/32)",
+	}
+	for _, p := range r1CleanedPrompts {
+		cleaned := stripReferenceWorkloadPhrases(stripNegatedParentheticals(p, tctx))
+		if txEmpty, errEmpty := runMock(cleaned, []map[string]any{}); errEmpty == nil || len(txEmpty.Operations) != 0 {
+			t.Fatalf("%q (cleaned %q): expected empty fallback error and 0 ops, got tx=%+v err=%v", p, cleaned, txEmpty, errEmpty)
+		}
+		for _, cand := range []string{"vm-prod", "app-01"} {
+			if txFIP, errFIP := runMock(cleaned, []map[string]any{
+				{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_FLOATING_IP", "target_name": cand, "spec": map[string]any{"workload_id": cand}},
+			}); errFIP == nil || len(txFIP.Operations) != 0 {
+				t.Fatalf("%q (cleaned %q): expected DELETE FLOATING_IP %s error and 0 ops, got tx=%+v err=%v", p, cleaned, cand, txFIP, errFIP)
+			}
+			if txVM, errVM := runMock(cleaned, []map[string]any{
+				{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": cand},
+			}); errVM == nil || len(txVM.Operations) != 0 {
+				t.Fatalf("%q (cleaned %q): expected DELETE VM %s error and 0 ops, got tx=%+v err=%v", p, cleaned, cand, txVM, errVM)
+			}
+		}
+	}
+
 	okCases := []struct {
 		prompt     string
 		wantKind   string
@@ -2886,6 +2967,7 @@ func TestENDeleteTargetGrammarAndPossessiveGeminiParity(t *testing.T) {
 		{"Delete the newly created Pod pod-edge's floating IP", KindFloatingIP, "pod-edge", KindPod},
 		{"Delete the newly created floating IP on Pod pod-edge", KindFloatingIP, "pod-edge", KindPod},
 		{"Delete the newly created VM vm-prod's floating IP (do not create a VM named web-02).", KindFloatingIP, "vm-prod", KindVirtualMachine},
+		{"Delete the newly created floating IP on VM vm-prod (do not create a VM named web-02).", KindFloatingIP, "vm-prod", KindVirtualMachine},
 		{"Delete the newly created VM vm-prod's floating IP, do not create a VM named web-02.", KindFloatingIP, "vm-prod", KindVirtualMachine},
 		{"Delete the newly created VM vm-prod", KindVirtualMachine, "vm-prod", KindFloatingIP},
 		{"Delete the newly created VM named vm-prod", KindVirtualMachine, "vm-prod", KindFloatingIP},
@@ -2947,6 +3029,7 @@ func TestENDeleteTargetGrammarAndPossessiveGeminiParity(t *testing.T) {
 	}
 	for _, p := range []string{
 		"Delete the newly created VM vm-prod's floating IP (do not create a VM named web-02).",
+		"Delete the newly created floating IP on VM vm-prod (do not create a VM named web-02).",
 		"Delete the newly created VM vm-prod's floating IP, do not create a VM named web-02.",
 	} {
 		txBadCre, errBadCre := runMock(p, []map[string]any{

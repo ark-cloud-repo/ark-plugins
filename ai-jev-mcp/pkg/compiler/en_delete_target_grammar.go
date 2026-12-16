@@ -1174,6 +1174,20 @@ func isStandaloneIPString(raw string) (string, bool) {
 	return addr.String(), true
 }
 
+func isStandaloneIPOrPrefix(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false
+	}
+	if _, err := netip.ParseAddr(s); err == nil {
+		return true
+	}
+	if _, err := netip.ParsePrefix(s); err == nil {
+		return true
+	}
+	return false
+}
+
 func isENCoreFIPForbiddenWord(w string) bool {
 	switch w {
 	case "not", "no", "never", "neither", "nor", "none", "non",
@@ -1220,18 +1234,35 @@ func extractOuterBracketInner(span string) string {
 
 func isSafeCoreENOwnerDescriptiveParen(inner string, tctx *TenantContext) bool {
 	trimmed := strings.TrimSpace(inner)
-	if trimmed == "" || strings.ContainsAny(trimmed, ":=!") {
+	if trimmed == "" || strings.ContainsAny(trimmed, ":=!") || isClauseNegatedOrProtective(trimmed, tctx) {
 		return false
 	}
 	lowFull := strings.ToLower(strings.ReplaceAll(trimmed, "’", "'"))
+	if clauseMentionsFloatingIPOrLiteralIP(lowFull) {
+		return false
+	}
 	for _, phrase := range []string{"virtual machine", "floating ip", "floating-ip", "공인 ip", "플로팅 ip"} {
 		if strings.Contains(lowFull, phrase) {
 			return false
 		}
 	}
-	fields := strings.FieldsFunc(lowFull, func(r rune) bool {
+	wsFields := strings.FieldsFunc(lowFull, func(r rune) bool {
 		switch r {
 		case ' ', '\t', '\n', '\r', ',', ';', '(', ')', '[', ']', '{', '}', '（', '）', '「', '」', '『', '』':
+			return true
+		default:
+			return false
+		}
+	})
+	for _, rawTok := range wsFields {
+		tok := strings.Trim(rawTok, "'\"`“”‘’.")
+		if tok != "" && isStandaloneIPOrPrefix(tok) {
+			return false
+		}
+	}
+	fields := strings.FieldsFunc(lowFull, func(r rune) bool {
+		switch r {
+		case ' ', '\t', '\n', '\r', ',', ';', '(', ')', '[', ']', '{', '}', '（', '）', '「', '」', '『', '』', '/', '\\', '|', '@', '#', '?', '&':
 			return true
 		default:
 			return false
@@ -1258,10 +1289,10 @@ func isSafeCoreENOwnerDescriptiveParen(inner string, tctx *TenantContext) bool {
 			if cand == "" {
 				continue
 			}
-			if isENCoreFIPForbiddenWord(cand) {
+			if isENCoreFIPForbiddenWord(cand) || cand == "ip" || cand == "ips" || cand == "ipv4" || cand == "ipv6" || cand == "cidr" || cand == "addr" || cand == "address" {
 				return false
 			}
-			if _, isIP := isStandaloneIPString(cand); isIP {
+			if isStandaloneIPOrPrefix(cand) {
 				return false
 			}
 			if _, ek, ew := parseKindNoun(cand); ek || ew {
@@ -1455,7 +1486,7 @@ func resolveENTargetAndTail(
 	status, possEnd, phraseEnd, hadNonParenDesc, parens := classifyENPostTargetTail(st, idStart, idEnd, idQuoted, allowOf)
 	switch status {
 	case enTailConfirmedEnd:
-		if _, isIP := isStandaloneIPString(id); kind == KindFloatingIP || isIP {
+		if kind == KindFloatingIP || isStandaloneIPOrPrefix(id) {
 			return enBoundDeleteMatch{}, 0, true
 		}
 		return enBoundDeleteMatch{
