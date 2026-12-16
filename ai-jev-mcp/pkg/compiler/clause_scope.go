@@ -1717,7 +1717,7 @@ func detectAction(lower string) string {
 func detectExplicitKind(clause string, tctx *TenantContext) (string, bool, bool) {
 	scan := actionScanText(reNICKeyword.ReplaceAllString(clause, " nic "), tctx)
 	switch {
-	case containsAnyWholeWord(scan, "fip", "floating-ip") || strings.Contains(scan, "floating ip") || containsAny(scan, "공인ip", "플로팅"):
+	case containsAnyWholeWord(scan, "fip", "floating-ip") || hasENScannerExplicitKindToken(scan, KindFloatingIP) || reFloatingIPMention.MatchString(scan):
 		return KindFloatingIP, true, false
 	case containsAnyWholeWord(scan, "subnet") || containsAny(scan, "서브넷"):
 		return KindSubnet, true, false
@@ -1727,7 +1727,7 @@ func detectExplicitKind(clause string, tctx *TenantContext) (string, bool, bool)
 		return KindVolume, true, false
 	case containsAnyWholeWord(scan, "pod", "container", "function") || containsAny(scan, "파드", "컨테이너"):
 		return KindPod, true, false
-	case containsAnyWholeWord(scan, "vm", "instance") || strings.Contains(scan, "virtual machine") || containsAny(scan, "가상머신", "인스턴스"):
+	case containsAnyWholeWord(scan, "vm", "instance") || hasENScannerExplicitKindToken(scan, KindVirtualMachine) || containsAny(scan, "가상머신", "인스턴스"):
 		return KindVirtualMachine, true, false
 	case containsAnyWholeWord(scan, "workload") || containsAny(scan, "워크로드"):
 		return KindVirtualMachine, false, true

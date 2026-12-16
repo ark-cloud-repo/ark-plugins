@@ -839,6 +839,34 @@ func consumeENKindNoun(s string, pos int, unclosedQuote []bool) (string, bool, b
 	return kind, expKind, expWork, w1Start, w1End, false, w1End, true
 }
 
+func hasENScannerExplicitKindToken(s, targetKind string) bool {
+	for pos := 0; pos < len(s); {
+		pos = skipHorizWS(s, pos)
+		if pos >= len(s) {
+			break
+		}
+		if isASCIIWordByte(s[pos]) {
+			boundary := pos == 0 || (!isASCIIWordByte(s[pos-1]) && s[pos-1] != '-' && s[pos-1] != '_' && !(s[pos-1] == '.' && pos >= 2 && isASCIIWordByte(s[pos-2])))
+			if boundary {
+				if k, ek, _, _, _, _, _, ok := consumeENKindNoun(s, pos, nil); ok && ek && k == targetKind {
+					return true
+				}
+			}
+			_, _, _, wEnd, ok := consumeENWordOrIdent(s, pos)
+			if ok && wEnd > pos {
+				pos = wEnd
+				continue
+			}
+		}
+		_, w := utf8.DecodeRuneInString(s[pos:])
+		if w < 1 {
+			w = 1
+		}
+		pos += w
+	}
+	return false
+}
+
 func consumeENNamingPrefix(s string, pos int, allowLeadingColon bool, unclosedQuote []bool) (int, bool) {
 	cur := skipHorizWS(s, pos)
 	consumed := false
@@ -1239,6 +1267,9 @@ func isSafeCoreENOwnerDescriptiveParen(inner string, tctx *TenantContext) bool {
 	}
 	lowFull := strings.ToLower(strings.ReplaceAll(trimmed, "’", "'"))
 	if clauseMentionsFloatingIPOrLiteralIP(lowFull) {
+		return false
+	}
+	if hasENScannerExplicitKindToken(lowFull, KindVirtualMachine) || hasENScannerExplicitKindToken(lowFull, KindFloatingIP) {
 		return false
 	}
 	for _, phrase := range []string{"virtual machine", "floating ip", "floating-ip", "공인 ip", "플로팅 ip"} {

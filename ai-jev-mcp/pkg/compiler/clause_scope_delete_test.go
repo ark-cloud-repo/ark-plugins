@@ -1117,6 +1117,84 @@ func TestENDeleteTargetGrammarAndPossessiveFailClosedClauseScope(t *testing.T) {
 		{"Delete the newly created VM vm-prod's floating IP, which is not owned by VM vm-prod", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
 		{"Delete the newly created VM vm-prod's floating IP, but not owned by VM vm-prod", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
 		{"Delete the newly created VM vm-prod's floating IP keeping floating IP 203.0.113.10", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating  IP (keep the floating IP)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating  IP on VM vm-prod (do not delete it)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating\tIP (keep the floating IP)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating\tIP on VM vm-prod (do not delete it)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating   IP (do not delete it)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating \t IP on VM vm-prod (keep the floating  IP)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating  IP (keep the floating\tIP)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating\tIP on VM vm-prod (do not delete the floating  IP)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP (VM vm-prod에서 삭제하지 마세요)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating IP on VM vm-prod (VM vm-prod에 그대로 유지)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating IP on VM vm-prod (VM vm-prod에서 삭제하지 마세요)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP (VM vm-prod에 그대로 유지)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP (VM vm-prod에서는 삭제하지 마세요)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating IP on VM vm-prod (VM vm-prod에는 그대로 유지)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP (VM vm-prod에선 제거하지 마세요)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating IP on VM vm-prod (VM vm-prod엔 보존)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP (가상머신 vm-prod에서 삭제 금지)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating IP on VM vm-prod (vm-prod 가상머신에 그대로 유지)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP (VM vm-prod의 것은 삭제하지 마세요)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating IP on VM vm-prod (VM vm-prod로부터 해제하지 마세요)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP (VM에서 삭제하지 마세요)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating IP on VM vm-prod (VM에 그대로 유지)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating  IP (VM vm-prod에서 삭제하지 마세요)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating\tIP on VM vm-prod (VM vm-prod에 그대로 유지)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP (do not delete from VM vm-prod)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating IP on VM vm-prod (keep on VM vm-prod)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created floating IP on VM vm-prod (keep attached to VM vm-prod)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod's floating IP (do not release for VM vm-prod)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+	}
+	r2PreserveCases := []struct {
+		prompt    string
+		wantParen string
+	}{
+		{"Delete the newly created VM vm-prod's floating  IP (keep the floating IP)", "(keep the floating IP)"},
+		{"Delete the newly created floating  IP on VM vm-prod (do not delete it)", "(do not delete it)"},
+		{"Delete the newly created VM vm-prod's floating\tIP (keep the floating IP)", "(keep the floating IP)"},
+		{"Delete the newly created floating\tIP on VM vm-prod (do not delete it)", "(do not delete it)"},
+		{"Delete the newly created VM vm-prod's floating   IP (do not delete it)", "(do not delete it)"},
+		{"Delete the newly created floating \t IP on VM vm-prod (keep the floating  IP)", "(keep the floating  IP)"},
+		{"Delete the newly created VM vm-prod's floating  IP (keep the floating\tIP)", "(keep the floating\tIP)"},
+		{"Delete the newly created floating\tIP on VM vm-prod (do not delete the floating  IP)", "(do not delete the floating  IP)"},
+		{"Delete the newly created VM vm-prod's floating IP (VM vm-prod에서 삭제하지 마세요)", "(VM vm-prod에서 삭제하지 마세요)"},
+		{"Delete the newly created floating IP on VM vm-prod (VM vm-prod에 그대로 유지)", "(VM vm-prod에 그대로 유지)"},
+		{"Delete the newly created floating IP on VM vm-prod (VM vm-prod에서 삭제하지 마세요)", "(VM vm-prod에서 삭제하지 마세요)"},
+		{"Delete the newly created VM vm-prod's floating IP (VM vm-prod에 그대로 유지)", "(VM vm-prod에 그대로 유지)"},
+		{"Delete the newly created VM vm-prod's floating IP (VM vm-prod에서는 삭제하지 마세요)", "(VM vm-prod에서는 삭제하지 마세요)"},
+		{"Delete the newly created floating IP on VM vm-prod (VM vm-prod에는 그대로 유지)", "(VM vm-prod에는 그대로 유지)"},
+		{"Delete the newly created VM vm-prod's floating IP (VM vm-prod에선 제거하지 마세요)", "(VM vm-prod에선 제거하지 마세요)"},
+		{"Delete the newly created floating IP on VM vm-prod (VM vm-prod엔 보존)", "(VM vm-prod엔 보존)"},
+		{"Delete the newly created VM vm-prod's floating IP (가상머신 vm-prod에서 삭제 금지)", "(가상머신 vm-prod에서 삭제 금지)"},
+		{"Delete the newly created floating IP on VM vm-prod (vm-prod 가상머신에 그대로 유지)", "(vm-prod 가상머신에 그대로 유지)"},
+		{"Delete the newly created VM vm-prod's floating IP (VM vm-prod의 것은 삭제하지 마세요)", "(VM vm-prod의 것은 삭제하지 마세요)"},
+		{"Delete the newly created floating IP on VM vm-prod (VM vm-prod로부터 해제하지 마세요)", "(VM vm-prod로부터 해제하지 마세요)"},
+		{"Delete the newly created VM vm-prod's floating IP (VM에서 삭제하지 마세요)", "(VM에서 삭제하지 마세요)"},
+		{"Delete the newly created floating IP on VM vm-prod (VM에 그대로 유지)", "(VM에 그대로 유지)"},
+		{"Delete the newly created VM vm-prod's floating  IP (VM vm-prod에서 삭제하지 마세요)", "(VM vm-prod에서 삭제하지 마세요)"},
+		{"Delete the newly created floating\tIP on VM vm-prod (VM vm-prod에 그대로 유지)", "(VM vm-prod에 그대로 유지)"},
+		{"Delete the newly created VM vm-prod's floating IP (do not delete from VM vm-prod)", "(do not delete from VM vm-prod)"},
+		{"Delete the newly created floating IP on VM vm-prod (keep on VM vm-prod)", "(keep on VM vm-prod)"},
+		{"Delete the newly created floating IP on VM vm-prod (keep attached to VM vm-prod)", "(keep attached to VM vm-prod)"},
+		{"Delete the newly created VM vm-prod's floating IP (do not release for VM vm-prod)", "(do not release for VM vm-prod)"},
+	}
+	for _, tc := range r2PreserveCases {
+		afterParen := stripNegatedParentheticals(tc.prompt, tctx)
+		if !strings.Contains(afterParen, tc.wantParen) {
+			t.Fatalf("%q: expected parenthetical %q preserved after stripNegatedParentheticals, got %q", tc.prompt, tc.wantParen, afterParen)
+		}
+		afterRefs := stripReferenceWorkloadPhrases(afterParen)
+		if !strings.Contains(afterRefs, tc.wantParen) {
+			t.Fatalf("%q: expected parenthetical %q preserved after stripReferenceWorkloadPhrases, got %q", tc.prompt, tc.wantParen, afterRefs)
+		}
+		if clauses := splitClausesWithContext(tc.prompt, tctx); len(clauses) != 0 {
+			for _, cl := range clauses {
+				if !strings.Contains(cl, tc.wantParen) {
+					t.Fatalf("%q: splitClausesWithContext dropped parenthetical %q, got clauses=%v", tc.prompt, tc.wantParen, clauses)
+				}
+			}
+		}
 	}
 	for _, tc := range blockedCases {
 		if !tc.prohibErr {
@@ -1190,6 +1268,12 @@ func TestENDeleteTargetGrammarAndPossessiveFailClosedClauseScope(t *testing.T) {
 		{"Delete the newly created VM vm-prod's floating IP (do not create a VM named web-02).", KindFloatingIP, "vm-prod", KindVirtualMachine},
 		{"Delete the newly created floating IP on VM vm-prod (do not create a VM named web-02).", KindFloatingIP, "vm-prod", KindVirtualMachine},
 		{"Delete the newly created VM vm-prod's floating IP, do not create a VM named web-02.", KindFloatingIP, "vm-prod", KindVirtualMachine},
+		{"Delete the newly created VM vm-prod's floating  IP (do not create a VM named web-02)", KindFloatingIP, "vm-prod", KindVirtualMachine},
+		{"Delete the newly created VM vm-prod's floating\tIP (do not create a VM named web-02)", KindFloatingIP, "vm-prod", KindVirtualMachine},
+		{"Delete the newly created floating  IP on VM vm-prod (do not create a VM named web-02)", KindFloatingIP, "vm-prod", KindVirtualMachine},
+		{"Delete the newly created floating\tIP on VM vm-prod (do not create a VM named web-02)", KindFloatingIP, "vm-prod", KindVirtualMachine},
+		{"Delete the newly created VM vm-prod's floating IP (VM web-02 생성 금지)", KindFloatingIP, "vm-prod", KindVirtualMachine},
+		{"Delete the newly created floating IP on VM vm-prod (볼륨 vol-1은 유지)", KindFloatingIP, "vm-prod", KindVirtualMachine},
 		{"Delete the newly created VM vm-prod", KindVirtualMachine, "vm-prod", KindFloatingIP},
 		{"Delete the newly created VM named vm-prod", KindVirtualMachine, "vm-prod", KindFloatingIP},
 		{"Delete the newly created VM named as vm-prod", KindVirtualMachine, "vm-prod", KindFloatingIP},
