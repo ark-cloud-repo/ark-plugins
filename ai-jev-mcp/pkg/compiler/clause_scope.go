@@ -1282,6 +1282,9 @@ func splitByHardSeparatorsWithScope(segment string, tctx *TenantContext) []strin
 				left := strings.TrimSpace(cur[:m[0]])
 				right := strings.TrimSpace(cur[m[1]:])
 				isContrastive := re == reHardClauseSplit && !strings.Contains(strings.ToLower(cur[m[0]:m[1]]), "then") && !strings.Contains(strings.ToLower(cur[m[0]:m[1]]), "while") && !strings.Contains(cur[m[0]:m[1]], "&&") && !strings.Contains(cur[m[0]:m[1]], "그리고")
+				if isContrastive && clauseMentionsFloatingIPOrLiteralIP(left) && isClauseNegatedOrProtective(right, tctx) && !isStrippableProtectiveParenthetical(right, left, tctx) {
+					isContrastive = false
+				}
 				if isContrastive || canSplitActionCoordination(left, right, tctx) {
 					splitStart = m[0]
 					splitEnd = m[1]
@@ -1310,8 +1313,31 @@ func hasKoreanRightTopicShift(right string) bool {
 	return reKOContrastiveTopic.MatchString(strings.TrimSpace(right))
 }
 
+func startsWithENRelativeClauseIntroducer(right string) bool {
+	pos := skipHorizWS(right, 0)
+	if pos >= len(right) {
+		return false
+	}
+	_, wLow, wStart, wEnd, ok := consumeENWordOrIdent(right, pos)
+	if !ok || hasImmediatePossessiveMark(right, wStart, wEnd) || wEnd >= len(right) || !isASCIIHorizWS(right[wEnd]) {
+		return false
+	}
+	switch wLow {
+	case "which", "that", "who", "whom", "whose", "where":
+		return true
+	default:
+		return false
+	}
+}
+
 func canSplitActionCoordination(left, right string, tctx *TenantContext) bool {
 	if left == "" || right == "" {
+		return false
+	}
+	if startsWithENRelativeClauseIntroducer(right) {
+		return false
+	}
+	if isClauseNegatedOrProtective(right, tctx) && !isStrippableProtectiveParenthetical(right, left, tctx) {
 		return false
 	}
 	if !hasActionOrProtectiveCue(left, tctx) || !hasActionOrProtectiveCue(right, tctx) {
@@ -1807,7 +1833,7 @@ func stripDestinationSubnetPhrases(clause string, tctx *TenantContext, extraSubn
 			locs := reDestEN.FindAllStringSubmatchIndex(cur, -1)
 			for i := len(locs) - 1; i >= 0; i-- {
 				m := locs[i]
-				if len(m) >= 4 && !precededByNICKeyword(cur, m[0]) {
+				if len(m) >= 4 && !precededByNICKeyword(cur, m[0]) && !hasImmediatePossessiveMark(cur, m[2], m[3]) {
 					ref := strings.ToLower(strings.TrimSpace(cur[m[2]:m[3]]))
 					if known[ref] {
 						cur = cur[:m[0]] + " " + cur[m[1]:]
@@ -1868,9 +1894,102 @@ func containsWholeIdentifier(text, ident string) bool {
 	}
 }
 
+func isNamingAsPrefixBefore(s string, idx int) bool {
+	end := idx
+	for end > 0 && (s[end-1] == ' ' || s[end-1] == '\t') {
+		end--
+	}
+	start := end
+	for start > 0 && isASCIIWordByte(s[start-1]) {
+		start--
+	}
+	if start == end {
+		return false
+	}
+	if start > 0 && (s[start-1] == '-' || s[start-1] == '_') {
+		return false
+	}
+	switch strings.ToLower(s[start:end]) {
+	case "named", "called", "name":
+		return true
+	default:
+		return false
+	}
+}
+
+func isENAuxOrCopulaBefore(s string, idx int) bool {
+	end := idx
+	for end > 0 && (s[end-1] == ' ' || s[end-1] == '\t') {
+		end--
+	}
+	start := end
+	for start > 0 && (isASCIIWordByte(s[start-1]) || s[start-1] == '\'') {
+		start--
+	}
+	if start == end {
+		return false
+	}
+	switch strings.ToLower(s[start:end]) {
+	case "is", "are", "was", "were", "be", "been", "being", "am",
+		"do", "does", "did", "have", "has", "had",
+		"can", "could", "will", "would", "shall", "should", "may", "might", "must":
+		return true
+	default:
+		return false
+	}
+}
+
+func isContrastiveNotReferenceSpan(s string, start, end int) bool {
+	if isENAuxOrCopulaBefore(s, start) {
+		return false
+	}
+	seg := strings.TrimSpace(s[start:end])
+	if len(seg) < 4 {
+		return false
+	}
+	rest := strings.TrimSpace(seg[3:])
+	fields := strings.Fields(strings.ToLower(rest))
+	if len(fields) == 0 {
+		return false
+	}
+	idx := 0
+	if fields[idx] == "the" {
+		idx++
+		if idx >= len(fields) {
+			return false
+		}
+	}
+	if idx+1 < len(fields) && fields[idx] == "virtual" && fields[idx+1] == "machine" {
+		idx += 2
+		return idx < len(fields) && !isDisallowedDeleteTargetToken(strings.TrimSuffix(fields[idx], "'s"))
+	}
+	switch fields[idx] {
+	case "vm", "pod", "workload", "instance":
+		idx++
+		return idx < len(fields) && !isDisallowedDeleteTargetToken(strings.TrimSuffix(fields[idx], "'s"))
+	}
+	head := strings.TrimSuffix(fields[idx], "'s")
+	return isCompoundIdentifier(head) && !isDisallowedDeleteTargetToken(head)
+}
+
 func stripReferenceWorkloadPhrases(clause string) string {
 	cur := clause
 	for _, re := range []*regexp.Regexp{reRefWorkEN3, reRefWorkEN2, reRefWorkEN1, reRefWorkKO5, reRefWorkKO1, reRefWorkKO2, reRefWorkKO3, reRefWorkKO4} {
+		if re == reRefWorkEN1 {
+			locs := re.FindAllStringIndex(cur, -1)
+			for i := len(locs) - 1; i >= 0; i-- {
+				m := locs[i]
+				seg := strings.ToLower(cur[m[0]:m[1]])
+				if (strings.HasPrefix(seg, "as ") || strings.HasPrefix(seg, "as\t")) && isNamingAsPrefixBefore(cur, m[0]) {
+					continue
+				}
+				if (strings.HasPrefix(seg, "not ") || strings.HasPrefix(seg, "not\t")) && !isContrastiveNotReferenceSpan(cur, m[0], m[1]) {
+					continue
+				}
+				cur = cur[:m[0]] + " " + cur[m[1]:]
+			}
+			continue
+		}
 		cur = re.ReplaceAllString(cur, " ")
 	}
 	return strings.TrimSpace(cur)
@@ -1995,10 +2114,18 @@ func isDeleteTargetConfirmedInPrompt(prompt, kind, target string, raw map[string
 				addMatcher(vol.ID)
 			}
 		case KindFloatingIP:
-			if wl := findWorkloadContext(tctx, readString(raw["workload_id"])); wl != nil {
+			addWL := func(wl *WorkloadContext) {
+				if wl == nil {
+					return
+				}
 				addMatcher(wl.Name)
 				addMatcher(wl.ID)
+				for _, nic := range wl.NICs {
+					addMatcher(nic.FloatingIP)
+				}
 			}
+			addWL(findWorkloadContext(tctx, target))
+			addWL(findWorkloadContext(tctx, readString(raw["workload_id"])))
 			addMatcher(readString(raw["floating_ip"]))
 			addMatcher(readString(raw["workload_id"]))
 		}
