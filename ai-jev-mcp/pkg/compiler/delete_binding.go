@@ -249,11 +249,24 @@ func isENActionVerbNounUse(scan string, start, end int) bool {
 }
 
 func hasNegatedEnglishActionVerb(scan string) bool {
+	depths := computeDelimiterDepths(scan)
+	segStart := 0
+	seenTopVerb := false
 	for _, loc := range reENActionOrTouchVerb.FindAllStringIndex(scan, -1) {
+		inDelim := loc[0] < len(depths) && depths[loc[0]] > 0
+		if inDelim && seenTopVerb {
+			continue
+		}
 		if isENActionVerbNounUse(scan, loc[0], loc[1]) {
 			continue
 		}
-		return hasEnglishNegationPrefix(scan[:loc[0]])
+		if hasEnglishNegationPrefix(scan[segStart:loc[0]]) {
+			return true
+		}
+		if !inDelim {
+			seenTopVerb = true
+			segStart = loc[1]
+		}
 	}
 	return false
 }

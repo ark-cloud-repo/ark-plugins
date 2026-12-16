@@ -727,6 +727,7 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixClauseScope(t *testing.
 		"For this issue, do not create a VM named web-02.",
 		"For this issue do not create a VM named web-02.",
 		"On admin's request, do not create a VM named web-02.",
+		"Network issue, do not create a VM named web-02.",
 	} {
 		if clauses := splitClausesWithContext(prompt, tctx); len(clauses) != 0 {
 			t.Fatalf("%q: expected 0 affirmative clauses, got %#v", prompt, clauses)
@@ -740,6 +741,8 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixClauseScope(t *testing.
 		"For this issue, do not delete vm-prod.",
 		"For this issue do not delete vm-prod.",
 		"After a network issue, do not delete vm-prod.",
+		"Issue #42, do not delete vm-prod.",
+		"Boot failure, do not delete vm-prod.",
 	} {
 		if clauses := splitClausesWithContext(prompt, tctx); len(clauses) != 0 {
 			t.Fatalf("%q: expected 0 affirmative clauses, got %#v", prompt, clauses)

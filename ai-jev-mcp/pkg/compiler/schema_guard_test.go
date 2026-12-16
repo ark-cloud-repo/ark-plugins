@@ -3794,6 +3794,7 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixSchemaGuard(t *testing.
 		{"For this issue, do not create a VM named web-02.", "issue"},
 		{"For this issue do not create a VM named web-02.", "issue"},
 		{"On admin's request, do not create a VM named web-02.", "request"},
+		{"Network issue, do not create a VM named web-02.", "issue"},
 	} {
 		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
 		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
@@ -3808,22 +3809,27 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixSchemaGuard(t *testing.
 		}
 	}
 
-	for _, prompt := range []string{
-		"For this issue, do not delete vm-prod.",
-		"For this issue do not delete vm-prod.",
-		"After a network issue, do not delete vm-prod.",
-		"For this issue, do not restart vm-prod.",
+	for _, tc := range []struct {
+		prompt     string
+		nounTarget string
+	}{
+		{"For this issue, do not delete vm-prod.", "issue"},
+		{"For this issue do not delete vm-prod.", "issue"},
+		{"After a network issue, do not delete vm-prod.", "issue"},
+		{"For this issue, do not restart vm-prod.", "issue"},
+		{"Issue #42, do not delete vm-prod.", "issue"},
+		{"Boot failure, do not delete vm-prod.", "boot"},
 	} {
-		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
 		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
-			{OperationID: "op-bad-cre-issue", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "issue", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+			{OperationID: "op-bad-cre-noun", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: tc.nounTarget, Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
 		}); err == nil {
-			t.Fatalf("%q: expected ValidateDecisionOutput to reject CREATE VM issue", prompt)
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject CREATE VM %s", tc.prompt, tc.nounTarget)
 		}
 		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
 			{OperationID: "op-bad-del-prod", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
 		}); err == nil {
-			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE VM vm-prod", prompt)
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE VM vm-prod", tc.prompt)
 		}
 	}
 

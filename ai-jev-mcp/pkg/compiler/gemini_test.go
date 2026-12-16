@@ -2468,6 +2468,7 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixGemini(t *testing.T) {
 		{"For this issue, do not create a VM named web-02.", "issue"},
 		{"For this issue do not create a VM named web-02.", "issue"},
 		{"On admin's request, do not create a VM named web-02.", "request"},
+		{"Network issue, do not create a VM named web-02.", "issue"},
 	} {
 		if txEmpty, errEmpty := runMock(tc.prompt, []map[string]any{}); errEmpty == nil || len(txEmpty.Operations) != 0 {
 			t.Fatalf("%q: expected empty fallback error and 0 ops, got tx=%+v err=%v", tc.prompt, txEmpty, errEmpty)
@@ -2484,24 +2485,29 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixGemini(t *testing.T) {
 		}
 	}
 
-	for _, prompt := range []string{
-		"For this issue, do not delete vm-prod.",
-		"For this issue do not delete vm-prod.",
-		"After a network issue, do not delete vm-prod.",
-		"For this issue, do not restart vm-prod.",
+	for _, tc := range []struct {
+		prompt     string
+		nounTarget string
+	}{
+		{"For this issue, do not delete vm-prod.", "issue"},
+		{"For this issue do not delete vm-prod.", "issue"},
+		{"After a network issue, do not delete vm-prod.", "issue"},
+		{"For this issue, do not restart vm-prod.", "issue"},
+		{"Issue #42, do not delete vm-prod.", "issue"},
+		{"Boot failure, do not delete vm-prod.", "boot"},
 	} {
-		if txEmpty, errEmpty := runMock(prompt, []map[string]any{}); errEmpty == nil || len(txEmpty.Operations) != 0 {
-			t.Fatalf("%q: expected empty fallback error and 0 ops, got tx=%+v err=%v", prompt, txEmpty, errEmpty)
+		if txEmpty, errEmpty := runMock(tc.prompt, []map[string]any{}); errEmpty == nil || len(txEmpty.Operations) != 0 {
+			t.Fatalf("%q: expected empty fallback error and 0 ops, got tx=%+v err=%v", tc.prompt, txEmpty, errEmpty)
 		}
-		if txBadCre, errBadCre := runMock(prompt, []map[string]any{
-			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "issue", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+		if txBadCre, errBadCre := runMock(tc.prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": tc.nounTarget, "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
 		}); errBadCre == nil || len(txBadCre.Operations) != 0 {
-			t.Fatalf("%q: expected CREATE issue error and 0 ops, got tx=%+v err=%v", prompt, txBadCre, errBadCre)
+			t.Fatalf("%q: expected CREATE %s error and 0 ops, got tx=%+v err=%v", tc.prompt, tc.nounTarget, txBadCre, errBadCre)
 		}
-		if txBadDel, errBadDel := runMock(prompt, []map[string]any{
+		if txBadDel, errBadDel := runMock(tc.prompt, []map[string]any{
 			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
 		}); errBadDel == nil || len(txBadDel.Operations) != 0 {
-			t.Fatalf("%q: expected DELETE vm-prod error and 0 ops, got tx=%+v err=%v", prompt, txBadDel, errBadDel)
+			t.Fatalf("%q: expected DELETE vm-prod error and 0 ops, got tx=%+v err=%v", tc.prompt, txBadDel, errBadDel)
 		}
 	}
 
