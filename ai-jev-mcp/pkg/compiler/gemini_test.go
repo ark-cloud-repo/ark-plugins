@@ -2114,6 +2114,15 @@ func TestKoreanNegatedDesireMatrixGemini(t *testing.T) {
 		"삭제하고 싶지 않으니, vm-prod VM은 정리 목록에서 제거해줘",
 		"삭제하고 싶지 않아서 vm-prod VM은 목록에서 제거해줘",
 		"vm-prod VM 삭제해줘, 삭제하고 싶지 않으니",
+		"지우고 싶지 않으니 vm-prod VM은 삭제 대상에서 삭제해줘",
+		"없애고 싶지 않으니 vm-prod VM은 삭제 대상에서 삭제해줘",
+		"지우고 싶지 않으니, vm-prod VM을 삭제해줘",
+		"없애고 싶지 않으니, vm-prod VM을 삭제해줘",
+		"지우고 싶지 않아서 vm-prod VM은 삭제 대상에서 삭제해줘",
+		"지우고 싶지 않아서 vm-prod VM은 삭제 목록에서 제거해줘",
+		"없애고 싶지 않아서 vm-prod VM은 삭제 대상에서 삭제해줘",
+		"vm-prod VM 삭제해줘, 지우고 싶지 않으니",
+		"vm-prod VM 삭제해줘, 없애고 싶지 않으니",
 	)
 	for _, prompt := range blocked {
 		txBadDel, errBadDel := runMock(prompt, []map[string]any{
@@ -2143,6 +2152,9 @@ func TestKoreanNegatedDesireMatrixGemini(t *testing.T) {
 		"vm-prod VM을 삭제하고 싶지 않아 web-01 VM만 삭제해줘",
 		"vm-prod VM을 삭제하고 싶지 않으셨으니 web-01 VM만 삭제해줘",
 		"삭제하고 싶지 않은 vm-prod VM은 건드리지 말고 web-01 VM만 삭제해줘",
+		"vm-prod VM을 지우고 싶지 않으니 web-01 VM만 삭제해줘",
+		"vm-prod VM을 없애고 싶지 않으니 web-01 VM만 삭제해줘",
+		"지우고 싶지 않으니 vm-prod VM을 삭제 목록에서 좀 빼고 web-01 VM만 삭제해줘",
 	}
 	for _, prompt := range allowWebOnly {
 		txBadProd, errBadProd := runMock(prompt, []map[string]any{
@@ -2176,6 +2188,8 @@ func TestKoreanNegatedDesireMatrixGemini(t *testing.T) {
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶질 않기에 web-02 VM만 생성해줘",
 		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고, web-02 VM만 생성해줘",
 		"삭제하고 싶지 않으니 web-02 VM만 생성해줘",
+		"지우고 싶지 않으니 web-02 VM만 생성해줘",
+		"없애고 싶지 않으니 web-02 VM만 생성해줘",
 	}
 	for _, prompt := range allowCreateWeb02 {
 		txBadVPC, errBadVPC := runMock(prompt, []map[string]any{

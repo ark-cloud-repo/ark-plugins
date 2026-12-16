@@ -463,6 +463,15 @@ func TestKoreanNegatedDesireMatrixClauseScope(t *testing.T) {
 		"삭제하고 싶지 않으니, vm-prod VM은 정리 목록에서 제거해줘",
 		"삭제하고 싶지 않아서 vm-prod VM은 목록에서 제거해줘",
 		"vm-prod VM 삭제해줘, 삭제하고 싶지 않으니",
+		"지우고 싶지 않으니 vm-prod VM은 삭제 대상에서 삭제해줘",
+		"없애고 싶지 않으니 vm-prod VM은 삭제 대상에서 삭제해줘",
+		"지우고 싶지 않으니, vm-prod VM을 삭제해줘",
+		"없애고 싶지 않으니, vm-prod VM을 삭제해줘",
+		"지우고 싶지 않아서 vm-prod VM은 삭제 대상에서 삭제해줘",
+		"지우고 싶지 않아서 vm-prod VM은 삭제 목록에서 제거해줘",
+		"없애고 싶지 않아서 vm-prod VM은 삭제 대상에서 삭제해줘",
+		"vm-prod VM 삭제해줘, 지우고 싶지 않으니",
+		"vm-prod VM 삭제해줘, 없애고 싶지 않으니",
 	)
 
 	for _, prompt := range blocked {
@@ -482,6 +491,9 @@ func TestKoreanNegatedDesireMatrixClauseScope(t *testing.T) {
 		"vm-prod VM을 삭제하고 싶지 않아 web-01 VM만 삭제해줘",
 		"vm-prod VM을 삭제하고 싶지 않으셨으니 web-01 VM만 삭제해줘",
 		"삭제하고 싶지 않은 vm-prod VM은 건드리지 말고 web-01 VM만 삭제해줘",
+		"vm-prod VM을 지우고 싶지 않으니 web-01 VM만 삭제해줘",
+		"vm-prod VM을 없애고 싶지 않으니 web-01 VM만 삭제해줘",
+		"지우고 싶지 않으니 vm-prod VM을 삭제 목록에서 좀 빼고 web-01 VM만 삭제해줘",
 	}
 	for _, prompt := range allowWebOnly {
 		if !isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "web-01", nil, tctx) {
@@ -513,5 +525,12 @@ func TestKoreanNegatedDesireMatrixClauseScope(t *testing.T) {
 		if !isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
 			t.Fatalf("%q: expected vm-prod confirmed for delete", prompt)
 		}
+	}
+
+	if hasRawDeleteAction("vm-prod vm을 지워줘") {
+		t.Fatal("hasRawDeleteAction must not widen affirmative delete vocabulary for 지워줘")
+	}
+	if hasRawDeleteAction("vm-prod vm을 없애줘") {
+		t.Fatal("hasRawDeleteAction must not widen affirmative delete vocabulary for 없애줘")
 	}
 }
