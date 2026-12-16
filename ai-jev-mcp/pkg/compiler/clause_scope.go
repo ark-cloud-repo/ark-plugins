@@ -1891,6 +1891,31 @@ func isNamingAsPrefixBefore(s string, idx int) bool {
 	}
 }
 
+func isNegatedOwnershipOrRelationAfterNot(seg string) bool {
+	if !strings.HasPrefix(seg, "not ") && !strings.HasPrefix(seg, "not\t") {
+		return false
+	}
+	rest := strings.TrimSpace(seg[4:])
+	if rest == "" {
+		return false
+	}
+	first := rest
+	if sp := strings.IndexAny(rest, " \t"); sp > 0 {
+		first = rest[:sp]
+	}
+	switch first {
+	case "owned", "own", "owns",
+		"belong", "belongs", "belonged", "belonging",
+		"attached", "assigned", "allocated", "bound", "linked", "connected",
+		"mapped", "pinned", "hosted", "associated", "dedicated",
+		"used", "held", "claimed", "served", "routed",
+		"on", "from", "for", "in", "at", "to", "with", "by":
+		return true
+	default:
+		return false
+	}
+}
+
 func stripReferenceWorkloadPhrases(clause string) string {
 	cur := clause
 	for _, re := range []*regexp.Regexp{reRefWorkEN3, reRefWorkEN2, reRefWorkEN1, reRefWorkKO5, reRefWorkKO1, reRefWorkKO2, reRefWorkKO3, reRefWorkKO4} {
@@ -1900,6 +1925,9 @@ func stripReferenceWorkloadPhrases(clause string) string {
 				m := locs[i]
 				seg := strings.ToLower(cur[m[0]:m[1]])
 				if (strings.HasPrefix(seg, "as ") || strings.HasPrefix(seg, "as\t")) && isNamingAsPrefixBefore(cur, m[0]) {
+					continue
+				}
+				if isNegatedOwnershipOrRelationAfterNot(seg) {
 					continue
 				}
 				cur = cur[:m[0]] + " " + cur[m[1]:]

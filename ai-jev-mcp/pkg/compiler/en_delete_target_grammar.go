@@ -182,7 +182,8 @@ func isENRelativeOrSubordinateIntroducer(tok string) bool {
 func isENRelationalParticiple(tok string) bool {
 	switch tok {
 	case "attached", "mounted", "connected", "bound", "linked", "assigned",
-		"dedicated", "belonging", "associated", "located", "hosted", "running":
+		"dedicated", "belonging", "associated", "located", "hosted", "running",
+		"owned", "used", "held", "claimed", "mapped", "pinned", "routed", "served":
 		return true
 	default:
 		return false
@@ -1173,8 +1174,15 @@ type enFIPOwnerConstraint struct {
 	ExplicitWorkload bool
 }
 
+type enFIPKindConstraint struct {
+	Kind             string
+	ExplicitKind     bool
+	ExplicitWorkload bool
+}
+
 type enFIPConstraints struct {
 	Owners     []enFIPOwnerConstraint
+	OwnerKinds []enFIPKindConstraint
 	FIPAddrs   []string
 	OwnerAddrs []string
 	Conflict   bool
@@ -1299,20 +1307,476 @@ func isKnownFloatingIPInTenant(tctx *TenantContext, ip string) bool {
 	return len(findWorkloadsByFloatingIP(tctx, ip)) > 0
 }
 
+type enPrepOwnerMode uint8
+
+const (
+	enPrepOwnerLoose enPrepOwnerMode = iota
+	enPrepOwnerRelational
+	enPrepOwnerStrict
+)
+
+func isENConstraintTokenStart(s string, pos int) bool {
+	if isTokenStartBoundary(s, pos) {
+		return true
+	}
+	if pos > 0 {
+		switch s[pos-1] {
+		case ':', '=', '/', '|':
+			return true
+		}
+	}
+	return false
+}
+
+func isENBracketItemEnd(s string, pos int) bool {
+	p := skipHorizWS(s, pos)
+	if p >= len(s) {
+		return true
+	}
+	switch s[p] {
+	case ')', ']', '}', ',', ';', '/', '|':
+		return true
+	}
+	if s[p] >= 0x80 {
+		r, _ := utf8.DecodeRuneInString(s[p:])
+		switch r {
+		case '）', '」', '』', '，', '；':
+			return true
+		}
+	}
+	return false
+}
+
+func isENClauseOrConjEnd(s string, pos int) bool {
+	p := skipHorizWS(s, pos)
+	if p >= len(s) {
+		return true
+	}
+	switch s[p] {
+	case '.', ',', ';', '!', '?', ')', ']', '}', '\n', '\r':
+		return true
+	}
+	_, w, ws, we, ok := consumeENWordOrIdent(s, p)
+	if !ok || hasImmediatePossessiveMark(s, ws, we) {
+		return false
+	}
+	switch w {
+	case "and", "or", "but", "while", "whereas", "without", "except", "excluding",
+		"instead", "rather", "other", "which", "that", "who", "whom", "whose", "where":
+		return true
+	default:
+		return false
+	}
+}
+
+func isENStrictOwnershipWord(w string) bool {
+	switch w {
+	case "owned", "belong", "belongs", "belonged", "belonging":
+		return true
+	default:
+		return false
+	}
+}
+
+func isENByStrictOwnershipWord(w string) bool {
+	switch w {
+	case "used", "held", "claimed", "served":
+		return true
+	default:
+		return false
+	}
+}
+
+func isENAttachmentRelationalWord(w string) bool {
+	switch w {
+	case "attached", "mounted", "connected", "bound", "linked", "assigned",
+		"allocated", "provisioned", "dedicated", "associated", "located", "hosted", "running",
+		"configured", "mapped", "pinned", "routed", "pointing", "points", "forwarding", "forwards",
+		"resides", "residing", "sits", "sitting", "lives", "living":
+		return true
+	default:
+		return false
+	}
+}
+
+func isENStrictActiveVerb(w string) bool {
+	switch w {
+	case "owns", "own", "holds", "hold", "claims", "claim":
+		return true
+	default:
+		return false
+	}
+}
+
+func isENActiveOwnershipVerb(w string) bool {
+	if isENStrictActiveVerb(w) {
+		return true
+	}
+	switch w {
+	case "uses", "use", "using", "carries", "carry":
+		return true
+	default:
+		return false
+	}
+}
+
+func isENOwnershipVerbWord(w string) bool {
+	return isENStrictOwnershipWord(w) || isENByStrictOwnershipWord(w) || isENActiveOwnershipVerb(w) || w == "has" || w == "have" || w == "had"
+}
+
+func isENMannerAdverb(w string) bool {
+	switch w {
+	case "currently", "exclusively", "directly", "solely", "only", "explicitly", "actually", "presently":
+		return true
+	default:
+		return false
+	}
+}
+
+func isENIndefiniteConflictDet(w string) bool {
+	switch w {
+	case "another", "different", "wrong", "other":
+		return true
+	default:
+		return false
+	}
+}
+
+func isENInvalidOwnerPlaceholder(id string, tctx *TenantContext) bool {
+	if tctx != nil && findWorkloadContext(tctx, id) != nil {
+		return false
+	}
+	switch id {
+	case "unknown", "none", "null", "nil", "n/a", "na", "tbd", "empty", "unset",
+		"someone", "somebody", "anyone", "anybody", "nobody", "noone", "everyone", "everybody",
+		"another", "other", "different", "wrong", "same", "self", "else",
+		"owns", "own", "owned", "belong", "belongs", "belonged", "belonging",
+		"holds", "hold", "held", "uses", "use", "used", "claims", "claim", "claimed",
+		"carries", "carry", "has", "have", "had", "served",
+		"is", "am", "are", "was", "were", "be", "been", "being", "do", "does", "did",
+		"will", "would", "can", "could", "should", "may", "might", "must":
+		return true
+	default:
+		return false
+	}
+}
+
+func consumeENNtContraction(s, wLow string, wEnd int) (int, bool) {
+	switch wLow {
+	case "isn", "aren", "wasn", "weren", "doesn", "don", "didn", "hasn", "haven", "hadn", "won", "can":
+	default:
+		return 0, false
+	}
+	if wEnd >= len(s) {
+		return 0, false
+	}
+	rest := s[wEnd:]
+	after := 0
+	if len(rest) >= 2 && rest[0] == '\'' && (rest[1] == 't' || rest[1] == 'T') {
+		after = wEnd + 2
+	} else if strings.HasPrefix(rest, "’t") || strings.HasPrefix(rest, "’T") {
+		after = wEnd + len("’t")
+	} else {
+		return 0, false
+	}
+	if after >= len(s) || (!isASCIIWordByte(s[after]) && s[after] != '-' && s[after] != '_') {
+		return after, true
+	}
+	return 0, false
+}
+
+func skipOptionalColonOrEquals(s string, pos int) int {
+	cur := skipHorizWS(s, pos)
+	if cur < len(s) && (s[cur] == ':' || s[cur] == '=') {
+		return skipHorizWS(s, cur+1)
+	}
+	return cur
+}
+
+func parseENConstraintLabel(s string, pos int, inBracket bool, unclosedQuote []bool) (string, string, bool, bool, int, bool) {
+	_, w1, w1Start, w1End, ok1 := consumeENWordOrIdent(s, pos)
+	if !ok1 || hasImmediatePossessiveMark(s, w1Start, w1End) {
+		return "", "", false, false, 0, false
+	}
+	matchSep := func(keyEnd int, allowIs bool, requireIPAfterIs bool) (int, bool) {
+		cur := skipHorizWS(s, keyEnd)
+		if cur < len(s) && (s[cur] == ':' || s[cur] == '=') {
+			return skipHorizWS(s, cur+1), true
+		}
+		if !allowIs {
+			return 0, false
+		}
+		_, w, ws, we, ok := consumeENWordOrIdent(s, cur)
+		if !ok || (w != "is" && w != "was") || hasImmediatePossessiveMark(s, ws, we) {
+			return 0, false
+		}
+		afterIs := skipHorizWS(s, we)
+		if requireIPAfterIs {
+			if _, _, ok6 := consumeENIPv6At(s, afterIs); ok6 {
+				return afterIs, true
+			}
+			_, _, ts, te, tokOK := consumeENWordOrIdent(s, afterIs)
+			if tokOK {
+				if _, ok4 := isStandaloneIPAddr(s, ts, te); ok4 {
+					return afterIs, true
+				}
+			}
+			return 0, false
+		}
+		return afterIs, true
+	}
+
+	if _, w2, w2Start, w2End, ok2 := consumeENWordOrIdent(s, w1End); ok2 && !hasImmediatePossessiveMark(s, w2Start, w2End) {
+		switch {
+		case w1 == "owner" && (w2 == "id" || w2 == "name"):
+			if vp, ok := matchSep(w2End, true, false); ok {
+				return "owner", "", false, false, vp, true
+			}
+		case w1 == "owner" && (w2 == "kind" || w2 == "type"):
+			if vp, ok := matchSep(w2End, true, false); ok {
+				return "kind", "", false, false, vp, true
+			}
+		case w1 == "workload" && (w2 == "id" || w2 == "name"):
+			if vp, ok := matchSep(w2End, true, false); ok {
+				return "owner", KindVirtualMachine, false, true, vp, true
+			}
+		case w1 == "workload" && (w2 == "kind" || w2 == "type"):
+			if vp, ok := matchSep(w2End, true, false); ok {
+				return "kind", "", false, false, vp, true
+			}
+		case w1 == "resource" && (w2 == "id" || w2 == "name"):
+			if vp, ok := matchSep(w2End, true, false); ok {
+				return "owner", "", false, false, vp, true
+			}
+		case w1 == "resource" && (w2 == "kind" || w2 == "type"):
+			if vp, ok := matchSep(w2End, true, false); ok {
+				return "kind", "", false, false, vp, true
+			}
+		case (w1 == "vm" || w1 == "instance") && (w2 == "id" || w2 == "name"):
+			if vp, ok := matchSep(w2End, true, false); ok {
+				return "owner", KindVirtualMachine, true, false, vp, true
+			}
+		case w1 == "virtual" && w2 == "machine":
+			if vp, ok := matchSep(w2End, false, false); ok {
+				return "owner", KindVirtualMachine, true, false, vp, true
+			}
+		case (w1 == "pod" || w1 == "container" || w1 == "function") && (w2 == "id" || w2 == "name"):
+			if vp, ok := matchSep(w2End, true, false); ok {
+				return "owner", KindPod, true, false, vp, true
+			}
+		case (w1 == "host" || w1 == "server" || w1 == "target") && (w2 == "id" || w2 == "name"):
+			if vp, ok := matchSep(w2End, inBracket, false); ok {
+				return "owner", "", false, false, vp, true
+			}
+		case w1 == "floating" && w2 == "ip":
+			if vp, ok := matchSep(w2End, false, false); ok {
+				return "ip", "", false, false, vp, true
+			}
+		case w1 == "ip" && w2 == "address":
+			if vp, ok := matchSep(w2End, true, true); ok {
+				return "ip", "", false, false, vp, true
+			}
+		case (w1 == "owned" && w2 == "by") || ((w1 == "attached" || w1 == "bound" || w1 == "assigned" || w1 == "belongs") && w2 == "to"):
+			if vp, ok := matchSep(w2End, false, false); ok {
+				return "owner", "", false, false, vp, true
+			}
+		}
+	}
+
+	switch w1 {
+	case "owner", "owner_id", "owner-id", "ownerid", "owner_name", "owner-name":
+		if vp, ok := matchSep(w1End, true, false); ok {
+			return "owner", "", false, false, vp, true
+		}
+		if w1 == "owner" || w1 == "owner_id" || w1 == "owner-id" {
+			cur := skipHorizWS(s, w1End)
+			if cur > w1End {
+				if k, _, _, _, _, kPoss, _, kOK := consumeENKindNoun(s, cur, unclosedQuote); kOK && !kPoss && isENWorkloadCompatibleKind(k) {
+					return "owner", "", false, false, cur, true
+				}
+				if id, _, _, idQuoted, _, okID := consumeENTargetIdentifier(s, cur); okID && (idQuoted || !isENInvalidOwnerPlaceholder(id, nil)) {
+					return "owner", "", false, false, cur, true
+				}
+			}
+		}
+	case "workload_id", "workload-id", "workloadid", "workload_name", "workload-name":
+		if vp, ok := matchSep(w1End, true, false); ok {
+			return "owner", KindVirtualMachine, false, true, vp, true
+		}
+		if w1 == "workload_id" || w1 == "workload-id" {
+			cur := skipHorizWS(s, w1End)
+			if cur > w1End {
+				if k, _, _, _, _, kPoss, _, kOK := consumeENKindNoun(s, cur, unclosedQuote); kOK && !kPoss && isENWorkloadCompatibleKind(k) {
+					return "owner", KindVirtualMachine, false, true, cur, true
+				}
+				if id, _, _, idQuoted, _, okID := consumeENTargetIdentifier(s, cur); okID && (idQuoted || !isENInvalidOwnerPlaceholder(id, nil)) {
+					return "owner", KindVirtualMachine, false, true, cur, true
+				}
+			}
+		}
+	case "vm_id", "vm-id", "vmid", "vm_name", "vm-name", "instance_id", "instance-id", "instance_name", "instance-name":
+		if vp, ok := matchSep(w1End, true, false); ok {
+			return "owner", KindVirtualMachine, true, false, vp, true
+		}
+	case "pod_id", "pod-id", "podid", "pod_name", "pod-name", "container_id", "container-id", "container_name", "container-name", "function_id", "function-id":
+		if vp, ok := matchSep(w1End, true, false); ok {
+			return "owner", KindPod, true, false, vp, true
+		}
+	case "host", "server", "target", "resource":
+		if vp, ok := matchSep(w1End, false, false); ok {
+			return "owner", "", false, false, vp, true
+		}
+	case "host_id", "host-id", "hostname", "host_name", "host-name",
+		"server_id", "server-id", "server_name", "server-name",
+		"target_id", "target-id", "target_name", "target-name",
+		"resource_id", "resource-id", "resource_name", "resource-name",
+		"attached_to", "attached-to", "bound_to", "bound-to", "assigned_to", "assigned-to", "owned_by", "owned-by", "belongs_to", "belongs-to":
+		if vp, ok := matchSep(w1End, inBracket, false); ok {
+			return "owner", "", false, false, vp, true
+		}
+	case "vm", "virtual-machine", "instance":
+		if vp, ok := matchSep(w1End, false, false); ok {
+			return "owner", KindVirtualMachine, true, false, vp, true
+		}
+	case "pod", "container", "function":
+		if vp, ok := matchSep(w1End, false, false); ok {
+			return "owner", KindPod, true, false, vp, true
+		}
+	case "workload":
+		if vp, ok := matchSep(w1End, false, false); ok {
+			return "owner", KindVirtualMachine, false, true, vp, true
+		}
+	case "owner_kind", "owner-kind", "owner_type", "owner-type", "workload_kind", "workload-kind", "resource_kind", "resource-kind":
+		if vp, ok := matchSep(w1End, true, false); ok {
+			return "kind", "", false, false, vp, true
+		}
+	case "kind", "type":
+		if vp, ok := matchSep(w1End, inBracket, false); ok {
+			return "kind", "", false, false, vp, true
+		}
+	case "ip", "fip", "floating_ip", "floating-ip", "ip_address", "ip-address", "address", "addr":
+		if vp, ok := matchSep(w1End, true, true); ok {
+			return "ip", "", false, false, vp, true
+		}
+	}
+	return "", "", false, false, 0, false
+}
+
+func parseENStrictOwnerExpr(
+	s string,
+	pos int,
+	initialKind string,
+	initialExp bool,
+	initialWork bool,
+	unclosedQuote []bool,
+	tctx *TenantContext,
+) (enFIPOwnerConstraint, int, bool) {
+	cur := consumeENPreTargetModifiers(s, skipHorizWS(s, pos), false, unclosedQuote)
+	if cur >= len(s) {
+		return enFIPOwnerConstraint{}, pos, false
+	}
+	if _, _, ok6 := consumeENIPv6At(s, cur); ok6 {
+		return enFIPOwnerConstraint{}, pos, false
+	}
+	if _, _, ts, te, tokOK := consumeENWordOrIdent(s, cur); tokOK {
+		if _, isIP := isStandaloneIPAddr(s, ts, te); isIP {
+			return enFIPOwnerConstraint{}, pos, false
+		}
+	}
+
+	ownerKind, ownerExp, ownerWork := initialKind, initialExp, initialWork
+	if k, ek, ew, _, _, kPoss, kAfter, kOK := consumeENKindNoun(s, cur, unclosedQuote); kOK {
+		if kPoss {
+			return enFIPOwnerConstraint{}, pos, false
+		}
+		mk, mek, mew, okMerge := mergeENOwnerKind(ownerKind, ownerExp, ownerWork, k, ek, ew)
+		if !okMerge {
+			return enFIPOwnerConstraint{}, pos, false
+		}
+		ownerKind, ownerExp, ownerWork = mk, mek, mew
+		afterSep := skipOptionalColonOrEquals(s, kAfter)
+		cur, _ = consumeENNamingPrefix(s, afterSep, true, unclosedQuote)
+	} else {
+		cur, _ = consumeENNamingPrefix(s, cur, false, unclosedQuote)
+	}
+
+	id, idStart, idEnd, idQuoted, hardFail, okID := consumeENTargetIdentifier(s, cur)
+	if hardFail || !okID || (!idQuoted && isENInvalidOwnerPlaceholder(id, tctx)) {
+		return enFIPOwnerConstraint{}, pos, false
+	}
+	if _, hasPoss := consumeENPossessiveSuffix(s, idStart, idEnd, idQuoted, unclosedQuote); hasPoss {
+		return enFIPOwnerConstraint{}, pos, false
+	}
+
+	finalEnd := idEnd
+	for echoCount := 0; echoCount < 2; echoCount++ {
+		ek2, ek2Exp, ek2Work, _, echoEnd, echoPoss, _, echoOK := consumeENKindNoun(s, finalEnd, unclosedQuote)
+		if !echoOK {
+			break
+		}
+		if echoPoss {
+			return enFIPOwnerConstraint{}, pos, false
+		}
+		mk, mek, mew, okMerge := mergeENOwnerKind(ownerKind, ownerExp, ownerWork, ek2, ek2Exp, ek2Work)
+		if !okMerge {
+			return enFIPOwnerConstraint{}, pos, false
+		}
+		ownerKind, ownerExp, ownerWork = mk, mek, mew
+		finalEnd = echoEnd
+	}
+
+	return enFIPOwnerConstraint{
+		ID:               id,
+		Kind:             ownerKind,
+		ExplicitKind:     ownerExp,
+		ExplicitWorkload: ownerWork,
+	}, finalEnd, true
+}
+
 func parseENOwnerAfterPrep(
 	s string,
 	prepEnd int,
 	prep string,
-	isRelational bool,
+	mode enPrepOwnerMode,
 	unclosedQuote []bool,
 	tctx *TenantContext,
 ) (enFIPOwnerConstraint, int, bool, bool) {
 	cur := consumeENPreTargetModifiers(s, prepEnd, false, unclosedQuote)
+	if _, detLow, detStart, detEnd, detOK := consumeENWordOrIdent(s, cur); detOK &&
+		!hasImmediatePossessiveMark(s, detStart, detEnd) &&
+		isENIndefiniteConflictDet(detLow) {
+		if mode != enPrepOwnerLoose {
+			return enFIPOwnerConstraint{}, prepEnd, false, true
+		}
+		if k, _, _, _, _, _, _, kOK := consumeENKindNoun(s, detEnd, unclosedQuote); kOK && isENWorkloadCompatibleKind(k) {
+			return enFIPOwnerConstraint{}, prepEnd, false, true
+		}
+		if _, nw, nws, nwe, nok := consumeENWordOrIdent(s, detEnd); nok && !hasImmediatePossessiveMark(s, nws, nwe) {
+			switch nw {
+			case "owner", "host", "server", "workload", "instance":
+				return enFIPOwnerConstraint{}, prepEnd, false, true
+			}
+		}
+	}
+
+	if lblKind, impK, impExp, impWork, valPos, lblOK := parseENConstraintLabel(s, cur, false, unclosedQuote); lblOK {
+		if lblKind == "owner" {
+			owner, endPos, ok := parseENStrictOwnerExpr(s, valPos, impK, impExp, impWork, unclosedQuote, tctx)
+			if !ok {
+				return enFIPOwnerConstraint{}, prepEnd, false, true
+			}
+			return owner, endPos, true, false
+		}
+	}
+
 	if k, ek, ew, _, _, kPoss, kAfter, kOK := consumeENKindNoun(s, cur, unclosedQuote); kOK {
 		if kPoss {
 			return enFIPOwnerConstraint{}, prepEnd, false, true
 		}
 		if k == KindSubnet || k == KindVPC {
+			if mode == enPrepOwnerStrict {
+				return enFIPOwnerConstraint{}, prepEnd, false, true
+			}
 			afterName, _ := consumeENNamingPrefix(s, kAfter, true, unclosedQuote)
 			_, _, idEnd, _, hardFail, okID := consumeENTargetIdentifier(s, afterName)
 			if hardFail || !okID {
@@ -1323,9 +1787,10 @@ func parseENOwnerAfterPrep(
 		if !isENWorkloadCompatibleKind(k) {
 			return enFIPOwnerConstraint{}, prepEnd, false, true
 		}
-		afterName, _ := consumeENNamingPrefix(s, kAfter, true, unclosedQuote)
+		afterSep := skipOptionalColonOrEquals(s, kAfter)
+		afterName, _ := consumeENNamingPrefix(s, afterSep, true, unclosedQuote)
 		id, idStart, idEnd, idQuoted, hardFail, okID := consumeENTargetIdentifier(s, afterName)
-		if hardFail || !okID {
+		if hardFail || !okID || (!idQuoted && isENInvalidOwnerPlaceholder(id, tctx)) {
 			return enFIPOwnerConstraint{}, prepEnd, false, true
 		}
 		if _, hasPoss := consumeENPossessiveSuffix(s, idStart, idEnd, idQuoted, unclosedQuote); hasPoss {
@@ -1333,7 +1798,11 @@ func parseENOwnerAfterPrep(
 		}
 		finalEnd := idEnd
 		ownerKind, ownerExp, ownerWork := k, ek, ew
-		if ek2, ek2Exp, ek2Work, _, echoEnd, echoPoss, _, echoOK := consumeENKindNoun(s, idEnd, unclosedQuote); echoOK {
+		for echoCount := 0; echoCount < 2; echoCount++ {
+			ek2, ek2Exp, ek2Work, _, echoEnd, echoPoss, _, echoOK := consumeENKindNoun(s, finalEnd, unclosedQuote)
+			if !echoOK {
+				break
+			}
 			if echoPoss {
 				return enFIPOwnerConstraint{}, prepEnd, false, true
 			}
@@ -1355,7 +1824,7 @@ func parseENOwnerAfterPrep(
 	afterName, usedNaming := consumeENNamingPrefix(s, cur, false, unclosedQuote)
 	if usedNaming {
 		id, idStart, idEnd, idQuoted, hardFail, okID := consumeENTargetIdentifier(s, afterName)
-		if hardFail || !okID {
+		if hardFail || !okID || (!idQuoted && isENInvalidOwnerPlaceholder(id, tctx)) {
 			return enFIPOwnerConstraint{}, prepEnd, false, true
 		}
 		if _, hasPoss := consumeENPossessiveSuffix(s, idStart, idEnd, idQuoted, unclosedQuote); hasPoss {
@@ -1363,11 +1832,19 @@ func parseENOwnerAfterPrep(
 		}
 		finalEnd := idEnd
 		ownerKind, ownerExp, ownerWork := "", false, false
-		if ek2, ek2Exp, ek2Work, _, echoEnd, echoPoss, _, echoOK := consumeENKindNoun(s, idEnd, unclosedQuote); echoOK {
-			if echoPoss || !isENWorkloadCompatibleKind(ek2) {
+		for echoCount := 0; echoCount < 2; echoCount++ {
+			ek2, ek2Exp, ek2Work, _, echoEnd, echoPoss, _, echoOK := consumeENKindNoun(s, finalEnd, unclosedQuote)
+			if !echoOK {
+				break
+			}
+			if echoPoss {
 				return enFIPOwnerConstraint{}, prepEnd, false, true
 			}
-			ownerKind, ownerExp, ownerWork = ek2, ek2Exp, ek2Work
+			mk, mek, mew, okMerge := mergeENOwnerKind(ownerKind, ownerExp, ownerWork, ek2, ek2Exp, ek2Work)
+			if !okMerge {
+				return enFIPOwnerConstraint{}, prepEnd, false, true
+			}
+			ownerKind, ownerExp, ownerWork = mk, mek, mew
 			finalEnd = echoEnd
 		}
 		return enFIPOwnerConstraint{
@@ -1379,13 +1856,18 @@ func parseENOwnerAfterPrep(
 	}
 
 	ipStart := skipHorizWS(s, cur)
-	if _, ip6End, ok6 := consumeENIPv6At(s, ipStart); ok6 {
-		_ = ip6End
+	if _, _, ok6 := consumeENIPv6At(s, ipStart); ok6 {
+		if mode == enPrepOwnerStrict {
+			return enFIPOwnerConstraint{}, prepEnd, false, true
+		}
 		return enFIPOwnerConstraint{}, prepEnd, false, false
 	}
-	_, _, tokStart, tokEnd, tokOK := consumeENWordOrIdent(s, cur)
+	_, tokLow, tokStart, tokEnd, tokOK := consumeENWordOrIdent(s, cur)
 	if tokOK {
 		if _, isIP := isStandaloneIPAddr(s, tokStart, tokEnd); isIP {
+			if mode == enPrepOwnerStrict {
+				return enFIPOwnerConstraint{}, prepEnd, false, true
+			}
 			return enFIPOwnerConstraint{}, prepEnd, false, false
 		}
 	}
@@ -1395,46 +1877,101 @@ func parseENOwnerAfterPrep(
 		return enFIPOwnerConstraint{}, prepEnd, false, true
 	}
 	if !okID {
+		if mode == enPrepOwnerStrict {
+			return enFIPOwnerConstraint{}, prepEnd, false, true
+		}
+		if mode == enPrepOwnerRelational {
+			if tokOK && (tokLow == "nic" || tokLow == "interface") {
+				_, nwLow, _, nwEnd, nwOK := consumeENWordOrIdent(s, tokEnd)
+				if nwOK && isNICLikeToken(nwLow, tctx) && matchingKindIsOnlyNIC(nwLow, tctx) {
+					return enFIPOwnerConstraint{}, nwEnd, false, false
+				}
+			}
+			return enFIPOwnerConstraint{}, prepEnd, false, true
+		}
 		return enFIPOwnerConstraint{}, prepEnd, false, false
 	}
 	if possEnd, hasPoss := consumeENPossessiveSuffix(s, idStart, idEnd, idQuoted, unclosedQuote); hasPoss {
 		if tctx != nil && findWorkloadContext(tctx, id) != nil {
 			return enFIPOwnerConstraint{}, prepEnd, false, true
 		}
+		if mode != enPrepOwnerLoose {
+			return enFIPOwnerConstraint{}, prepEnd, false, true
+		}
 		return enFIPOwnerConstraint{}, possEnd, false, false
 	}
 	if ek2, ek2Exp, ek2Work, _, echoEnd, echoPoss, _, echoOK := consumeENKindNoun(s, idEnd, unclosedQuote); echoOK {
 		if ek2 == KindSubnet || ek2 == KindVPC {
+			if mode == enPrepOwnerStrict {
+				return enFIPOwnerConstraint{}, prepEnd, false, true
+			}
 			return enFIPOwnerConstraint{}, echoEnd, false, false
 		}
 		if echoPoss || !isENWorkloadCompatibleKind(ek2) {
 			return enFIPOwnerConstraint{}, prepEnd, false, true
 		}
+		finalEnd := echoEnd
+		ownerKind, ownerExp, ownerWork := ek2, ek2Exp, ek2Work
+		if ek3, ek3Exp, ek3Work, _, echoEnd2, echoPoss2, _, echoOK2 := consumeENKindNoun(s, finalEnd, unclosedQuote); echoOK2 {
+			if echoPoss2 {
+				return enFIPOwnerConstraint{}, prepEnd, false, true
+			}
+			mk, mek, mew, okMerge := mergeENOwnerKind(ownerKind, ownerExp, ownerWork, ek3, ek3Exp, ek3Work)
+			if !okMerge {
+				return enFIPOwnerConstraint{}, prepEnd, false, true
+			}
+			ownerKind, ownerExp, ownerWork = mk, mek, mew
+			finalEnd = echoEnd2
+		}
 		return enFIPOwnerConstraint{
 			ID:               id,
-			Kind:             ek2,
-			ExplicitKind:     ek2Exp,
-			ExplicitWorkload: ek2Work,
-		}, echoEnd, true, false
+			Kind:             ownerKind,
+			ExplicitKind:     ownerExp,
+			ExplicitWorkload: ownerWork,
+		}, finalEnd, true, false
 	}
 	if tctx != nil && findWorkloadContext(tctx, id) != nil {
 		return enFIPOwnerConstraint{ID: id}, idEnd, true, false
 	}
 	if tctx != nil && (findSubnetContext(tctx, id) != nil || findVPCContext(tctx, id) != nil || strings.EqualFold(tctx.TenantID, id)) {
+		if mode == enPrepOwnerStrict {
+			return enFIPOwnerConstraint{}, prepEnd, false, true
+		}
 		return enFIPOwnerConstraint{}, idEnd, false, false
 	}
 	if advEnd, okAdv := consumeENTimeAdverbialTail(s, idStart); okAdv {
+		if mode == enPrepOwnerStrict {
+			return enFIPOwnerConstraint{}, prepEnd, false, true
+		}
 		return enFIPOwnerConstraint{}, advEnd, false, false
 	}
 	if isAllDigitsASCII(id) {
 		if _, w2, w2Start, w2End, ok2 := consumeENWordOrIdent(s, idEnd); ok2 && isENTimeUnitNoun(w2) && !hasImmediatePossessiveMark(s, w2Start, w2End) {
+			if mode == enPrepOwnerStrict {
+				return enFIPOwnerConstraint{}, prepEnd, false, true
+			}
 			return enFIPOwnerConstraint{}, w2End, false, false
 		}
 	}
 	if isNICLikeToken(id, tctx) && matchingKindIsOnlyNIC(id, tctx) {
+		if mode == enPrepOwnerStrict {
+			return enFIPOwnerConstraint{}, prepEnd, false, true
+		}
 		return enFIPOwnerConstraint{}, idEnd, false, false
 	}
-	if (prep != "for" || isRelational) && (isCompoundIdentifier(id) || idQuoted) {
+	if !idQuoted && isENInvalidOwnerPlaceholder(id, tctx) {
+		if mode != enPrepOwnerLoose {
+			return enFIPOwnerConstraint{}, prepEnd, false, true
+		}
+		return enFIPOwnerConstraint{}, idEnd, false, false
+	}
+	if mode == enPrepOwnerStrict {
+		return enFIPOwnerConstraint{ID: id}, idEnd, true, false
+	}
+	if mode == enPrepOwnerRelational && (prep == "to" || prep == "on" || prep == "onto") {
+		return enFIPOwnerConstraint{ID: id}, idEnd, true, false
+	}
+	if (prep != "for" || mode != enPrepOwnerLoose) && (isCompoundIdentifier(id) || idQuoted) {
 		return enFIPOwnerConstraint{ID: id}, idEnd, true, false
 	}
 	return enFIPOwnerConstraint{}, idEnd, false, false
@@ -1470,6 +2007,19 @@ func scanENFIPConstraintSpan(
 	}
 	slice := s[:end]
 	bracketDepth := 0
+	ownersBeforeRel := len(out.Owners)
+	inRelativeClause := false
+	relSawNegation := false
+	relSawUnresolvedKind := false
+
+	recordIP := func(ip string) {
+		if addrIsOwnerScoped {
+			out.OwnerAddrs = append(out.OwnerAddrs, ip)
+		} else {
+			out.FIPAddrs = append(out.FIPAddrs, ip)
+		}
+	}
+
 	for pos := start; pos < end; {
 		r, w := utf8.DecodeRuneInString(slice[pos:])
 		if w < 1 {
@@ -1498,41 +2048,427 @@ func scanENFIPConstraintSpan(
 			}
 			pos += w
 			continue
-		case '"', '`', '“', '”', '‘', '’':
+		case '”':
 			pos += w
 			continue
-		case '\'':
-			if pos == start || !isASCIIWordByte(slice[pos-1]) {
-				pos++
+		case '’':
+			if pos > start && isASCIIWordByte(slice[pos-1]) {
+				pos += w
 				continue
 			}
 		}
+
 		if ip6, ip6End, ok6 := consumeENIPv6At(slice, pos); ok6 {
-			if addrIsOwnerScoped {
-				out.OwnerAddrs = append(out.OwnerAddrs, ip6)
-			} else {
-				out.FIPAddrs = append(out.FIPAddrs, ip6)
-			}
+			recordIP(ip6)
 			pos = ip6End
 			continue
 		}
-		if (inBracket || bracketDepth > 0) && isTokenStartBoundary(slice, pos) {
-			if k, ek, ew, _, _, kPoss, kAfter, kOK := consumeENKindNoun(slice, pos, st.unclosedQuote); kOK {
-				if !kPoss && isENWorkloadCompatibleKind(k) {
-					afterName, usedNaming := consumeENNamingPrefix(slice, kAfter, true, st.unclosedQuote)
-					id, idStart, idEnd, idQuoted, hardFail, okID := consumeENTargetIdentifier(slice, afterName)
-					if hardFail {
+
+		_, wLow, wStart, wEnd, wOK := consumeENWordOrIdent(slice, pos)
+		if wOK && !inBracket && bracketDepth == 0 {
+			if isENFIPSubordinateStopWord(wLow) && !hasImmediatePossessiveMark(slice, wStart, wEnd) {
+				return
+			}
+			if (wLow == "instead" || wLow == "rather" || wLow == "other") && !hasImmediatePossessiveMark(slice, wStart, wEnd) {
+				_, w2Low, w2Start, w2End, ok2 := consumeENWordOrIdent(slice, wEnd)
+				if ok2 && !hasImmediatePossessiveMark(slice, w2Start, w2End) &&
+					(((wLow == "instead" || wLow == "rather") && (w2Low == "of" || w2Low == "than")) ||
+						(wLow == "other" && w2Low == "than")) {
+					return
+				}
+			}
+		}
+
+		if wOK {
+			if ip, isIP := isStandaloneIPAddr(slice, wStart, wEnd); isIP {
+				recordIP(ip)
+				pos = wEnd
+				continue
+			}
+		}
+
+		inAnyBracket := inBracket || bracketDepth > 0
+		if isENConstraintTokenStart(slice, pos) {
+			if lblKind, impK, impExp, impWork, valPos, lblOK := parseENConstraintLabel(slice, pos, inAnyBracket, st.unclosedQuote); lblOK {
+				switch lblKind {
+				case "owner":
+					owner, endPos, ok := parseENStrictOwnerExpr(slice, valPos, impK, impExp, impWork, st.unclosedQuote, tctx)
+					if !ok {
 						out.Conflict = true
 						return
 					}
-					if okID && (usedNaming || idQuoted || isCompoundIdentifier(id) || (tctx != nil && findWorkloadContext(tctx, id) != nil)) {
+					out.Owners = append(out.Owners, owner)
+					pos = endPos
+					continue
+				case "kind":
+					cur := consumeENPreTargetModifiers(slice, valPos, false, st.unclosedQuote)
+					k, ek, ew, _, kEnd, kPoss, kAfter, kOK := consumeENKindNoun(slice, cur, st.unclosedQuote)
+					if !kOK || kPoss || !isENWorkloadCompatibleKind(k) {
+						out.Conflict = true
+						return
+					}
+					out.OwnerKinds = append(out.OwnerKinds, enFIPKindConstraint{
+						Kind:             k,
+						ExplicitKind:     ek,
+						ExplicitWorkload: ew,
+					})
+					if kAfter > kEnd {
+						pos = kAfter
+					} else {
+						pos = kEnd
+					}
+					continue
+				case "ip":
+					cur := skipHorizWS(slice, valPos)
+					if ip6, ip6End, ok6 := consumeENIPv6At(slice, cur); ok6 {
+						recordIP(ip6)
+						pos = ip6End
+						continue
+					}
+					_, _, ts, te, tokOK := consumeENWordOrIdent(slice, cur)
+					if tokOK {
+						if ip4, ok4 := isStandaloneIPAddr(slice, ts, te); ok4 {
+							recordIP(ip4)
+							pos = te
+							continue
+						}
+					}
+					out.Conflict = true
+					return
+				}
+			}
+		}
+
+		if wOK && !hasImmediatePossessiveMark(slice, wStart, wEnd) {
+			if wLow == "whose" {
+				inRelativeClause = true
+				ownersBeforeRel = len(out.Owners)
+				relSawNegation = false
+				relSawUnresolvedKind = false
+				_, w2, w2Start, w2End, ok2 := consumeENWordOrIdent(slice, wEnd)
+				if !ok2 || hasImmediatePossessiveMark(slice, w2Start, w2End) {
+					out.Conflict = true
+					return
+				}
+				switch w2 {
+				case "owner", "workload", "vm", "pod", "instance", "container", "host", "server":
+					impK, impExp, impWork := "", false, false
+					switch w2 {
+					case "vm", "instance":
+						impK, impExp = KindVirtualMachine, true
+					case "pod", "container":
+						impK, impExp = KindPod, true
+					case "workload":
+						impK, impWork = KindVirtualMachine, true
+					}
+					cur := skipHorizWS(slice, w2End)
+					_, cw, cws, cwe, cok := consumeENWordOrIdent(slice, cur)
+					if cok && !hasImmediatePossessiveMark(slice, cws, cwe) {
+						if ntEnd, isNt := consumeENNtContraction(slice, cw, cwe); isNt {
+							_ = ntEnd
+							out.Conflict = true
+							return
+						}
+						if cw == "is" || cw == "was" || cw == "remains" || cw == "equals" {
+							afterCop := skipHorizWS(slice, cwe)
+							_, nw, nws, nwe, nok := consumeENWordOrIdent(slice, afterCop)
+							if nok && !hasImmediatePossessiveMark(slice, nws, nwe) && (nw == "not" || nw == "never" || nw == "no") {
+								out.Conflict = true
+								return
+							}
+							owner, endPos, ok := parseENStrictOwnerExpr(slice, afterCop, impK, impExp, impWork, st.unclosedQuote, tctx)
+							if !ok {
+								out.Conflict = true
+								return
+							}
+							out.Owners = append(out.Owners, owner)
+							pos = endPos
+							continue
+						}
+					}
+					if cur < len(slice) && (slice[cur] == ':' || slice[cur] == '=') {
+						owner, endPos, ok := parseENStrictOwnerExpr(slice, cur+1, impK, impExp, impWork, st.unclosedQuote, tctx)
+						if !ok {
+							out.Conflict = true
+							return
+						}
+						out.Owners = append(out.Owners, owner)
+						pos = endPos
+						continue
+					}
+					out.Conflict = true
+					return
+				case "ip", "fip", "address":
+					cur := w2End
+					if w2 == "ip" {
+						if _, w3, w3s, w3e, ok3 := consumeENWordOrIdent(slice, w2End); ok3 && w3 == "address" && !hasImmediatePossessiveMark(slice, w3s, w3e) {
+							cur = w3e
+						}
+					}
+					cur = skipHorizWS(slice, cur)
+					if cur < len(slice) && (slice[cur] == ':' || slice[cur] == '=') {
+						cur = skipHorizWS(slice, cur+1)
+					} else {
+						_, cw, cws, cwe, cok := consumeENWordOrIdent(slice, cur)
+						if !cok || hasImmediatePossessiveMark(slice, cws, cwe) {
+							out.Conflict = true
+							return
+						}
+						if _, isNt := consumeENNtContraction(slice, cw, cwe); isNt {
+							out.Conflict = true
+							return
+						}
+						if cw != "is" && cw != "was" && cw != "equals" {
+							out.Conflict = true
+							return
+						}
+						cur = skipHorizWS(slice, cwe)
+					}
+					if ip6, ip6End, ok6 := consumeENIPv6At(slice, cur); ok6 {
+						recordIP(ip6)
+						pos = ip6End
+						continue
+					}
+					_, _, ts, te, tokOK := consumeENWordOrIdent(slice, cur)
+					if tokOK {
+						if ip4, ok4 := isStandaloneIPAddr(slice, ts, te); ok4 {
+							recordIP(ip4)
+							pos = te
+							continue
+						}
+					}
+					out.Conflict = true
+					return
+				}
+				pos = wEnd
+				continue
+			}
+			if wLow == "that" || wLow == "which" || wLow == "who" || wLow == "whom" || wLow == "where" {
+				inRelativeClause = true
+				ownersBeforeRel = len(out.Owners)
+				relSawNegation = false
+				relSawUnresolvedKind = false
+				pos = wEnd
+				continue
+			}
+
+			if ntEnd, isNt := consumeENNtContraction(slice, wLow, wEnd); isNt {
+				relSawNegation = true
+				pos = ntEnd
+				continue
+			}
+			if wLow == "not" || wLow == "never" || wLow == "neither" || wLow == "nor" || wLow == "cannot" {
+				relSawNegation = true
+				pos = wEnd
+				continue
+			}
+			if wLow == "no" {
+				if _, w2, w2s, w2e, ok2 := consumeENWordOrIdent(slice, wEnd); ok2 && !hasImmediatePossessiveMark(slice, w2s, w2e) {
+					if w2 == "owner" || w2 == "workload" || w2 == "vm" || w2 == "pod" {
+						out.Conflict = true
+						return
+					}
+				}
+			}
+
+			if isENIndefiniteConflictDet(wLow) {
+				if k, _, _, _, _, _, _, kOK := consumeENKindNoun(slice, wEnd, st.unclosedQuote); kOK && isENWorkloadCompatibleKind(k) {
+					out.Conflict = true
+					return
+				}
+				if _, w2, w2s, w2e, ok2 := consumeENWordOrIdent(slice, wEnd); ok2 && !hasImmediatePossessiveMark(slice, w2s, w2e) {
+					switch w2 {
+					case "owner", "host", "server", "workload", "instance":
+						out.Conflict = true
+						return
+					}
+				}
+			}
+
+			isStrictPart := isENStrictOwnershipWord(wLow)
+			isByStrictPart := isENByStrictOwnershipWord(wLow)
+			isRelAttach := isENAttachmentRelationalWord(wLow)
+			if isStrictPart || isByStrictPart || isRelAttach {
+				prepScan := wEnd
+				if _, mw, mws, mwe, mok := consumeENWordOrIdent(slice, prepScan); mok && !hasImmediatePossessiveMark(slice, mws, mwe) && isENMannerAdverb(mw) {
+					prepScan = mwe
+				}
+				_, w2Low, w2Start, w2End, ok2 := consumeENWordOrIdent(slice, prepScan)
+				if ok2 && !hasImmediatePossessiveMark(slice, w2Start, w2End) {
+					if isByStrictPart {
+						if w2Low == "by" {
+							if relSawNegation {
+								out.Conflict = true
+								return
+							}
+							owner, nextPos, hasOwner, conflict := parseENOwnerAfterPrep(slice, w2End, w2Low, enPrepOwnerStrict, st.unclosedQuote, tctx)
+							if conflict {
+								out.Conflict = true
+								return
+							}
+							if hasOwner {
+								out.Owners = append(out.Owners, owner)
+							}
+							if nextPos > pos {
+								pos = nextPos
+							} else {
+								pos = w2End
+							}
+							continue
+						}
+					} else if isStrictPart {
+						isStrictPrep := false
+						if strings.HasPrefix(wLow, "belong") {
+							isStrictPrep = w2Low == "to"
+						} else {
+							isStrictPrep = w2Low == "by" || w2Low == "on" || w2Low == "for" || w2Low == "to" || w2Low == "of" || w2Low == "from"
+						}
+						if isStrictPrep {
+							if relSawNegation {
+								out.Conflict = true
+								return
+							}
+							owner, nextPos, hasOwner, conflict := parseENOwnerAfterPrep(slice, w2End, w2Low, enPrepOwnerStrict, st.unclosedQuote, tctx)
+							if conflict {
+								out.Conflict = true
+								return
+							}
+							if hasOwner {
+								out.Owners = append(out.Owners, owner)
+							}
+							if nextPos > pos {
+								pos = nextPos
+							} else {
+								pos = w2End
+							}
+							continue
+						}
+					} else if isRelAttach {
+						isAttachPrep := false
+						if wLow == "allocated" || wLow == "provisioned" {
+							isAttachPrep = w2Low == "to" || w2Low == "for" || w2Low == "on" || w2Low == "onto" || w2Low == "with"
+						} else {
+							isAttachPrep = w2Low == "to" || w2Low == "on" || w2Low == "onto" || w2Low == "with" || w2Low == "for" || w2Low == "of" || w2Low == "from" || w2Low == "at" || w2Low == "in"
+						}
+						if isAttachPrep {
+							if relSawNegation {
+								out.Conflict = true
+								return
+							}
+							owner, nextPos, hasOwner, conflict := parseENOwnerAfterPrep(slice, w2End, w2Low, enPrepOwnerRelational, st.unclosedQuote, tctx)
+							if conflict {
+								out.Conflict = true
+								return
+							}
+							if hasOwner {
+								out.Owners = append(out.Owners, owner)
+							}
+							if nextPos > pos {
+								pos = nextPos
+							} else {
+								pos = w2End
+							}
+							continue
+						}
+					}
+				}
+				if isStrictPart && !strings.HasPrefix(wLow, "belong") {
+					if relSawNegation || len(out.Owners) <= ownersBeforeRel {
+						out.Conflict = true
+						return
+					}
+					pos = wEnd
+					continue
+				}
+			}
+
+			if isENActiveOwnershipVerb(wLow) || ((wLow == "has" || wLow == "have" || wLow == "had") && isENClauseOrConjEnd(slice, wEnd)) {
+				if isENStrictActiveVerb(wLow) || wLow == "has" || wLow == "have" || wLow == "had" {
+					if relSawNegation || len(out.Owners) <= ownersBeforeRel {
+						out.Conflict = true
+						return
+					}
+				} else if relSawNegation || relSawUnresolvedKind {
+					out.Conflict = true
+					return
+				}
+				pos = wEnd
+				continue
+			}
+
+			if _, w2Low, w2Start, w2End, ok2 := consumeENWordOrIdent(slice, wEnd); ok2 && !hasImmediatePossessiveMark(slice, w2Start, w2End) {
+				if isENMultiWordNonOwnerPrep(wLow, w2Low) {
+					pos = w2End
+					continue
+				}
+			}
+
+			if wLow == "on" || wLow == "of" || wLow == "for" || wLow == "from" {
+				owner, nextPos, hasOwner, conflict := parseENOwnerAfterPrep(slice, wEnd, wLow, enPrepOwnerLoose, st.unclosedQuote, tctx)
+				if conflict {
+					out.Conflict = true
+					return
+				}
+				if hasOwner {
+					if relSawNegation && inRelativeClause {
+						out.Conflict = true
+						return
+					}
+					out.Owners = append(out.Owners, owner)
+				}
+				if nextPos > pos {
+					pos = nextPos
+				} else {
+					pos = wEnd
+				}
+				continue
+			}
+		}
+
+		if isENConstraintTokenStart(slice, pos) {
+			if k, ek, ew, _, _, kPoss, kAfter, kOK := consumeENKindNoun(slice, pos, st.unclosedQuote); kOK {
+				if kPoss {
+					out.Conflict = true
+					return
+				}
+				if k == KindSubnet || k == KindVPC {
+					afterName, _ := consumeENNamingPrefix(slice, kAfter, true, st.unclosedQuote)
+					if _, _, idEnd, _, hardFail, okID := consumeENTargetIdentifier(slice, afterName); okID && !hardFail {
+						pos = idEnd
+					} else {
+						pos = kAfter
+					}
+					continue
+				}
+				if isENWorkloadCompatibleKind(k) {
+					afterSep := skipOptionalColonOrEquals(slice, kAfter)
+					afterName, usedNaming := consumeENNamingPrefix(slice, afterSep, true, st.unclosedQuote)
+					id, idStart, idEnd, idQuoted, hardFail, okID := consumeENTargetIdentifier(slice, afterName)
+					if okID && !idQuoted && (isENOwnershipVerbWord(id) || isENInvalidOwnerPlaceholder(id, tctx)) {
+						okID = false
+					}
+					if hardFail {
+						if usedNaming {
+							out.Conflict = true
+							return
+						}
+						pos = kAfter
+						continue
+					}
+					if okID && (usedNaming || idQuoted || isCompoundIdentifier(id) ||
+						(tctx != nil && findWorkloadContext(tctx, id) != nil) ||
+						(inAnyBracket && isENBracketItemEnd(slice, idEnd))) {
 						if _, hasPoss := consumeENPossessiveSuffix(slice, idStart, idEnd, idQuoted, st.unclosedQuote); hasPoss {
 							out.Conflict = true
 							return
 						}
 						ownerKind, ownerExp, ownerWork := k, ek, ew
 						finalEnd := idEnd
-						if ek2, ek2Exp, ek2Work, _, echoEnd, echoPoss, _, echoOK := consumeENKindNoun(slice, idEnd, st.unclosedQuote); echoOK {
+						for echoCount := 0; echoCount < 2; echoCount++ {
+							ek2, ek2Exp, ek2Work, _, echoEnd, echoPoss, _, echoOK := consumeENKindNoun(slice, finalEnd, st.unclosedQuote)
+							if !echoOK {
+								break
+							}
 							if echoPoss {
 								out.Conflict = true
 								return
@@ -1554,76 +2490,106 @@ func scanENFIPConstraintSpan(
 						pos = finalEnd
 						continue
 					}
-				}
-			}
-		}
-		_, wLow, wStart, wEnd, wOK := consumeENWordOrIdent(slice, pos)
-		if !wOK {
-			pos += w
-			continue
-		}
-		if !inBracket && bracketDepth == 0 {
-			if isENFIPSubordinateStopWord(wLow) && !hasImmediatePossessiveMark(slice, wStart, wEnd) {
-				return
-			}
-			if (wLow == "instead" || wLow == "rather") && !hasImmediatePossessiveMark(slice, wStart, wEnd) {
-				_, w2Low, w2Start, w2End, ok2 := consumeENWordOrIdent(slice, wEnd)
-				if ok2 && (w2Low == "of" || w2Low == "than") && !hasImmediatePossessiveMark(slice, w2Start, w2End) {
-					return
-				}
-			}
-		}
-		if ip, isIP := isStandaloneIPAddr(slice, wStart, wEnd); isIP {
-			if addrIsOwnerScoped {
-				out.OwnerAddrs = append(out.OwnerAddrs, ip)
-			} else {
-				out.FIPAddrs = append(out.FIPAddrs, ip)
-			}
-			pos = wEnd
-			continue
-		}
-		if !hasImmediatePossessiveMark(slice, wStart, wEnd) {
-			if _, w2Low, w2Start, w2End, ok2 := consumeENWordOrIdent(slice, wEnd); ok2 && !hasImmediatePossessiveMark(slice, w2Start, w2End) {
-				if isENMultiWordNonOwnerPrep(wLow, w2Low) {
-					pos = w2End
-					continue
-				}
-				if (isENRelationalParticiple(wLow) || wLow == "belongs") &&
-					(w2Low == "to" || w2Low == "on" || w2Low == "with" || w2Low == "for" || w2Low == "of" || w2Low == "from") {
-					owner, nextPos, hasOwner, conflict := parseENOwnerAfterPrep(slice, w2End, w2Low, true, st.unclosedQuote, tctx)
-					if conflict {
+					if usedNaming {
 						out.Conflict = true
 						return
 					}
-					if hasOwner {
-						out.Owners = append(out.Owners, owner)
+					if inAnyBracket && isENBracketItemEnd(slice, kAfter) {
+						out.OwnerKinds = append(out.OwnerKinds, enFIPKindConstraint{
+							Kind:             k,
+							ExplicitKind:     ek,
+							ExplicitWorkload: ew,
+						})
+						pos = kAfter
+						continue
 					}
-					if nextPos > pos {
-						pos = nextPos
-					} else {
-						pos = w2End
+					if inRelativeClause {
+						relSawUnresolvedKind = true
 					}
+					pos = kAfter
 					continue
 				}
 			}
-			if wLow == "on" || wLow == "of" || wLow == "for" || wLow == "from" {
-				owner, nextPos, hasOwner, conflict := parseENOwnerAfterPrep(slice, wEnd, wLow, false, st.unclosedQuote, tctx)
-				if conflict {
-					out.Conflict = true
-					return
+
+			id, idStart, idEnd, idQuoted, _, okID := consumeENTargetIdentifier(slice, pos)
+			if okID {
+				if possEnd, hasPoss := consumeENPossessiveSuffix(slice, idStart, idEnd, idQuoted, st.unclosedQuote); hasPoss {
+					if tctx != nil && findWorkloadContext(tctx, id) != nil {
+						out.Conflict = true
+						return
+					}
+					if inRelativeClause && isENInvalidOwnerPlaceholder(id, tctx) {
+						out.Conflict = true
+						return
+					}
+					pos = possEnd
+					continue
 				}
-				if hasOwner {
-					out.Owners = append(out.Owners, owner)
+				if ek2, ek2Exp, ek2Work, _, echoEnd, echoPoss, _, echoOK := consumeENKindNoun(slice, idEnd, st.unclosedQuote); echoOK {
+					if ek2 == KindSubnet || ek2 == KindVPC {
+						pos = echoEnd
+						continue
+					}
+					if isENWorkloadCompatibleKind(ek2) {
+						if !idQuoted && isENInvalidOwnerPlaceholder(id, tctx) {
+							out.Conflict = true
+							return
+						}
+						if idQuoted || isCompoundIdentifier(id) || (tctx != nil && findWorkloadContext(tctx, id) != nil) {
+							if echoPoss {
+								out.Conflict = true
+								return
+							}
+							ownerKind, ownerExp, ownerWork := ek2, ek2Exp, ek2Work
+							finalEnd := echoEnd
+							if ek3, ek3Exp, ek3Work, _, echoEnd2, echoPoss2, _, echoOK2 := consumeENKindNoun(slice, finalEnd, st.unclosedQuote); echoOK2 {
+								if echoPoss2 {
+									out.Conflict = true
+									return
+								}
+								mk, mek, mew, okMerge := mergeENOwnerKind(ownerKind, ownerExp, ownerWork, ek3, ek3Exp, ek3Work)
+								if !okMerge {
+									out.Conflict = true
+									return
+								}
+								ownerKind, ownerExp, ownerWork = mk, mek, mew
+								finalEnd = echoEnd2
+							}
+							out.Owners = append(out.Owners, enFIPOwnerConstraint{
+								ID:               id,
+								Kind:             ownerKind,
+								ExplicitKind:     ownerExp,
+								ExplicitWorkload: ownerWork,
+							})
+							pos = finalEnd
+							continue
+						}
+					} else if ek2 == KindVolume && (idQuoted || isCompoundIdentifier(id) || (tctx != nil && findWorkloadContext(tctx, id) != nil)) {
+						out.Conflict = true
+						return
+					} else if ek2 == KindFloatingIP && tctx != nil && findWorkloadContext(tctx, id) != nil {
+						out.Owners = append(out.Owners, enFIPOwnerConstraint{ID: id})
+						pos = echoEnd
+						continue
+					}
 				}
-				if nextPos > pos {
-					pos = nextPos
-				} else {
-					pos = wEnd
+				if tctx != nil && findWorkloadContext(tctx, id) != nil {
+					out.Owners = append(out.Owners, enFIPOwnerConstraint{ID: id})
+					pos = idEnd
+					continue
 				}
-				continue
+				if idQuoted && idEnd > pos {
+					pos = idEnd
+					continue
+				}
 			}
 		}
-		pos = wEnd
+
+		if wOK && wEnd > pos {
+			pos = wEnd
+		} else {
+			pos += w
+		}
 	}
 }
 
@@ -1648,6 +2614,13 @@ func validateENFIPConstraints(c enFIPConstraints, tctx *TenantContext) (string, 
 			}
 			effKind, effExp, effWork = mk, mek, mew
 		}
+	}
+	for _, k := range c.OwnerKinds {
+		mk, mek, mew, ok := mergeENOwnerKind(effKind, effExp, effWork, k.Kind, k.ExplicitKind, k.ExplicitWorkload)
+		if !ok {
+			return "", false, false, false
+		}
+		effKind, effExp, effWork = mk, mek, mew
 	}
 	if tctx == nil {
 		var seenID string
@@ -1687,6 +2660,9 @@ func validateENFIPConstraints(c enFIPConstraints, tctx *TenantContext) (string, 
 		} else if resolvedOwner != wl {
 			return "", false, false, false
 		}
+	}
+	if effExp && resolvedOwner != nil && workloadContextKind(resolvedOwner) != effKind {
+		return "", false, false, false
 	}
 	if uniqFIP != "" && hasWorkloads {
 		ipOwners := findWorkloadsByFloatingIP(tctx, uniqFIP)
