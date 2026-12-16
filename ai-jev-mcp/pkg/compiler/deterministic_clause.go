@@ -184,6 +184,9 @@ func compileClauseOpsWithImageTable(
 			}
 		}
 		if action == ActionDelete {
+			if hasUnresolvedCreateInDeleteClause(clause, tctx, extraClauseSubnets) {
+				return nil, fmt.Errorf("ambiguous unsplit create and delete actions in clause; separate each operation clearly")
+			}
 			bound := extractBoundDeleteTargets(clause, tctx, extraClauseSubnets)
 			if len(bound) > 1 {
 				names := make([]string, len(bound))
