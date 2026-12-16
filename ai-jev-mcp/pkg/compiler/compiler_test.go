@@ -650,3 +650,107 @@ func TestKoreanNegatedDesireMatrixDeterministic(t *testing.T) {
 		}
 	}
 }
+
+func TestKoreanUnsplitCreateDeleteGuardMatrixDeterministic(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "app-01", Name: "app-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "vm-create-01", Name: "vm-create-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+		},
+		Volumes: []VolumeContext{
+			{ID: "vol-1", Name: "vol-1", SizeGiB: 20},
+		},
+	}
+
+	blocked := []string{
+		"web-02 VM을 생성한 후엔 vm-prod VM을 삭제해줘",
+		"web-02 VM을 만든 뒤엔 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성한 다음엔 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성한 직후엔 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 준 다음엔 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 주신 후 vm-prod VM을 삭제해줘",
+		"web-02 VM을 만들어 주신 뒤 vm-prod VM을 삭제해줘",
+		"새 VM을 생성한 후엔 vm-prod VM을 삭제해줘",
+		"Once web-02 is created, delete vm-prod",
+		"web-02 VM을 만든 김에 vm-prod VM을 삭제해줘",
+		"After creating web-02, delete vm-prod",
+		"Delete vm-prod after creating web-02",
+		"Delete vm-prod after web-02 is created.",
+		"Delete vm-prod after web-02 is deployed.",
+		"web-02 VM을 1시간 동안 만들고 vm-prod 삭제",
+		"web-02 VM을 만듦과 동시에 vm-prod 삭제",
+		"web-02 VM을 생성함과 동시에 vm-prod 삭제",
+	}
+	for _, prompt := range blocked {
+		tx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if err == nil || len(tx.Operations) != 0 {
+			t.Fatalf("%q: expected error and 0 ops, got ops=%+v err=%v", prompt, tx.Operations, err)
+		}
+	}
+
+	crossCreatePrompt := "web-02를 안 만들고 web-03을 생성해줘"
+	txCross, errCross := CompileDeterministicWithContext(CompileInput{
+		Prompt:        crossCreatePrompt,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, "test")
+	if errCross != nil || len(txCross.Operations) != 1 || txCross.Operations[0].Action != ActionCreate || txCross.Operations[0].TargetName != "web-03" {
+		t.Fatalf("%q: expected ONLY CREATE web-03, got ops=%+v err=%v", crossCreatePrompt, txCross.Operations, errCross)
+	}
+
+	allowed := []struct {
+		prompt string
+		target string
+	}{
+		{"생성된 vm-prod VM을 삭제해줘", "vm-prod"},
+		{"배포용 vm-prod VM을 삭제해줘", "vm-prod"},
+		{"어제 생성한 vm-prod VM을 삭제해줘", "vm-prod"},
+		{"내가 만든 vm-prod VM을 삭제해줘", "vm-prod"},
+		{"어제 생성해 둔 vm-prod VM을 삭제해줘", "vm-prod"},
+		{"어제 생성한 VM vm-prod를 삭제해줘", "vm-prod"},
+		{"web-02를 안 만들고 vm-prod 삭제", "vm-prod"},
+		{"web-02를 안 만들고, vm-prod를 삭제해줘", "vm-prod"},
+		{"web-02를 생성하지 않은 채 vm-prod만 삭제", "vm-prod"},
+		{"Delete vm-prod created yesterday", "vm-prod"},
+		{"Delete the newly created vm-prod", "vm-prod"},
+		{"볼륨 vol-1을 첨부한 VM app-01을 삭제해줘", "app-01"},
+		{"vm-create-01 VM을 삭제해줘", "vm-create-01"},
+		{"vm-create-01 VM을 삭제해줘.", "vm-create-01"},
+		{"Delete vm-prod created yesterday.", "vm-prod"},
+		{"Delete vm-prod without creating web-02.", "vm-prod"},
+	}
+	for _, tc := range allowed {
+		tx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        tc.prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].Action != ActionDelete || tx.Operations[0].TargetName != tc.target {
+			t.Fatalf("%q: expected ONLY DELETE %s, got ops=%+v err=%v", tc.prompt, tc.target, tx.Operations, err)
+		}
+	}
+
+	donganPrompt := "web-02 VM을 하루 동안 배포하고 vm-prod VM을 삭제해줘"
+	txDongan, errDongan := CompileDeterministicWithContext(CompileInput{
+		Prompt:        donganPrompt,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, "test")
+	if errDongan != nil || len(txDongan.Operations) != 2 ||
+		txDongan.Operations[0].Action != ActionCreate || txDongan.Operations[0].TargetName != "web-02" ||
+		txDongan.Operations[1].Action != ActionDelete || txDongan.Operations[1].TargetName != "vm-prod" {
+		t.Fatalf("%q: expected [CREATE web-02, DELETE vm-prod], got ops=%+v err=%v", donganPrompt, txDongan.Operations, errDongan)
+	}
+}

@@ -39,7 +39,7 @@ var (
 	reMutKOObj                     = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:을|를)(?:\s|$|[.,;])`)
 	reResourceNounID               = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|container|function|workload|instance|vpc|subnet|volume|disk|pvc|storage|floating[\s-]+ip|fip)\s+([a-z0-9][a-z0-9._-]*)\b`)
 	reHardClauseSplit              = regexp.MustCompile(`(?i)\s*(?:;|&&|\bthen\b|\bbut\b|\bhowever\b|\bwhereas\b|\bwhile\b|\.\s+|\s+그리고\s+|\s+하지만\s+|\s+그러나\s+)\s*`)
-	reKoreanProtectiveConj         = regexp.MustCompile(`(\p{Hangul}+지\s*(?:말고|마시고|않고|말며|않으며|않으면서)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|(?:제외|배제)(?:하고|하며|하면서|해\s*(?:두고|놓고|주고|주시고)|한\s*채(?:로)?|해서|하시고|시키고)|그대로\s+두고|` + koNegatedDesireStemPattern + koNegatedDesireClauseEndingPattern + `)\s+`)
+	reKoreanProtectiveConj         = regexp.MustCompile(`(\p{Hangul}+지\s*(?:말고|마시고|않고|말며|않으며|않으면서|않은\s*채(?:로)?)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|(?:제외|배제)(?:하고|하며|하면서|해\s*(?:두고|놓고|주고|주시고)|한\s*채(?:로)?|해서|하시고|시키고)|그대로\s+두고|` + koShortNegLeftBoundaryPattern + `(?:(?:절대|결코|따로|새로)\s+)?(?:안|못)\s*(?:만들|만드|생성하|추가하|배포하|구축하|설치하|할당하|발급하|삭제하|제거하|해제하|폐기하|수정하|변경하|건드리)(?:고|시(?:고|며|면서)|며|면서)|(?:생성|추가|배포|구축|설치|할당|발급)\s*안\s*하(?:고|며|면서)|` + koNegatedDesireStemPattern + koNegatedDesireClauseEndingPattern + `)\s+`)
 	reKoreanAdnomOrQuoteFollow     = regexp.MustCompile(`^(?:한|하는|하던|하신|했던|하셨던|된|되는|되었던|됐던|말한|말하는|말하던|알려진|둔|두신|놓은|놓으신|보이\p{Hangul}*|채(?:로)?)(?:\s|$|[.,;])`)
 	reKoreanNegatedDesireAuxFollow = regexp.MustCompile(`^싶(?:지(?:는|도|만|야|가|를|조차|마저)?|진|질)\s*않`)
 	reKORefusedDeleteVerb          = regexp.MustCompile(`(?:지우|지워\s*버리|없애|없애\s*버리|날리|날려\s*버리)(?:고\s*싶|지\s*(?:말|마|않)|면\s*안)`)
@@ -789,7 +789,7 @@ func hasCompoundLatinToken(s string) bool {
 
 func isSubjectlessSegment(seg string, tctx *TenantContext) bool {
 	trimmed := strings.TrimSpace(seg)
-	return trimmed != "" && !segmentMentionsExplicitResourceID(trimmed, tctx) && !(tctx == nil && hasCompoundLatinToken(trimmed))
+	return trimmed != "" && !segmentMentionsExplicitResourceID(trimmed, tctx) && !hasCompoundLatinToken(trimmed)
 }
 
 func firstNonRecursiveRightClause(right string, tctx *TenantContext) string {
@@ -1294,8 +1294,9 @@ func maskCaptureGroup(text string, re *regexp.Regexp) string {
 }
 
 func isCompoundIdentifier(raw string) bool {
-	for i := 0; i < len(raw); i++ {
-		c := raw[i]
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "._-")
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
 		if c == '-' || c == '_' || c == '.' || (c >= '0' && c <= '9') {
 			return true
 		}
@@ -1759,6 +1760,9 @@ func confirmedUpdateTargetsInClause(clause string, tctx *TenantContext, extraSub
 }
 
 func confirmedDeleteTargetsInClause(clause, kind string, tctx *TenantContext, extraSubnets []string) []string {
+	if hasUnresolvedCreateInDeleteClause(clause, tctx, extraSubnets) {
+		return nil
+	}
 	bound := extractBoundDeleteTargets(clause, tctx, extraSubnets)
 	if len(bound) != 1 {
 		return nil

@@ -15,8 +15,11 @@ func ValidateDecisionOutput(input CompileInput, ops []TransactionOperation) ([]T
 	if strings.TrimSpace(input.Prompt) != "" && hasAmbiguousPromptDisjunction(input.Prompt, input.TenantContext) {
 		return nil, fmt.Errorf("prompt contains ambiguous disjunctive choices; specify exact target operations")
 	}
+	var clauses []string
 	if strings.TrimSpace(input.Prompt) != "" {
-		if _, _, err := splitBoundClausesMaskedWithContext(input.Prompt, input.TenantContext); err != nil {
+		var err error
+		clauses, _, err = splitBoundClausesMaskedWithContext(input.Prompt, input.TenantContext)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -29,6 +32,12 @@ func ValidateDecisionOutput(input CompileInput, ops []TransactionOperation) ([]T
 			if tgt := strings.ToLower(strings.TrimSpace(op.TargetName)); tgt != "" {
 				batchNetworks = append(batchNetworks, tgt)
 			}
+		}
+	}
+
+	for _, c := range clauses {
+		if detectActionWithContext(c, input.TenantContext) == ActionDelete && hasUnresolvedCreateInDeleteClause(c, input.TenantContext, batchNetworks) {
+			return nil, fmt.Errorf("ambiguous unsplit create and delete actions in clause; separate each operation clearly")
 		}
 	}
 
