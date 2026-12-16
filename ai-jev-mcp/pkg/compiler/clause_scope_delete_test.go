@@ -534,3 +534,334 @@ func TestKoreanNegatedDesireMatrixClauseScope(t *testing.T) {
 		t.Fatal("hasRawDeleteAction must not widen affirmative delete vocabulary for 없애줘")
 	}
 }
+
+func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixClauseScope(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "app-01", Name: "app-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+		},
+		Volumes: []VolumeContext{
+			{ID: "vol-1", Name: "vol-1", SizeGiB: 20},
+		},
+	}
+
+	if isCompoundIdentifier("booted.") {
+		t.Fatal("expected booted. not to be treated as a compound identifier")
+	}
+	if isCompoundIdentifier("web.") {
+		t.Fatal("expected web. not to be treated as a compound identifier")
+	}
+	for _, id := range []string{"vm-prod.", "web.02", "web.02."} {
+		if !isCompoundIdentifier(id) {
+			t.Fatalf("expected %q to be treated as a compound identifier", id)
+		}
+	}
+	if isSubjectlessSegment("web-02를 안 만들고", tctx) {
+		t.Fatal("expected segment mentioning web-02 not to be subjectless")
+	}
+	if !isSubjectlessSegment("안 만들고", tctx) {
+		t.Fatal("expected segment without explicit target to be subjectless")
+	}
+	for _, seg := range []string{
+		"prod-core에서는 삭제하지 말고",
+		"prod-core에서는 삭제 안 하고",
+		"sub-app에서는 삭제하지 말고",
+		"prod-core에서 sub-app에서는 삭제하지 않은 채",
+		"prod-core에서  sub-app에서는 삭제하지 않은 채",
+		"sub-app 서브넷 내에서는 삭제하지 않은 채",
+		"sub-app에선 삭제하지 않은 채",
+		"prod-core에서 sub-app에선 삭제하지 않은 채",
+		"sub-app 서브넷 내에선 삭제하지 않은 채",
+		"sub-app 서브넷(10.20.1.0/24) 내에서는 삭제하지 않은 채",
+	} {
+		if !isSubjectlessSegment(seg, tctx) {
+			t.Fatalf("expected locative qualifier segment %q to remain subjectless", seg)
+		}
+	}
+	for _, seg := range []string{
+		"app-01을 안 삭제하고",
+		"sub-app 서브넷을 삭제하지 말고",
+		"prod-core에서 sub-app에서는 app-01을 삭제하지 않은 채",
+	} {
+		if isSubjectlessSegment(seg, tctx) {
+			t.Fatalf("expected segment mentioning target %q not to be subjectless", seg)
+		}
+	}
+
+	allowedDeleteVMProd := []string{
+		"web-02를 안 만들고 vm-prod 삭제",
+		"web-02를 안 만들고, vm-prod를 삭제해줘",
+		"web-02를 못 만들고 vm-prod 삭제",
+		"web-02를 생성하지 않은 채 vm-prod만 삭제",
+		"web-02를 생성 안 하고 vm-prod 삭제",
+		"web-02를 생성은 안 하고 vm-prod 삭제",
+		"fip-2를 발급 안 하고 vm-prod 삭제",
+		"fip-2를 할당 안 하고 vm-prod 삭제",
+		"vm-prod 삭제 (web-02 안 만들고)",
+		"Delete vm-prod without creating web-02.",
+		"Delete vm-prod without spinning up web-02.",
+		"Delete vm-prod without requesting web-02.",
+		"Delete vm-prod without booting web-02.",
+		"Delete vm-prod without issuing fip-2.",
+		"Delete vm-prod on admin's request",
+		"Delete vm-prod after a network issue",
+		"Delete vm-prod with no issue",
+		"For this issue, delete vm-prod.",
+		"Delete vm-prod (do not create a VM named web-02).",
+	}
+	for _, prompt := range allowedDeleteVMProd {
+		if !isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: expected vm-prod confirmed for delete", prompt)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "web-02", nil, tctx) {
+			t.Fatalf("%q: must not confirm web-02 for delete", prompt)
+		}
+	}
+
+	allowedDeleteApp01 := []string{
+		"vm-prod를 안 삭제하고 app-01을 삭제해줘",
+		"vm-prod를 삭제하지 않은 채 app-01을 삭제해줘",
+		"vm-prod를 삭제하지 않은 채로 app-01을 삭제해줘",
+		"vm-prod를 삭제 안 하고 app-01을 삭제해줘",
+		"vm-prod를 삭제 안 하시고 app-01을 삭제해줘",
+	}
+	for _, prompt := range allowedDeleteApp01 {
+		if !isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "app-01", nil, tctx) {
+			t.Fatalf("%q: expected app-01 confirmed for delete", prompt)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: must not confirm protected vm-prod for delete", prompt)
+		}
+		if !isDeleteTargetExplicitlyProhibited(prompt, KindVirtualMachine, []string{"vm-prod"}, tctx) {
+			t.Fatalf("%q: expected vm-prod delete explicitly prohibited", prompt)
+		}
+	}
+
+	blockedDeleteApp01 := []string{
+		"안 삭제하고 app-01을 삭제해줘",
+		"삭제 안 하고 app-01을 삭제해줘",
+		"삭제하지 않은 채 app-01을 삭제해줘",
+	}
+	for _, prompt := range blockedDeleteApp01 {
+		if clauses := splitClausesWithContext(prompt, tctx); len(clauses) != 0 {
+			t.Fatalf("%q: expected 0 affirmative clauses, got %#v", prompt, clauses)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "app-01", nil, tctx) {
+			t.Fatalf("%q: must not confirm app-01 for delete under subjectless refusal", prompt)
+		}
+	}
+
+	delimitedBlocked := []struct {
+		prompt            string
+		expectZeroClauses bool
+	}{
+		{"web-02 [안 만들고 vm-prod 삭제]", true},
+		{"web-02 \"안 만들고 vm-prod 삭제\"", true},
+		{"web-02 (안 만들고 vm-prod 삭제)", true},
+	}
+	for _, tc := range delimitedBlocked {
+		if hard := splitHardClauses(tc.prompt, tctx); len(hard) != 1 {
+			t.Fatalf("%q: expected 1 unsplit hard clause inside delimited negation, got %#v", tc.prompt, hard)
+		}
+		if tc.expectZeroClauses {
+			if clauses := splitClausesWithContext(tc.prompt, tctx); len(clauses) != 0 {
+				t.Fatalf("%q: expected 0 affirmative clauses inside delimited negation, got %#v", tc.prompt, clauses)
+			}
+		}
+		if bound := extractBoundDeleteTargets(tc.prompt, tctx, nil); len(bound) != 0 {
+			t.Fatalf("%q: expected 0 bound delete targets inside delimited negation, got %+v", tc.prompt, bound)
+		}
+		if isDeleteTargetConfirmedInPrompt(tc.prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: must not confirm vm-prod inside delimited negation", tc.prompt)
+		}
+	}
+
+	for _, prompt := range []string{
+		"web-02를 안 만들고 vm-prod 삭제",
+		"web-02를 안 만들고, vm-prod를 삭제해줘",
+		"web-02를 못 만들고 vm-prod 삭제",
+		"web-02를 생성하지 않은 채 vm-prod만 삭제",
+		"web-02를 생성 안 하고 vm-prod 삭제",
+		"web-02를 생성은 안 하고 vm-prod 삭제",
+		"vm-prod 삭제 (web-02 안 만들고)",
+		"Delete vm-prod without creating web-02.",
+		"Delete vm-prod without spinning up web-02.",
+		"Delete vm-prod without requesting web-02.",
+		"Delete vm-prod without booting web-02.",
+		"Delete vm-prod (do not create a VM named web-02).",
+	} {
+		if !isCreateTargetExplicitlyProhibited(prompt, KindVirtualMachine, []string{"web-02"}, tctx) {
+			t.Fatalf("%q: expected web-02 create explicitly prohibited", prompt)
+		}
+	}
+
+	for _, prompt := range []string{
+		"fip-2를 발급 안 하고 vm-prod 삭제",
+		"fip-2를 할당 안 하고 vm-prod 삭제",
+		"Delete vm-prod without issuing fip-2.",
+	} {
+		if !isCreateTargetExplicitlyProhibited(prompt, KindFloatingIP, []string{"fip-2"}, tctx) {
+			t.Fatalf("%q: expected fip-2 create explicitly prohibited", prompt)
+		}
+	}
+
+	crossCreatePrompt := "web-02를 안 만들고 web-03을 생성해줘"
+	if !isCreateTargetExplicitlyProhibited(crossCreatePrompt, KindVirtualMachine, []string{"web-02"}, tctx) {
+		t.Fatalf("%q: expected web-02 create explicitly prohibited", crossCreatePrompt)
+	}
+	if isCreateTargetExplicitlyProhibited(crossCreatePrompt, KindVirtualMachine, []string{"web-03"}, tctx) {
+		t.Fatalf("%q: web-03 create must not be prohibited", crossCreatePrompt)
+	}
+
+	subjectlessCreateBlocked := "안 만들고 web-03을 생성해줘"
+	if clauses := splitClausesWithContext(subjectlessCreateBlocked, tctx); len(clauses) != 0 {
+		t.Fatalf("%q: expected 0 affirmative clauses, got %#v", subjectlessCreateBlocked, clauses)
+	}
+
+	donganPrompt := "web-02 VM을 하루 동안 배포하고 vm-prod VM을 삭제해줘"
+	donganClauses := splitClausesWithContext(donganPrompt, tctx)
+	if len(donganClauses) != 2 {
+		t.Fatalf("%q: expected 2 affirmative clauses, got %q", donganPrompt, donganClauses)
+	}
+	if !isDeleteTargetConfirmedInPrompt(donganPrompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+		t.Fatalf("%q: expected vm-prod confirmed for delete alongside CREATE web-02", donganPrompt)
+	}
+	if reqs := collectRequiredExplicitCreateTargets(donganPrompt, tctx, nil); len(reqs) != 1 || reqs[0].target != "web-02" {
+		t.Fatalf("%q: expected required explicit create web-02, got %+v", donganPrompt, reqs)
+	}
+
+	for _, prompt := range []string{
+		"For this issue, do not create a VM named web-02.",
+		"For this issue do not create a VM named web-02.",
+		"On admin's request, do not create a VM named web-02.",
+		"Network issue, do not create a VM named web-02.",
+	} {
+		if clauses := splitClausesWithContext(prompt, tctx); len(clauses) != 0 {
+			t.Fatalf("%q: expected 0 affirmative clauses, got %#v", prompt, clauses)
+		}
+		if !isCreateTargetExplicitlyProhibited(prompt, KindVirtualMachine, []string{"web-02"}, tctx) {
+			t.Fatalf("%q: expected web-02 create explicitly prohibited", prompt)
+		}
+	}
+
+	for _, prompt := range []string{
+		"For this issue, do not delete vm-prod.",
+		"For this issue do not delete vm-prod.",
+		"After a network issue, do not delete vm-prod.",
+		"Issue #42, do not delete vm-prod.",
+		"Boot failure, do not delete vm-prod.",
+	} {
+		if clauses := splitClausesWithContext(prompt, tctx); len(clauses) != 0 {
+			t.Fatalf("%q: expected 0 affirmative clauses, got %#v", prompt, clauses)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: must not confirm vm-prod for delete", prompt)
+		}
+		if !isDeleteTargetExplicitlyProhibited(prompt, KindVirtualMachine, []string{"vm-prod"}, tctx) {
+			t.Fatalf("%q: expected vm-prod delete explicitly prohibited", prompt)
+		}
+	}
+
+	unresolvedNegPrompt := "For this issue, do not restart vm-prod."
+	if clauses := splitClausesWithContext(unresolvedNegPrompt, tctx); len(clauses) != 0 {
+		t.Fatalf("%q: expected 0 affirmative clauses, got %#v", unresolvedNegPrompt, clauses)
+	}
+	if isDeleteTargetConfirmedInPrompt(unresolvedNegPrompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+		t.Fatalf("%q: must not confirm vm-prod for delete", unresolvedNegPrompt)
+	}
+
+	for _, prompt := range []string{
+		"Network issue (do not create a VM named web-02).",
+		"For this issue (do not create a VM named web-02).",
+		"Boot failure (do not create a VM named web-02).",
+	} {
+		if clauses := splitClausesWithContext(prompt, tctx); len(clauses) != 0 {
+			t.Fatalf("%q: expected 0 affirmative clauses, got %#v", prompt, clauses)
+		}
+		if reqs := collectRequiredExplicitCreateTargets(prompt, tctx, nil); len(reqs) != 0 {
+			t.Fatalf("%q: expected 0 required create targets, got %+v", prompt, reqs)
+		}
+		if !isCreateTargetExplicitlyProhibited(prompt, KindVirtualMachine, []string{"web-02"}, tctx) {
+			t.Fatalf("%q: expected web-02 create explicitly prohibited", prompt)
+		}
+	}
+
+	for _, prompt := range []string{
+		"Network issue (do not delete vm-prod).",
+		"Network issue (do not restart vm-prod).",
+	} {
+		if clauses := splitClausesWithContext(prompt, tctx); len(clauses) != 0 {
+			t.Fatalf("%q: expected 0 affirmative clauses, got %#v", prompt, clauses)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: must not confirm vm-prod for delete", prompt)
+		}
+	}
+
+	retainedCreatePrompt := "For this issue, create a VM named web-02."
+	if clauses := splitClausesWithContext(retainedCreatePrompt, tctx); len(clauses) != 1 {
+		t.Fatalf("%q: expected 1 affirmative clause, got %#v", retainedCreatePrompt, clauses)
+	}
+	if reqs := collectRequiredExplicitCreateTargets(retainedCreatePrompt, tctx, nil); len(reqs) != 1 || reqs[0].kind != KindVirtualMachine || reqs[0].target != "web-02" {
+		t.Fatalf("%q: expected required explicit create VM web-02, got %+v", retainedCreatePrompt, reqs)
+	}
+
+	for _, prompt := range []string{
+		"prod-core에서는 삭제하지 말고 vm-prod를 삭제해줘",
+		"prod-core에서는 삭제 안 하고 vm-prod를 삭제해줘",
+		"prod-core에서는 안 삭제하고 vm-prod를 삭제해줘",
+		"prod-core에서 삭제하지 말고 vm-prod를 삭제해줘",
+		"prod-core 테넌트에서는 삭제하지 말고 vm-prod를 삭제해줘",
+		"sub-app에서는 삭제하지 말고 vm-prod를 삭제해줘",
+		"prod-core에서 sub-app에서는 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"prod-core에서  sub-app에서는 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"sub-app 서브넷 내에서는 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"sub-app에선 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"prod-core에서 sub-app에선 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"prod-core에서  sub-app에선 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"sub-app 서브넷 내에선 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"prod-core에서 sub-app에서는 삭제 안 하고 vm-prod를 삭제해줘",
+		"prod-core에서  sub-app에서는 삭제 안 하고 vm-prod를 삭제해줘",
+		"sub-app 서브넷 내에서는 삭제 안 하고 vm-prod를 삭제해줘",
+		"sub-app에선 삭제 안 하고 vm-prod를 삭제해줘",
+		"sub-app 서브넷(10.20.1.0/24) 내에서는 삭제하지 않은 채 vm-prod를 삭제해줘",
+	} {
+		if clauses := splitClausesWithContext(prompt, tctx); len(clauses) != 0 {
+			t.Fatalf("%q: expected 0 affirmative clauses on tenant/locative subjectless refusal, got %#v", prompt, clauses)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: must not confirm vm-prod for delete", prompt)
+		}
+	}
+
+	locativeCreateBlocked := "prod-core에서는 안 만들고 web-03을 생성해줘"
+	if clauses := splitClausesWithContext(locativeCreateBlocked, tctx); len(clauses) != 0 {
+		t.Fatalf("%q: expected 0 affirmative clauses on tenant subjectless create refusal, got %#v", locativeCreateBlocked, clauses)
+	}
+
+	for _, prompt := range []string{
+		"app-01을 안 삭제하고 vm-prod를 삭제해줘",
+		"prod-core에서는 app-01을 삭제하지 말고 vm-prod를 삭제해줘",
+		"prod-core에서 sub-app에서는 app-01을 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"sub-app 서브넷 내에서는 app-01을 삭제 안 하고 vm-prod를 삭제해줘",
+		"sub-app에선 app-01을 삭제하지 않은 채 vm-prod를 삭제해줘",
+	} {
+		if !isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: expected vm-prod confirmed for delete", prompt)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "app-01", nil, tctx) {
+			t.Fatalf("%q: must not confirm protected app-01 for delete", prompt)
+		}
+		if !isDeleteTargetExplicitlyProhibited(prompt, KindVirtualMachine, []string{"app-01"}, tctx) {
+			t.Fatalf("%q: expected app-01 delete explicitly prohibited", prompt)
+		}
+	}
+}
