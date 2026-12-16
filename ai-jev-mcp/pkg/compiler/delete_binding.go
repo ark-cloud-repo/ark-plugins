@@ -145,6 +145,27 @@ func hasUnresolvedEnglishNegation(scan string) bool {
 		containsAnyWholeWord(scan, "don't", "doesn't", "didn't", "dont", "cannot", "can't", "cant", "mustn't", "shouldn't", "won't", "wont", "wouldn't", "couldn't", "never", "forbid", "forbidding", "prohibit", "prohibiting", "disallow", "refrain", "avoid", "avoiding", "prevent", "preventing")
 }
 
+func isENNonCommandNounHomonym(word string) bool {
+	switch word {
+	case "issue", "issues", "request", "requests", "boot", "boots":
+		return true
+	default:
+		return false
+	}
+}
+
+func isENNonCommandAuxVerb(word string) bool {
+	switch word {
+	case "issue", "issues", "issuing", "issued",
+		"request", "requests", "requesting", "requested",
+		"boot", "boots", "booting", "booted",
+		"touch", "touching", "touched":
+		return true
+	default:
+		return false
+	}
+}
+
 func isENActionNounHomonym(word string) bool {
 	switch word {
 	case "issue", "issues", "request", "requests", "boot", "boots",
@@ -207,15 +228,28 @@ func isENActionVerbNounUse(scan string, start, end int) bool {
 		localBefore = scan[cut+1 : start]
 	}
 	localBefore = strings.TrimSpace(localBefore)
-	if localBefore == "" || hasUnresolvedEnglishNegation(localBefore) {
+	if hasUnresolvedEnglishNegation(localBefore) {
 		return false
 	}
 	fields := strings.Fields(localBefore)
-	if len(fields) == 0 {
-		return false
+	if len(fields) > 0 {
+		last := strings.Trim(fields[len(fields)-1], "'\"")
+		if isENVerbAuxOrBarrier(last) || last == "to" {
+			return false
+		}
 	}
-	last := strings.Trim(fields[len(fields)-1], "'\"")
-	if isENVerbAuxOrBarrier(last) || last == "to" {
+	if nounHomonym {
+		after := strings.TrimLeft(scan[end:], " \t")
+		if strings.HasPrefix(after, "#") {
+			return true
+		}
+		if after == "" || strings.ContainsAny(after[:1], ",;:.)]}!?([{\"") {
+			if len(fields) > 0 || isENNonCommandNounHomonym(word) {
+				return true
+			}
+		}
+	}
+	if len(fields) == 0 {
 		return false
 	}
 	limit := len(fields)
@@ -264,7 +298,9 @@ func hasNegatedEnglishActionVerb(scan string) bool {
 			return true
 		}
 		if !inDelim {
-			seenTopVerb = true
+			if !isENNonCommandAuxVerb(strings.TrimSpace(scan[loc[0]:loc[1]])) {
+				seenTopVerb = true
+			}
 			segStart = loc[1]
 		}
 	}
@@ -383,14 +419,96 @@ func hasActionOrProtectiveCue(segment string, tctx *TenantContext) bool {
 	return hasExplicitActionKeywordWithContext(segment, tctx) || isClauseNegatedOrProtective(segment, tctx)
 }
 
+func hasAffirmativeOuterAction(segment string, tctx *TenantContext) bool {
+	trimmed := strings.TrimSpace(segment)
+	if trimmed == "" {
+		return false
+	}
+	koScan := actionScanText(trimmed, tctx)
+	if containsAny(koScan, "삭제", "제거", "해제", "폐기", "수정", "변경", "확장", "이동", "연결", "재배치", "생성", "만들", "추가", "배포", "구축", "설치", "할당", "발급") {
+		return true
+	}
+	scan := strings.ToLower(maskNamedAndContextResourceNouns(strings.ReplaceAll(trimmed, "’", "'"), tctx))
+	if !hasExplicitActionKeywordWithContext(trimmed, tctx) {
+		return containsAny(scan, "spin up", "spins up", "spinning up", "spun up") ||
+			containsAnyWholeWord(scan, "allocate", "allocating", "allocated")
+	}
+	if reENActionOrTouchVerb.MatchString(scan) && !hasAnyActionableENVerb(scan) &&
+		!containsAnyWholeWord(koScan, "attach", "switch", "reconnect", "rebind", "assign", "set", "expand", "extend", "grow", "shrink", "edit", "configure") {
+		return false
+	}
+	return true
+}
+
 func stripNegatedParentheticals(clause string, tctx *TenantContext) string {
-	return strings.TrimSpace(reParenSpan.ReplaceAllStringFunc(clause, func(span string) string {
-		inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(span, "("), ")"))
+	type parenRange struct{ start, end int }
+	var negSpans []parenRange
+	for _, m := range reParenSpan.FindAllStringIndex(clause, -1) {
+		inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(clause[m[0]:m[1]], "("), ")"))
 		if inner != "" && isClauseNegatedOrProtective(inner, tctx) {
-			return " "
+			negSpans = append(negSpans, parenRange{start: m[0], end: m[1]})
 		}
-		return span
-	}))
+	}
+	if len(negSpans) == 0 {
+		return strings.TrimSpace(clause)
+	}
+	depths := computeDelimiterDepths(clause)
+	stripMask := make([]bool, len(negSpans))
+	for idx, sp := range negSpans {
+		cStart := 0
+		for i := sp.start - 1; i >= 0; i-- {
+			if i < len(depths) && depths[i] > 0 {
+				continue
+			}
+			if clause[i] == ';' || clause[i] == '\n' {
+				cStart = i + 1
+				break
+			}
+			if clause[i] == '.' && i+1 < len(clause) && (clause[i+1] == ' ' || clause[i+1] == '\t') {
+				cStart = i + 2
+				break
+			}
+		}
+		cEnd := len(clause)
+		for i := sp.end; i < len(clause); i++ {
+			if i < len(depths) && depths[i] > 0 {
+				continue
+			}
+			if clause[i] == ';' || clause[i] == '\n' {
+				cEnd = i
+				break
+			}
+			if clause[i] == '.' && i+1 < len(clause) && (clause[i+1] == ' ' || clause[i+1] == '\t') {
+				cEnd = i
+				break
+			}
+		}
+		var b strings.Builder
+		pos := cStart
+		for _, other := range negSpans {
+			if other.start >= cStart && other.end <= cEnd && other.start >= pos {
+				b.WriteString(clause[pos:other.start])
+				b.WriteByte(' ')
+				pos = other.end
+			}
+		}
+		b.WriteString(clause[pos:cEnd])
+		if hasAffirmativeOuterAction(b.String(), tctx) {
+			stripMask[idx] = true
+		}
+	}
+	var out strings.Builder
+	pos := 0
+	for idx, sp := range negSpans {
+		if !stripMask[idx] {
+			continue
+		}
+		out.WriteString(clause[pos:sp.start])
+		out.WriteByte(' ')
+		pos = sp.end
+	}
+	out.WriteString(clause[pos:])
+	return strings.TrimSpace(out.String())
 }
 
 func stripTrailingSubordinateNegatedOrKeep(clause string, tctx *TenantContext) string {

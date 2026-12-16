@@ -3637,6 +3637,7 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixSchemaGuard(t *testing.
 		"Delete vm-prod without spinning up web-02.",
 		"Delete vm-prod without requesting web-02.",
 		"Delete vm-prod without booting web-02.",
+		"Delete vm-prod (do not create a VM named web-02).",
 	}
 	for _, prompt := range negatedVMCreateControls {
 		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
@@ -3833,6 +3834,48 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixSchemaGuard(t *testing.
 		}
 	}
 
+	for _, tc := range []struct {
+		prompt      string
+		nounTargets []string
+	}{
+		{"Network issue (do not create a VM named web-02).", []string{"network", "issue"}},
+		{"For this issue (do not create a VM named web-02).", []string{"issue"}},
+		{"Boot failure (do not create a VM named web-02).", []string{"boot"}},
+	} {
+		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-bad-cre-web02", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "web-02", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject CREATE VM web-02", tc.prompt)
+		}
+		for _, noun := range tc.nounTargets {
+			if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+				{OperationID: "op-bad-cre-" + noun, Action: ActionCreate, Kind: KindVirtualMachine, TargetName: noun, Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+			}); err == nil {
+				t.Fatalf("%q: expected ValidateDecisionOutput to reject CREATE VM %s", tc.prompt, noun)
+			}
+		}
+	}
+
+	for _, prompt := range []string{
+		"Network issue (do not delete vm-prod).",
+		"Network issue (do not restart vm-prod).",
+	} {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		for _, noun := range []string{"network", "issue"} {
+			if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+				{OperationID: "op-bad-cre-" + noun, Action: ActionCreate, Kind: KindVirtualMachine, TargetName: noun, Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+			}); err == nil {
+				t.Fatalf("%q: expected ValidateDecisionOutput to reject CREATE VM %s", prompt, noun)
+			}
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-bad-del-prod", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE VM vm-prod", prompt)
+		}
+	}
+
 	retainedCreatePrompt := "For this issue, create a VM named web-02."
 	validatedRetainedCreate, errRetainedCreate := ValidateDecisionOutput(CompileInput{
 		Prompt:        retainedCreatePrompt,
@@ -3852,6 +3895,18 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixSchemaGuard(t *testing.
 		"prod-core에서 삭제하지 말고 vm-prod를 삭제해줘",
 		"prod-core 테넌트에서는 삭제하지 말고 vm-prod를 삭제해줘",
 		"sub-app에서는 삭제하지 말고 vm-prod를 삭제해줘",
+		"prod-core에서 sub-app에서는 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"prod-core에서  sub-app에서는 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"sub-app 서브넷 내에서는 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"sub-app에선 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"prod-core에서 sub-app에선 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"prod-core에서  sub-app에선 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"sub-app 서브넷 내에선 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"prod-core에서 sub-app에서는 삭제 안 하고 vm-prod를 삭제해줘",
+		"prod-core에서  sub-app에서는 삭제 안 하고 vm-prod를 삭제해줘",
+		"sub-app 서브넷 내에서는 삭제 안 하고 vm-prod를 삭제해줘",
+		"sub-app에선 삭제 안 하고 vm-prod를 삭제해줘",
+		"sub-app 서브넷(10.20.1.0/24) 내에서는 삭제하지 않은 채 vm-prod를 삭제해줘",
 	} {
 		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
 		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
@@ -3875,6 +3930,9 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixSchemaGuard(t *testing.
 	for _, prompt := range []string{
 		"app-01을 안 삭제하고 vm-prod를 삭제해줘",
 		"prod-core에서는 app-01을 삭제하지 말고 vm-prod를 삭제해줘",
+		"prod-core에서 sub-app에서는 app-01을 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"sub-app 서브넷 내에서는 app-01을 삭제 안 하고 vm-prod를 삭제해줘",
+		"sub-app에선 app-01을 삭제하지 않은 채 vm-prod를 삭제해줘",
 	} {
 		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
 		if _, err := ValidateDecisionOutput(input, []TransactionOperation{

@@ -8,6 +8,15 @@ import (
 	"unicode/utf8"
 )
 
+const (
+	koScopeKindNounPattern    = `(?:테넌트|환경|네임스페이스|클러스터|리전|존|네트워크|서브넷|vpc|subnet|tenant|namespace|cluster|region|zone|network)`
+	koScopeLocMarkerPattern   = `(?:안쪽|내부|내|안|쪽|영역|범위|구간|상)`
+	koScopeLocParticlePattern = `(?:에서는|에서도|에서만|에서|에선)`
+	koScopeEParticlePattern   = `(?:에는|에도|에만|엔|에)`
+	koTargetKindNounPattern   = `(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage|nic|인터페이스|interface)`
+	enRefusedKindPattern      = `floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage`
+)
+
 var (
 	reIP                           = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3})\b`)
 	reVLAN                         = regexp.MustCompile(`(?i)\bvlan\s*(\d{1,4})\b`)
@@ -28,7 +37,7 @@ var (
 	reRefWorkKO1                   = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:과|와|랑|이랑)\s*(?:같은|동일한|같이|함께)`)
 	reRefWorkKO2                   = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:처럼|기준으로|기준|참고(?:해|해서|하여|용)?|비교(?:해|해서|하여)?|대신|말고|제외(?:하고)?)`)
 	reRefWorkKO3                   = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:이|가)\s*(?:있는|속한|사용하는|쓰는|연결된)\s*(?:서브넷|네트워크|vpc)`)
-	reRefWorkKO4                   = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:의)?\s*(?:서브넷|네트워크|vpc)(?:으로|로|에|에서|과|와)`)
+	reRefWorkKO4                   = regexp.MustCompile(`(?i)(?:[a-z0-9][a-z0-9._-]*(?:의)?\s*(?:서브넷|네트워크|vpc)|(?:서브넷|네트워크|vpc)\s+[a-z0-9][a-z0-9._-]*)(?:\s*(?:안쪽|내부|내|안|쪽|영역|범위|구간|상))?(?:으로|로|에서는|에서도|에서만|에서|에선|에는|에도|에만|엔|에|과|와)`)
 	reRefWorkKO5                   = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:을|를)\s*(?:참고|기준|비교|따라|복제|미러링)\S*`)
 	reSameSubWLEN                  = regexp.MustCompile(`(?i)(?:same\s+(?:subnet|network)\s+(?:as|like)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)|(?:using|to|into)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)'s\s+(?:subnet|network))\b`)
 	reSameSubWLKO                  = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:과|와|랑|이랑)\s*(?:같은|동일한)\s*(?:서브넷|네트워크)|([a-z0-9][a-z0-9_-]*)(?:이|가)\s*(?:있는|속한|사용하는|쓰는|연결된)\s*(?:서브넷|네트워크)|([a-z0-9][a-z0-9_-]*)(?:의)?\s*(?:서브넷|네트워크)`)
@@ -59,11 +68,12 @@ var (
 	reKOHanunDaesin                = regexp.MustCompile(`하는$`)
 	reKOConnectiveGo               = regexp.MustCompile(`\p{Hangul}+고$`)
 	reAndOrThenWhile               = regexp.MustCompile(`(?i)\s+(?:then|while)\s+|\s+&&\s+|\s+그리고\s+`)
-	reKOLocativeScopeQualifier     = regexp.MustCompile(`(?i)(?:^|[\s,;(\[{"“'‘` + "`" + `])((?:(?:테넌트|환경|네임스페이스|클러스터|리전|존|서브넷|vpc|subnet)\s+)?([a-z0-9][a-z0-9._-]*)(?:\s*(?:테넌트|환경|네임스페이스|클러스터|리전|존|서브넷|vpc|subnet|내|안))?(?:에서는|에서도|에서만|에서))(?:\s|$|[.,;])`)
+	reKOLocativeScopeCore          = regexp.MustCompile(`(?i)(?:(` + koScopeKindNounPattern + `)\s+)?["“'‘` + "`" + `]?([a-z0-9][a-z0-9._-]*)["”'’` + "`" + `]?(?:\s*(` + koScopeKindNounPattern + `))?(?:\s*(?:의\s*)?(` + koScopeLocMarkerPattern + `))?(?:(` + koScopeLocParticlePattern + `)|(` + koScopeEParticlePattern + `))`)
 	reKOOwnedResourceKind          = regexp.MustCompile(`(?i)(?:공인\s*ip|플로팅\s*ip|플로팅|floating[\s-]+ip|fip|볼륨|디스크|volume|disk|pvc|storage|nic|인터페이스|interface)`)
-	reKORefusedActionParticleObj   = regexp.MustCompile(`(?i)(?:^|[\s,;(\[{"“'‘` + "`" + `])([a-z0-9][a-z0-9._-]*)(?:을|를|은|는|만|도)\s*(?:\p{Hangul}+\s+){0,2}(?:(?:안|못)\s*)?(?:만들|만드|생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|지우|지워|없애|날리|수정|변경|확장|이동|연결|재배치|건드리|유지|보존|남기|남겨|놔두|그대로|제외|배제|금지|불가)`)
-	reKORefusedActionBareObj       = regexp.MustCompile(`(?i)(?:^|[\s,;(\[{"“'‘` + "`" + `])([a-z0-9][a-z0-9._-]*)\s+(?:(?:지금|바로|즉시|완전히|영구|우선|먼저|다시|절대|절대로|결코|따로|새로|아직|당분간|일단)\s+)*(?:(?:안|못)\s*(?:만들|만드|생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|지우|지워|없애|날리|수정|변경|확장|이동|연결|재배치|건드리)|(?:만들|만드|생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|지우|지워|없애|날리|수정|변경|확장|이동|연결|재배치|건드리)(?:하지\s*(?:말|마|않)|지\s*(?:말|마|않)|고\s*싶|면\s*안|(?:은|는|도|만)?\s*안\s*하|\s*(?:금지|불가|제외|배제))|(?:유지|보존|남기|남겨|놔두|그대로|제외|배제))`)
-	reENRefusedActionObj           = regexp.MustCompile(`(?i)\b(?:delete|deleting|remove|removing|destroy|destroying|drop|dropping|release|releasing|terminate|terminating|purge|purging|create|creating|deploy|deploying|add|adding|launch|launching|provision|provisioning|make|making|allocate|allocating|spin\s+up|spinning\s+up|request|requesting|issue|issuing|boot|booting|update|updating|modify|modifying|change|changing|resize|resizing|scale|scaling|move|moving|touch|touching|keep|keeping|preserve|preserving|retain|retaining|leave|leaving)\s+(?:(?:the|this|that|my|a|an|new|existing|attached|old|unused|orphaned|current|target|specified)\s+)*([a-z0-9][a-z0-9._-]*)\b`)
+	reKORefusedTargetParticle      = regexp.MustCompile(`(?i)(?:(` + koTargetKindNounPattern + `)\s+)?(["“'‘` + "`" + `])?([a-z0-9][a-z0-9._-]*)(?:["”'’` + "`" + `])?(?:\s*(?:(의)|(?:이)?라는|인)?\s*(` + koTargetKindNounPattern + `))?(?:\s*\(([^()\n]*)\))?(?:을|를|은|는|만|도)`)
+	reKORefusedTargetBare          = regexp.MustCompile(`(?i)(?:(` + koTargetKindNounPattern + `)\s+)?(["“'‘` + "`" + `])?([a-z0-9][a-z0-9._-]*)(?:["”'’` + "`" + `])?(?:\s*(?:(의)|(?:이)?라는|인)?\s*(` + koTargetKindNounPattern + `))?(?:\s*\(([^()\n]*)\))?\s+(?:(?:지금|바로|즉시|완전히|영구|우선|먼저|다시|절대|절대로|결코|따로|새로|아직|당분간|일단|좀)\s+)*(?:(?:안|못)\s*(?:만들|만드|생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|지우|지워|없애|날리|수정|변경|확장|이동|연결|재배치|건드리)|(?:만들|만드|생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|지우|지워|없애|날리|수정|변경|확장|이동|연결|재배치|건드리)(?:하지\s*(?:말|마|않)|지\s*(?:말|마|않)|고\s*싶|면\s*안|(?:은|는|도|만)?\s*안\s*하|\s*(?:금지|불가|제외|배제|대신))|(?:유지|보존|남기|남겨|놔두|그대로|제외|배제)|(?:삭제|제거|생성|추가|배포|수정|변경)\s*(?:목록|대상|후보|리스트))`)
+	reKOWorkloadOwnedRefused       = regexp.MustCompile(`(?i)(["“'‘` + "`" + `])?([a-z0-9][a-z0-9._-]*)(?:["”'’` + "`" + `])?(?:에서는|에서도|에서만|에서|에선)`)
+	reENRefusedActionObj           = regexp.MustCompile(`(?i)\b(?:delete|deleting|remove|removing|destroy|destroying|drop|dropping|release|releasing|terminate|terminating|purge|purging|create|creating|deploy|deploying|add|adding|launch|launching|provision|provisioning|make|making|allocate|allocating|spin\s+up|spinning\s+up|request|requesting|issue|issuing|boot|booting|update|updating|modify|modifying|change|changing|resize|resizing|scale|scaling|move|moving|touch|touching|keep|keeping|preserve|preserving|retain|retaining|leave|leaving|exclude|excluding|skip|skipping|avoid|avoiding)\s+(?:(?:the|this|that|my|a|an|new|existing|attached|old|unused|orphaned|current|target|specified)\s+)*(?:((?:floating[\s-]+ip|fip|volume|disk|nic|interface))\s+(?:on|of|for|from)\s+(?:the\s+)?(?:(?:vm|virtual[\s-]+machine|pod|workload|instance)\s+)?|(` + enRefusedKindPattern + `)\s+)?(?:(?:named|called|name)\s+)?(["“'‘` + "`" + `])?([a-z0-9][a-z0-9._-]*)(?:["”'’` + "`" + `])?(?:'s\s+(?:floating[\s-]+ip|fip|volume|disk|nic|interface))?\b`)
 )
 
 func normalizePromptText(prompt string) string {
@@ -792,8 +802,44 @@ func hasCompoundLatinToken(s string) bool {
 	return false
 }
 
+func isKOLocativeLeftBound(s string, pos int) bool {
+	if pos <= 0 {
+		return true
+	}
+	r, _ := utf8.DecodeLastRuneInString(s[:pos])
+	switch r {
+	case ' ', '\t', '\n', ',', ';', '(', '[', '{', '"', '“', '\'', '‘', '`':
+		return true
+	default:
+		return false
+	}
+}
+
+func isKOLocativeRightBound(s string, end int) bool {
+	if end >= len(s) {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(s[end:])
+	switch r {
+	case ' ', '\t', '\n', '.', ',', ';', ')', ']', '}', '"', '”', '\'', '’', '`':
+		return true
+	default:
+		return false
+	}
+}
+
+func isScopeContainerToken(tok string, tctx *TenantContext) bool {
+	if tctx == nil || tok == "" {
+		return false
+	}
+	if strings.TrimSpace(tctx.TenantID) != "" && strings.EqualFold(tok, strings.TrimSpace(tctx.TenantID)) {
+		return true
+	}
+	return findVPCContext(tctx, tok) != nil || findSubnetContext(tctx, tok) != nil
+}
+
 func stripKoreanLocativeQualifiers(seg string, tctx *TenantContext) string {
-	matches := reKOLocativeScopeQualifier.FindAllStringSubmatchIndex(seg, -1)
+	matches := reKOLocativeScopeCore.FindAllStringSubmatchIndex(seg, -1)
 	if len(matches) == 0 {
 		return seg
 	}
@@ -801,36 +847,126 @@ func stripKoreanLocativeQualifiers(seg string, tctx *TenantContext) string {
 	b.Grow(len(seg))
 	last := 0
 	for _, m := range matches {
-		if len(m) < 6 || m[2] < last {
+		if len(m) < 14 || m[0] < last {
+			continue
+		}
+		if !isKOLocativeLeftBound(seg, m[0]) || !isKOLocativeRightBound(seg, m[1]) {
 			continue
 		}
 		tok := strings.ToLower(strings.TrimSpace(seg[m[4]:m[5]]))
-		if tctx != nil && findWorkloadContext(tctx, tok) != nil && reKOOwnedResourceKind.MatchString(seg[m[3]:]) {
+		hasKindNoun := m[2] >= 0 || m[6] >= 0
+		hasLocMarker := m[8] >= 0
+		hasEseParticle := m[10] >= 0
+		hasEParticle := m[12] >= 0
+		if hasEParticle && !hasEseParticle && !hasKindNoun && !hasLocMarker && !isScopeContainerToken(tok, tctx) {
 			continue
 		}
-		b.WriteString(seg[last:m[2]])
-		b.WriteByte(' ')
-		last = m[3]
+		if !hasKindNoun && !hasLocMarker && tctx != nil && findWorkloadContext(tctx, tok) != nil && reKOOwnedResourceKind.MatchString(seg[m[1]:]) {
+			continue
+		}
+		b.WriteString(seg[last:m[0]])
+		b.WriteString(" , ")
+		last = m[1]
 	}
 	b.WriteString(seg[last:])
 	return strings.TrimSpace(b.String())
 }
 
-func hasCompoundObjectOfRefusedAction(seg string, tctx *TenantContext) bool {
-	isTenantIDOnly := func(tok string) bool {
-		return tctx != nil && strings.TrimSpace(tctx.TenantID) != "" &&
-			strings.EqualFold(tok, strings.TrimSpace(tctx.TenantID)) &&
-			!isContextKnownResourceName(tok, tctx)
+func isEligibleRefusedTargetToken(raw string, quoted, hasExplicitKind bool, tctx *TenantContext) bool {
+	low := strings.ToLower(strings.TrimSpace(raw))
+	if low == "" || isStopToken(low) || isSpecToken(low) || isActionWordToken(low) {
+		return false
 	}
-	checkCandidate := func(raw string) bool {
-		low := strings.ToLower(strings.TrimSpace(raw))
-		return low != "" && isCompoundIdentifier(low) && !isStopToken(low) && !isSpecToken(low) && !isTenantIDOnly(low)
+	if _, ek, ew := parseKindNoun(low); ek || ew {
+		return false
 	}
-	for _, re := range []*regexp.Regexp{reKORefusedActionParticleObj, reKORefusedActionBareObj, reENRefusedActionObj} {
-		for _, m := range re.FindAllStringSubmatch(seg, -1) {
-			if len(m) >= 2 && checkCandidate(m[1]) {
+	if tctx != nil && strings.TrimSpace(tctx.TenantID) != "" &&
+		strings.EqualFold(low, strings.TrimSpace(tctx.TenantID)) &&
+		!isContextKnownResourceName(low, tctx) {
+		return false
+	}
+	if quoted || isContextKnownResourceName(low, tctx) || isCompoundIdentifier(low) {
+		return true
+	}
+	return hasExplicitKind && !isDisallowedDeleteTargetToken(low) && !isDisallowedCreateTargetToken(low)
+}
+
+func hasKORefusedOrProtectivePredicate(fullSeg, tail string, tctx *TenantContext) bool {
+	trimmedTail := strings.TrimSpace(tail)
+	if trimmedTail == "" {
+		return false
+	}
+	return reKONegatedOrProhib.MatchString(trimmedTail) ||
+		reKORefusedDeleteVerb.MatchString(trimmedTail) ||
+		hasProtectiveKOActionMetaSpan(fullSeg, tctx) ||
+		len(findKOActionMetaSpans(trimmedTail, tctx)) > 0 ||
+		containsAny(trimmedTail, "유지", "보존", "남기", "남겨", "놔두", "그대로", "보호", "제외", "배제", "건드리", "금지", "불가", "빼", "지우", "지워", "아닌", "아니")
+}
+
+func hasExplicitRefusedActionObject(objSeg string, tctx *TenantContext) bool {
+	for _, m := range reKORefusedTargetParticle.FindAllStringSubmatchIndex(objSeg, -1) {
+		if len(m) < 14 || !isKOLocativeLeftBound(objSeg, m[0]) || !isKOLocativeRightBound(objSeg, m[1]) {
+			continue
+		}
+		if m[12] >= 0 && isClauseNegatedOrProtective(objSeg[m[12]:m[13]], tctx) {
+			continue
+		}
+		tok := objSeg[m[6]:m[7]]
+		quoted := m[4] >= 0
+		hasExplicitKind := m[2] >= 0 || m[10] >= 0
+		hasGenitive := m[8] >= 0
+		if hasGenitive {
+			if m[10] < 0 || !reKOOwnedResourceKind.MatchString(objSeg[m[10]:m[11]]) || isScopeContainerToken(strings.ToLower(strings.TrimSpace(tok)), tctx) {
+				continue
+			}
+		}
+		if isEligibleRefusedTargetToken(tok, quoted, hasExplicitKind, tctx) &&
+			hasKORefusedOrProtectivePredicate(objSeg, objSeg[m[1]:], tctx) {
+			return true
+		}
+	}
+	for _, m := range reKORefusedTargetBare.FindAllStringSubmatchIndex(objSeg, -1) {
+		if len(m) < 14 || !isKOLocativeLeftBound(objSeg, m[0]) {
+			continue
+		}
+		if m[12] >= 0 && isClauseNegatedOrProtective(objSeg[m[12]:m[13]], tctx) {
+			continue
+		}
+		tok := objSeg[m[6]:m[7]]
+		quoted := m[4] >= 0
+		hasExplicitKind := m[2] >= 0 || m[10] >= 0
+		hasGenitive := m[8] >= 0
+		if hasGenitive {
+			if m[10] < 0 || !reKOOwnedResourceKind.MatchString(objSeg[m[10]:m[11]]) || isScopeContainerToken(strings.ToLower(strings.TrimSpace(tok)), tctx) {
+				continue
+			}
+		}
+		if isEligibleRefusedTargetToken(tok, quoted, hasExplicitKind, tctx) {
+			return true
+		}
+	}
+	if tctx != nil {
+		for _, m := range reKOWorkloadOwnedRefused.FindAllStringSubmatchIndex(objSeg, -1) {
+			if len(m) < 6 || !isKOLocativeLeftBound(objSeg, m[0]) || !isKOLocativeRightBound(objSeg, m[1]) {
+				continue
+			}
+			tok := strings.ToLower(strings.TrimSpace(objSeg[m[4]:m[5]]))
+			if findWorkloadContext(tctx, tok) != nil &&
+				reKOOwnedResourceKind.MatchString(objSeg[m[1]:]) &&
+				hasKORefusedOrProtectivePredicate(objSeg, objSeg[m[1]:], tctx) {
 				return true
 			}
+		}
+	}
+	for _, m := range reENRefusedActionObj.FindAllStringSubmatchIndex(objSeg, -1) {
+		if len(m) < 10 {
+			continue
+		}
+		hasExplicitKind := m[2] >= 0 || m[4] >= 0
+		quoted := m[6] >= 0
+		tok := objSeg[m[8]:m[9]]
+		if isEligibleRefusedTargetToken(tok, quoted, hasExplicitKind, tctx) {
+			return true
 		}
 	}
 	return false
@@ -842,10 +978,10 @@ func isSubjectlessSegment(seg string, tctx *TenantContext) bool {
 		return false
 	}
 	objSeg := stripKoreanLocativeQualifiers(trimmed, tctx)
-	if objSeg == "" {
+	if strings.Trim(objSeg, " \t\n,") == "" {
 		return true
 	}
-	return !segmentMentionsExplicitResourceID(objSeg, tctx) && !hasCompoundObjectOfRefusedAction(objSeg, tctx)
+	return !hasExplicitRefusedActionObject(objSeg, tctx)
 }
 
 func firstNonRecursiveRightClause(right string, tctx *TenantContext) string {

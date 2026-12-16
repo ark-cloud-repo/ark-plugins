@@ -574,13 +574,26 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixClauseScope(t *testing.
 		"prod-core에서는 삭제하지 말고",
 		"prod-core에서는 삭제 안 하고",
 		"sub-app에서는 삭제하지 말고",
+		"prod-core에서 sub-app에서는 삭제하지 않은 채",
+		"prod-core에서  sub-app에서는 삭제하지 않은 채",
+		"sub-app 서브넷 내에서는 삭제하지 않은 채",
+		"sub-app에선 삭제하지 않은 채",
+		"prod-core에서 sub-app에선 삭제하지 않은 채",
+		"sub-app 서브넷 내에선 삭제하지 않은 채",
+		"sub-app 서브넷(10.20.1.0/24) 내에서는 삭제하지 않은 채",
 	} {
 		if !isSubjectlessSegment(seg, tctx) {
 			t.Fatalf("expected locative qualifier segment %q to remain subjectless", seg)
 		}
 	}
-	if isSubjectlessSegment("app-01을 안 삭제하고", tctx) {
-		t.Fatal("expected segment mentioning app-01 not to be subjectless")
+	for _, seg := range []string{
+		"app-01을 안 삭제하고",
+		"sub-app 서브넷을 삭제하지 말고",
+		"prod-core에서 sub-app에서는 app-01을 삭제하지 않은 채",
+	} {
+		if isSubjectlessSegment(seg, tctx) {
+			t.Fatalf("expected segment mentioning target %q not to be subjectless", seg)
+		}
 	}
 
 	allowedDeleteVMProd := []string{
@@ -602,6 +615,7 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixClauseScope(t *testing.
 		"Delete vm-prod after a network issue",
 		"Delete vm-prod with no issue",
 		"For this issue, delete vm-prod.",
+		"Delete vm-prod (do not create a VM named web-02).",
 	}
 	for _, prompt := range allowedDeleteVMProd {
 		if !isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
@@ -651,7 +665,7 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixClauseScope(t *testing.
 	}{
 		{"web-02 [안 만들고 vm-prod 삭제]", true},
 		{"web-02 \"안 만들고 vm-prod 삭제\"", true},
-		{"web-02 (안 만들고 vm-prod 삭제)", false},
+		{"web-02 (안 만들고 vm-prod 삭제)", true},
 	}
 	for _, tc := range delimitedBlocked {
 		if hard := splitHardClauses(tc.prompt, tctx); len(hard) != 1 {
@@ -682,6 +696,7 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixClauseScope(t *testing.
 		"Delete vm-prod without spinning up web-02.",
 		"Delete vm-prod without requesting web-02.",
 		"Delete vm-prod without booting web-02.",
+		"Delete vm-prod (do not create a VM named web-02).",
 	} {
 		if !isCreateTargetExplicitlyProhibited(prompt, KindVirtualMachine, []string{"web-02"}, tctx) {
 			t.Fatalf("%q: expected web-02 create explicitly prohibited", prompt)
@@ -763,6 +778,34 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixClauseScope(t *testing.
 		t.Fatalf("%q: must not confirm vm-prod for delete", unresolvedNegPrompt)
 	}
 
+	for _, prompt := range []string{
+		"Network issue (do not create a VM named web-02).",
+		"For this issue (do not create a VM named web-02).",
+		"Boot failure (do not create a VM named web-02).",
+	} {
+		if clauses := splitClausesWithContext(prompt, tctx); len(clauses) != 0 {
+			t.Fatalf("%q: expected 0 affirmative clauses, got %#v", prompt, clauses)
+		}
+		if reqs := collectRequiredExplicitCreateTargets(prompt, tctx, nil); len(reqs) != 0 {
+			t.Fatalf("%q: expected 0 required create targets, got %+v", prompt, reqs)
+		}
+		if !isCreateTargetExplicitlyProhibited(prompt, KindVirtualMachine, []string{"web-02"}, tctx) {
+			t.Fatalf("%q: expected web-02 create explicitly prohibited", prompt)
+		}
+	}
+
+	for _, prompt := range []string{
+		"Network issue (do not delete vm-prod).",
+		"Network issue (do not restart vm-prod).",
+	} {
+		if clauses := splitClausesWithContext(prompt, tctx); len(clauses) != 0 {
+			t.Fatalf("%q: expected 0 affirmative clauses, got %#v", prompt, clauses)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: must not confirm vm-prod for delete", prompt)
+		}
+	}
+
 	retainedCreatePrompt := "For this issue, create a VM named web-02."
 	if clauses := splitClausesWithContext(retainedCreatePrompt, tctx); len(clauses) != 1 {
 		t.Fatalf("%q: expected 1 affirmative clause, got %#v", retainedCreatePrompt, clauses)
@@ -778,6 +821,18 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixClauseScope(t *testing.
 		"prod-core에서 삭제하지 말고 vm-prod를 삭제해줘",
 		"prod-core 테넌트에서는 삭제하지 말고 vm-prod를 삭제해줘",
 		"sub-app에서는 삭제하지 말고 vm-prod를 삭제해줘",
+		"prod-core에서 sub-app에서는 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"prod-core에서  sub-app에서는 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"sub-app 서브넷 내에서는 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"sub-app에선 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"prod-core에서 sub-app에선 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"prod-core에서  sub-app에선 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"sub-app 서브넷 내에선 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"prod-core에서 sub-app에서는 삭제 안 하고 vm-prod를 삭제해줘",
+		"prod-core에서  sub-app에서는 삭제 안 하고 vm-prod를 삭제해줘",
+		"sub-app 서브넷 내에서는 삭제 안 하고 vm-prod를 삭제해줘",
+		"sub-app에선 삭제 안 하고 vm-prod를 삭제해줘",
+		"sub-app 서브넷(10.20.1.0/24) 내에서는 삭제하지 않은 채 vm-prod를 삭제해줘",
 	} {
 		if clauses := splitClausesWithContext(prompt, tctx); len(clauses) != 0 {
 			t.Fatalf("%q: expected 0 affirmative clauses on tenant/locative subjectless refusal, got %#v", prompt, clauses)
@@ -795,6 +850,9 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixClauseScope(t *testing.
 	for _, prompt := range []string{
 		"app-01을 안 삭제하고 vm-prod를 삭제해줘",
 		"prod-core에서는 app-01을 삭제하지 말고 vm-prod를 삭제해줘",
+		"prod-core에서 sub-app에서는 app-01을 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"sub-app 서브넷 내에서는 app-01을 삭제 안 하고 vm-prod를 삭제해줘",
+		"sub-app에선 app-01을 삭제하지 않은 채 vm-prod를 삭제해줘",
 	} {
 		if !isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
 			t.Fatalf("%q: expected vm-prod confirmed for delete", prompt)

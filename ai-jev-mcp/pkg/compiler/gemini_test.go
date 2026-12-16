@@ -2282,6 +2282,7 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixGemini(t *testing.T) {
 		"Delete vm-prod without spinning up web-02.",
 		"Delete vm-prod without requesting web-02.",
 		"Delete vm-prod without booting web-02.",
+		"Delete vm-prod (do not create a VM named web-02).",
 	}
 	for _, prompt := range negatedVMCreateControls {
 		txBadCre, errBadCre := runMock(prompt, []map[string]any{
@@ -2511,6 +2512,52 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixGemini(t *testing.T) {
 		}
 	}
 
+	for _, tc := range []struct {
+		prompt      string
+		nounTargets []string
+	}{
+		{"Network issue (do not create a VM named web-02).", []string{"network", "issue"}},
+		{"For this issue (do not create a VM named web-02).", []string{"issue"}},
+		{"Boot failure (do not create a VM named web-02).", []string{"boot"}},
+	} {
+		if txEmpty, errEmpty := runMock(tc.prompt, []map[string]any{}); errEmpty == nil || len(txEmpty.Operations) != 0 {
+			t.Fatalf("%q: expected empty fallback error and 0 ops, got tx=%+v err=%v", tc.prompt, txEmpty, errEmpty)
+		}
+		if txBadCre, errBadCre := runMock(tc.prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "web-02", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+		}); errBadCre == nil || len(txBadCre.Operations) != 0 {
+			t.Fatalf("%q: expected CREATE web-02 error and 0 ops, got tx=%+v err=%v", tc.prompt, txBadCre, errBadCre)
+		}
+		for _, noun := range tc.nounTargets {
+			if txBadNoun, errBadNoun := runMock(tc.prompt, []map[string]any{
+				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": noun, "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+			}); errBadNoun == nil || len(txBadNoun.Operations) != 0 {
+				t.Fatalf("%q: expected CREATE %s error and 0 ops, got tx=%+v err=%v", tc.prompt, noun, txBadNoun, errBadNoun)
+			}
+		}
+	}
+
+	for _, prompt := range []string{
+		"Network issue (do not delete vm-prod).",
+		"Network issue (do not restart vm-prod).",
+	} {
+		if txEmpty, errEmpty := runMock(prompt, []map[string]any{}); errEmpty == nil || len(txEmpty.Operations) != 0 {
+			t.Fatalf("%q: expected empty fallback error and 0 ops, got tx=%+v err=%v", prompt, txEmpty, errEmpty)
+		}
+		for _, noun := range []string{"network", "issue"} {
+			if txBadCre, errBadCre := runMock(prompt, []map[string]any{
+				{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": noun, "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+			}); errBadCre == nil || len(txBadCre.Operations) != 0 {
+				t.Fatalf("%q: expected CREATE %s error and 0 ops, got tx=%+v err=%v", prompt, noun, txBadCre, errBadCre)
+			}
+		}
+		if txBadDel, errBadDel := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+		}); errBadDel == nil || len(txBadDel.Operations) != 0 {
+			t.Fatalf("%q: expected DELETE vm-prod error and 0 ops, got tx=%+v err=%v", prompt, txBadDel, errBadDel)
+		}
+	}
+
 	retainedCreatePrompt := "For this issue, create a VM named web-02."
 	txRetOK, errRetOK := runMock(retainedCreatePrompt, []map[string]any{
 		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "web-02", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
@@ -2530,6 +2577,18 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixGemini(t *testing.T) {
 		"prod-core에서 삭제하지 말고 vm-prod를 삭제해줘",
 		"prod-core 테넌트에서는 삭제하지 말고 vm-prod를 삭제해줘",
 		"sub-app에서는 삭제하지 말고 vm-prod를 삭제해줘",
+		"prod-core에서 sub-app에서는 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"prod-core에서  sub-app에서는 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"sub-app 서브넷 내에서는 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"sub-app에선 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"prod-core에서 sub-app에선 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"prod-core에서  sub-app에선 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"sub-app 서브넷 내에선 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"prod-core에서 sub-app에서는 삭제 안 하고 vm-prod를 삭제해줘",
+		"prod-core에서  sub-app에서는 삭제 안 하고 vm-prod를 삭제해줘",
+		"sub-app 서브넷 내에서는 삭제 안 하고 vm-prod를 삭제해줘",
+		"sub-app에선 삭제 안 하고 vm-prod를 삭제해줘",
+		"sub-app 서브넷(10.20.1.0/24) 내에서는 삭제하지 않은 채 vm-prod를 삭제해줘",
 	} {
 		if txEmpty, errEmpty := runMock(prompt, []map[string]any{}); errEmpty == nil || len(txEmpty.Operations) != 0 {
 			t.Fatalf("%q: expected empty fallback error and 0 ops, got tx=%+v err=%v", prompt, txEmpty, errEmpty)
@@ -2554,6 +2613,9 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixGemini(t *testing.T) {
 	for _, prompt := range []string{
 		"app-01을 안 삭제하고 vm-prod를 삭제해줘",
 		"prod-core에서는 app-01을 삭제하지 말고 vm-prod를 삭제해줘",
+		"prod-core에서 sub-app에서는 app-01을 삭제하지 않은 채 vm-prod를 삭제해줘",
+		"sub-app 서브넷 내에서는 app-01을 삭제 안 하고 vm-prod를 삭제해줘",
+		"sub-app에선 app-01을 삭제하지 않은 채 vm-prod를 삭제해줘",
 	} {
 		txBadDel, errBadDel := runMock(prompt, []map[string]any{
 			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "app-01"},
