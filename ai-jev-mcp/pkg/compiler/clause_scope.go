@@ -1807,7 +1807,7 @@ func stripDestinationSubnetPhrases(clause string, tctx *TenantContext, extraSubn
 			locs := reDestEN.FindAllStringSubmatchIndex(cur, -1)
 			for i := len(locs) - 1; i >= 0; i-- {
 				m := locs[i]
-				if len(m) >= 4 && !precededByNICKeyword(cur, m[0]) {
+				if len(m) >= 4 && !precededByNICKeyword(cur, m[0]) && !hasImmediatePossessiveMark(cur, m[2], m[3]) {
 					ref := strings.ToLower(strings.TrimSpace(cur[m[2]:m[3]]))
 					if known[ref] {
 						cur = cur[:m[0]] + " " + cur[m[1]:]
@@ -1868,9 +1868,44 @@ func containsWholeIdentifier(text, ident string) bool {
 	}
 }
 
+func isNamingAsPrefixBefore(s string, idx int) bool {
+	end := idx
+	for end > 0 && (s[end-1] == ' ' || s[end-1] == '\t') {
+		end--
+	}
+	start := end
+	for start > 0 && isASCIIWordByte(s[start-1]) {
+		start--
+	}
+	if start == end {
+		return false
+	}
+	if start > 0 && (s[start-1] == '-' || s[start-1] == '_') {
+		return false
+	}
+	switch strings.ToLower(s[start:end]) {
+	case "named", "called", "name":
+		return true
+	default:
+		return false
+	}
+}
+
 func stripReferenceWorkloadPhrases(clause string) string {
 	cur := clause
 	for _, re := range []*regexp.Regexp{reRefWorkEN3, reRefWorkEN2, reRefWorkEN1, reRefWorkKO5, reRefWorkKO1, reRefWorkKO2, reRefWorkKO3, reRefWorkKO4} {
+		if re == reRefWorkEN1 {
+			locs := re.FindAllStringIndex(cur, -1)
+			for i := len(locs) - 1; i >= 0; i-- {
+				m := locs[i]
+				seg := strings.ToLower(cur[m[0]:m[1]])
+				if (strings.HasPrefix(seg, "as ") || strings.HasPrefix(seg, "as\t")) && isNamingAsPrefixBefore(cur, m[0]) {
+					continue
+				}
+				cur = cur[:m[0]] + " " + cur[m[1]:]
+			}
+			continue
+		}
 		cur = re.ReplaceAllString(cur, " ")
 	}
 	return strings.TrimSpace(cur)
@@ -1959,6 +1994,14 @@ func confirmedDeleteTargetsInClause(clause, kind string, tctx *TenantContext, ex
 	obj := bound[0]
 	if kind != "" && !boundDeleteMatchesCandidate(obj, kind, tctx) {
 		return nil
+	}
+	effectiveKind := kind
+	if effectiveKind == "" {
+		effectiveKind = obj.Kind
+	}
+	resolved := resolveDeleteTargetName(obj, effectiveKind, tctx)
+	if resolved != "" && resolved != obj.Target {
+		return []string{obj.Target, resolved}
 	}
 	return []string{obj.Target}
 }

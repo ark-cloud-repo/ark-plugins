@@ -800,3 +800,116 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixDeterministic(t *testin
 		t.Fatalf("%q: expected ONLY CREATE VM web-02, got ops=%+v err=%v", retainedCreatePrompt, txRetainedCreate.Operations, errRetainedCreate)
 	}
 }
+
+func TestENDeleteTargetGrammarAndPossessiveFailClosedCompiler(t *testing.T) {
+	tctx := testENDeleteGrammarTenantContext()
+
+	blockedPrompts := []string{
+		"Delete the newly created VM vm-prod's volume vol-1",
+		"Delete the newly created vm-prod server's disk",
+		"Delete the newly created VM named vm-prod VM's volume vol-1",
+		"Delete the newly created VM vm-prod's floating IP's DNS record",
+		"Delete the newly created vm-prod’s FIP’s DNS record",
+		"Delete the newly created VM vm-prod(primary)'s volume vol-1",
+		"Delete the newly created VM vm-prod (primary)'s volume vol-1",
+		"Delete the newly created VM vm-prod (primary db server in az 1 for prod-core)'s volume vol-1",
+		"Delete the newly created VM vm-prod (primary db server in az 12 for prod-core)'s volume vol-1",
+		"Delete the newly created VM vm-prod (primary (az-1) database server in availability zone 1)'s volume vol-1",
+		"Delete the newly created VM vm-prod's floating IP(public)'s DNS record",
+		"Delete the newly created VM vm-prod's floating IP (primary public address for production traffic)'s DNS record",
+		"Delete the newly created vm-prod primary production database server's disk",
+		"Delete the newly created vm-prod primary production database application server's disk",
+		"Delete the newly created vm-prod alpha beta gamma delta epsilon zeta eta server's disk",
+		"Delete the newly created vm-prod boot disk's snapshot",
+		"Delete the newly created vm-prod issue log's archive",
+		"Delete the newly created vm-prod request queue's policy",
+		"Delete the newly created vm-prod backup volume's snapshot",
+		"Delete the newly created vm-prod release artifact's checksum",
+		"Delete the newly created vm-prod drop rule's counter",
+		"Delete the newly created VM k8s-nodes' volume vol-1",
+		"Delete the newly created VM k8s-nodes’ FIP’s DNS record",
+		"Delete the newly created floating IP on VM vm-prod's backup",
+		"Delete the newly created floating IP on VM vm-prod(primary)'s replica",
+		"Delete the newly created floating IP's DNS record on VM vm-prod",
+		"VM delete the newly created named vm-prod's volume vol-1",
+		"Delete the newly created vm-prod VM's volume vol-1",
+		`Delete the newly created VM "vm-prod"'s volume vol-1.`,
+		"Delete the newly created floating IP 203.0.113.10's DNS record",
+		"Delete the newly created VM vm-prod (primary",
+		"Delete the newly created vm-prod boot disk",
+		"Delete the newly created VM vm-prod, primary server's disk",
+		"Delete vm-prod (do not create web-02) (do not delete vm-prod).",
+		"Network issue (do not create web-02) (do not touch app-01).",
+	}
+	for _, prompt := range blockedPrompts {
+		tx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if err == nil || len(tx.Operations) != 0 {
+			t.Fatalf("%q: expected deterministic compile error and 0 ops, got ops=%+v err=%v", prompt, tx.Operations, err)
+		}
+	}
+
+	okCases := []struct {
+		prompt     string
+		wantKind   string
+		wantTarget string
+	}{
+		{"Delete the newly created VM vm-prod's floating IP", KindFloatingIP, "vm-prod"},
+		{"Delete the newly created vm-prod's FIP", KindFloatingIP, "vm-prod"},
+		{"Delete the newly created vm-prod’s FIP", KindFloatingIP, "vm-prod"},
+		{"Delete the newly created VM named vm-prod's floating IP", KindFloatingIP, "vm-prod"},
+		{"Delete the newly created VM named as vm-prod's floating IP", KindFloatingIP, "vm-prod"},
+		{"Delete the newly created VM vm-prod(primary)'s floating IP", KindFloatingIP, "vm-prod"},
+		{"Delete the newly created VM vm-prod (primary database server in availability zone 1)'s floating IP", KindFloatingIP, "vm-prod"},
+		{"Delete the newly created vm-prod VM's floating IP", KindFloatingIP, "vm-prod"},
+		{`Delete the newly created VM "vm-prod"'s floating IP.`, KindFloatingIP, "vm-prod"},
+		{"Delete the newly created VM 'vm-prod''s floating IP.", KindFloatingIP, "vm-prod"},
+		{"Delete the newly created VM k8s-nodes' floating IP", KindFloatingIP, "k8s-nodes"},
+		{"Delete the newly created VM k8s-nodes’ FIP", KindFloatingIP, "k8s-nodes"},
+		{"Delete the newly created VM k8s-nodes's floating IP", KindFloatingIP, "k8s-nodes"},
+		{"Delete the newly created floating IP on the newly created VM named vm-prod", KindFloatingIP, "vm-prod"},
+		{"Delete the newly created FIP from VM called as vm-prod", KindFloatingIP, "vm-prod"},
+		{"Delete the newly created floating IP 203.0.113.10.", KindFloatingIP, "vm-prod"},
+		{"Delete the newly created VM vm-prod's floating IP on admin's request", KindFloatingIP, "vm-prod"},
+		{"Delete the newly created VM vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM named vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM named as vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM called vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM name: vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly-created VM vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete the recently deployed VM vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly spun up VM vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM named vm-prod VM", KindVirtualMachine, "vm-prod"},
+		{"VM delete the newly created named vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM 'k8s-nodes'", KindVirtualMachine, "k8s-nodes"},
+		{"Delete the newly created VM 'k8s-nodes' on admin's request", KindVirtualMachine, "k8s-nodes"},
+		{"Delete the newly created VM ‘k8s-nodes’", KindVirtualMachine, "k8s-nodes"},
+		{"Delete the newly created VM vm-prod (primary database server in availability zone 1)", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM vm-prod on admin's request", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM vm-prod with no issue", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM vm-prod after a network issue", KindVirtualMachine, "vm-prod"},
+		{"Delete vm-prod created yesterday", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM vm-prod in sub-app", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created subnet sub-app", KindSubnet, "sub-app"},
+		{"Delete the newly created VPC vpc-main", KindVPC, "vpc-main"},
+		{"Delete the newly created volume vol-1", KindVolume, "vol-1"},
+		{"Delete vm-prod (do not create web-02) (do not touch app-01) (keep vol-1).", KindVirtualMachine, "vm-prod"},
+		{"Network issue (do not create web-02); delete vm-prod (do not touch app-01).", KindVirtualMachine, "vm-prod"},
+		{"For this VM release delete vm-prod.", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM vm-prod that can drop packets.", KindVirtualMachine, "vm-prod"},
+		{`Delete the newly created VM vm-prod on "admin"'s request`, KindVirtualMachine, "vm-prod"},
+	}
+	for _, tc := range okCases {
+		tx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        tc.prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].Action != ActionDelete || tx.Operations[0].Kind != tc.wantKind || tx.Operations[0].TargetName != tc.wantTarget {
+			t.Fatalf("%q: expected ONLY DELETE %s %s, got ops=%+v err=%v", tc.prompt, tc.wantKind, tc.wantTarget, tx.Operations, err)
+		}
+	}
+}
