@@ -2235,3 +2235,146 @@ func TestKoreanNegatedDesireMatrixGemini(t *testing.T) {
 		}
 	}
 }
+
+func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixGemini(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "app-01", Name: "app-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+		},
+		Volumes: []VolumeContext{
+			{ID: "vol-1", Name: "vol-1", SizeGiB: 20},
+		},
+	}
+
+	runMock := func(prompt string, draftOps []map[string]any) (TransactionRequest, error) {
+		srv := newMockGeminiEnvelopeServer(draftOps, "gemini-3.5-flash-lite-001")
+		defer srv.Close()
+		return CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srv.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+	}
+
+	allowedDeleteOnly := []struct {
+		prompt string
+		target string
+	}{
+		{"web-02를 안 만들고 vm-prod 삭제", "vm-prod"},
+		{"web-02를 안 만들고, vm-prod를 삭제해줘", "vm-prod"},
+		{"web-02를 생성하지 않은 채 vm-prod만 삭제", "vm-prod"},
+		{"web-02를 생성 안 하고 vm-prod 삭제", "vm-prod"},
+		{"fip-2를 발급 안 하고 vm-prod 삭제", "vm-prod"},
+		{"Delete vm-prod without creating web-02.", "vm-prod"},
+		{"Delete vm-prod without spinning up web-02.", "vm-prod"},
+		{"Delete vm-prod without requesting web-02.", "vm-prod"},
+		{"Delete vm-prod without booting web-02.", "vm-prod"},
+		{"Delete vm-prod without issuing fip-2.", "vm-prod"},
+		{"Delete the newly created vm-prod", "vm-prod"},
+		{"Delete the newly created VM vm-prod", "vm-prod"},
+		{"Delete the newly created VM named vm-prod", "vm-prod"},
+		{"Delete the newly created VM called vm-prod", "vm-prod"},
+		{"Delete the newly created VM named vm-prod.", "vm-prod"},
+		{"Delete the newly booted VM vm-prod", "vm-prod"},
+		{"Delete the newly launched VM vm-prod", "vm-prod"},
+		{"Delete the newly spun up VM vm-prod", "vm-prod"},
+	}
+	for _, tc := range allowedDeleteOnly {
+		txOK, errOK := runMock(tc.prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": tc.target},
+		})
+		if errOK != nil || txOK.EngineSource != EngineSourceGemini || len(txOK.Operations) != 1 || txOK.Operations[0].Action != ActionDelete || txOK.Operations[0].TargetName != tc.target {
+			t.Fatalf("%q: expected Gemini ONLY DELETE %s, got tx=%+v err=%v", tc.prompt, tc.target, txOK, errOK)
+		}
+		txEmpty, errEmpty := runMock(tc.prompt, []map[string]any{})
+		if errEmpty != nil || len(txEmpty.Operations) != 1 || txEmpty.Operations[0].Action != ActionDelete || txEmpty.Operations[0].TargetName != tc.target {
+			t.Fatalf("%q: expected empty Gemini fallback ONLY DELETE %s, got tx=%+v err=%v", tc.prompt, tc.target, txEmpty, errEmpty)
+		}
+	}
+
+	negatedVMCreateControls := []string{
+		"web-02를 안 만들고 vm-prod 삭제",
+		"web-02를 안 만들고, vm-prod를 삭제해줘",
+		"web-02를 생성하지 않은 채 vm-prod만 삭제",
+		"web-02를 생성 안 하고 vm-prod 삭제",
+		"Delete vm-prod without creating web-02.",
+		"Delete vm-prod without spinning up web-02.",
+		"Delete vm-prod without requesting web-02.",
+		"Delete vm-prod without booting web-02.",
+	}
+	for _, prompt := range negatedVMCreateControls {
+		txBadMix, errBadMix := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "web-02", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+		})
+		if errBadMix != nil || txBadMix.EngineSource != EngineSourceDeterministicFallback || txBadMix.FallbackReason == "" || len(txBadMix.Operations) != 1 || txBadMix.Operations[0].Action != ActionDelete || txBadMix.Operations[0].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected Gemini mixed [CREATE web-02, DELETE vm-prod] rejected and fallback to ONLY DELETE vm-prod, got tx=%+v err=%v", prompt, txBadMix, errBadMix)
+		}
+	}
+
+	negatedFIPCreateControls := []string{
+		"fip-2를 발급 안 하고 vm-prod 삭제",
+		"Delete vm-prod without issuing fip-2.",
+	}
+	for _, prompt := range negatedFIPCreateControls {
+		txBadFIP, errBadFIP := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_FLOATING_IP", "target_name": "fip-2", "spec": map[string]any{"workload_name": "vm-prod", "subnet_id": "sub-app"}},
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+		})
+		if errBadFIP != nil || txBadFIP.EngineSource != EngineSourceDeterministicFallback || txBadFIP.FallbackReason == "" || len(txBadFIP.Operations) != 1 || txBadFIP.Operations[0].Action != ActionDelete || txBadFIP.Operations[0].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected Gemini mixed [CREATE fip-2, DELETE vm-prod] rejected and fallback to ONLY DELETE vm-prod, got tx=%+v err=%v", prompt, txBadFIP, errBadFIP)
+		}
+	}
+
+	crossCreatePrompt := "web-02를 안 만들고 web-03을 생성해줘"
+	txCrossBad, errCrossBad := runMock(crossCreatePrompt, []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "web-02", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "web-03", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+	})
+	if errCrossBad != nil || txCrossBad.EngineSource != EngineSourceDeterministicFallback || len(txCrossBad.Operations) != 1 || txCrossBad.Operations[0].TargetName != "web-03" {
+		t.Fatalf("%q: expected Gemini mixed [CREATE web-02, CREATE web-03] rejected and fallback to ONLY CREATE web-03, got tx=%+v err=%v", crossCreatePrompt, txCrossBad, errCrossBad)
+	}
+	txCrossOK, errCrossOK := runMock(crossCreatePrompt, []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "web-03", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+	})
+	if errCrossOK != nil || txCrossOK.EngineSource != EngineSourceGemini || len(txCrossOK.Operations) != 1 || txCrossOK.Operations[0].TargetName != "web-03" {
+		t.Fatalf("%q: expected Gemini ONLY CREATE web-03, got tx=%+v err=%v", crossCreatePrompt, txCrossOK, errCrossOK)
+	}
+
+	donganPrompt := "web-02 VM을 하루 동안 배포하고 vm-prod VM을 삭제해줘"
+	txDonganDelOnly, errDonganDelOnly := runMock(donganPrompt, []map[string]any{
+		{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+	})
+	if errDonganDelOnly != nil || txDonganDelOnly.EngineSource != EngineSourceDeterministicFallback || txDonganDelOnly.FallbackReason == "" ||
+		len(txDonganDelOnly.Operations) != 2 || txDonganDelOnly.Operations[0].Action != ActionCreate || txDonganDelOnly.Operations[0].TargetName != "web-02" ||
+		txDonganDelOnly.Operations[1].Action != ActionDelete || txDonganDelOnly.Operations[1].TargetName != "vm-prod" {
+		t.Fatalf("%q: expected Gemini delete-only rejected and fallback to [CREATE web-02, DELETE vm-prod], got tx=%+v err=%v", donganPrompt, txDonganDelOnly, errDonganDelOnly)
+	}
+	txDonganOK, errDonganOK := runMock(donganPrompt, []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "web-02", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+		{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+	})
+	if errDonganOK != nil || txDonganOK.EngineSource != EngineSourceGemini || len(txDonganOK.Operations) != 2 ||
+		txDonganOK.Operations[0].TargetName != "web-02" || txDonganOK.Operations[1].TargetName != "vm-prod" {
+		t.Fatalf("%q: expected Gemini [CREATE web-02, DELETE vm-prod], got tx=%+v err=%v", donganPrompt, txDonganOK, errDonganOK)
+	}
+	txDonganEmpty, errDonganEmpty := runMock(donganPrompt, []map[string]any{})
+	if errDonganEmpty != nil || len(txDonganEmpty.Operations) != 2 ||
+		txDonganEmpty.Operations[0].TargetName != "web-02" || txDonganEmpty.Operations[1].TargetName != "vm-prod" {
+		t.Fatalf("%q: expected empty Gemini fallback [CREATE web-02, DELETE vm-prod], got tx=%+v err=%v", donganPrompt, txDonganEmpty, errDonganEmpty)
+	}
+}
