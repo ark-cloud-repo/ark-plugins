@@ -2290,6 +2290,16 @@ func TestKoreanUnsplitCreateDeleteGuardMatrixGemini(t *testing.T) {
 		"Without deleting, delete vm-prod",
 		"Do not create web-02 after creating web-03 delete vm-prod",
 		"Without creating, create web-02",
+		"Delete vm-prod after web-02 is created.",
+		"Delete vm-prod after web-02 is deployed.",
+		"Without creating web-02, once web-03 is created, delete vm-prod",
+		"Without creating web-02, after web-03 is deployed, delete vm-prod",
+		"Without creating web-02, web-03 is created, delete vm-prod",
+		"web-02 VM을 1시간 동안 만들고 vm-prod 삭제",
+		"web-02 VM을 만듦과 동시에 vm-prod 삭제",
+		"web-02 VM을 생성함과 동시에 vm-prod 삭제",
+		"Once web-02 is created. delete vm-prod",
+		"After web-02 is deployed. delete vm-prod",
 	}
 	for _, prompt := range blocked {
 		txDel, errDel := runMock(prompt, []map[string]any{
@@ -2359,6 +2369,8 @@ func TestKoreanUnsplitCreateDeleteGuardMatrixGemini(t *testing.T) {
 		{"Without creating web-02, delete vm-prod", "vm-prod"},
 		{"볼륨 vol-1을 첨부한 VM app-01을 삭제해줘", "app-01"},
 		{"vm-create-01 VM을 삭제해줘", "vm-create-01"},
+		{"vm-create-01 VM을 삭제해줘.", "vm-create-01"},
+		{"Delete vm-prod created yesterday.", "vm-prod"},
 	}
 	for _, tc := range allowed {
 		txOK, errOK := runMock(tc.prompt, []map[string]any{
@@ -2404,5 +2416,28 @@ func TestKoreanUnsplitCreateDeleteGuardMatrixGemini(t *testing.T) {
 		if errEmpty == nil || len(txEmpty.Operations) != 0 {
 			t.Fatalf("%q: expected empty Gemini fallback error and 0 ops, got tx=%+v err=%v", prompt, txEmpty, errEmpty)
 		}
+	}
+
+	donganPrompt := "web-02 VM을 하루 동안 배포하고 vm-prod VM을 삭제해줘"
+	txDonganDelOnly, errDonganDelOnly := runMock(donganPrompt, []map[string]any{
+		{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+	})
+	if errDonganDelOnly != nil || txDonganDelOnly.EngineSource != EngineSourceDeterministicFallback || txDonganDelOnly.FallbackReason == "" ||
+		len(txDonganDelOnly.Operations) != 2 || txDonganDelOnly.Operations[0].Action != ActionCreate || txDonganDelOnly.Operations[0].TargetName != "web-02" ||
+		txDonganDelOnly.Operations[1].Action != ActionDelete || txDonganDelOnly.Operations[1].TargetName != "vm-prod" {
+		t.Fatalf("%q: expected Gemini delete-only rejected and fallback to [CREATE web-02, DELETE vm-prod], got tx=%+v err=%v", donganPrompt, txDonganDelOnly, errDonganDelOnly)
+	}
+	txDonganOK, errDonganOK := runMock(donganPrompt, []map[string]any{
+		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "web-02", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+		{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+	})
+	if errDonganOK != nil || txDonganOK.EngineSource != EngineSourceGemini || len(txDonganOK.Operations) != 2 ||
+		txDonganOK.Operations[0].TargetName != "web-02" || txDonganOK.Operations[1].TargetName != "vm-prod" {
+		t.Fatalf("%q: expected Gemini [CREATE web-02, DELETE vm-prod], got tx=%+v err=%v", donganPrompt, txDonganOK, errDonganOK)
+	}
+	txDonganEmpty, errDonganEmpty := runMock(donganPrompt, []map[string]any{})
+	if errDonganEmpty != nil || len(txDonganEmpty.Operations) != 2 ||
+		txDonganEmpty.Operations[0].TargetName != "web-02" || txDonganEmpty.Operations[1].TargetName != "vm-prod" {
+		t.Fatalf("%q: expected empty Gemini fallback [CREATE web-02, DELETE vm-prod], got tx=%+v err=%v", donganPrompt, txDonganEmpty, errDonganEmpty)
 	}
 }

@@ -1,6 +1,9 @@
 package compiler
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func testDeleteBindingTenantContext() *TenantContext {
 	return &TenantContext{
@@ -572,6 +575,16 @@ func TestKoreanUnsplitCreateDeleteGuardMatrixClauseScope(t *testing.T) {
 		"Delete vm-prod after creating web-02",
 		"Without deleting, delete vm-prod",
 		"Do not create web-02 after creating web-03 delete vm-prod",
+		"Delete vm-prod after web-02 is created.",
+		"Delete vm-prod after web-02 is deployed.",
+		"Without creating web-02, once web-03 is created, delete vm-prod",
+		"Without creating web-02, after web-03 is deployed, delete vm-prod",
+		"Without creating web-02, web-03 is created, delete vm-prod",
+		"web-02 VM을 1시간 동안 만들고 vm-prod 삭제",
+		"web-02 VM을 만듦과 동시에 vm-prod 삭제",
+		"web-02 VM을 생성함과 동시에 vm-prod 삭제",
+		"Once web-02 is created. delete vm-prod",
+		"After web-02 is deployed. delete vm-prod",
 	}
 	for _, prompt := range blocked {
 		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
@@ -597,6 +610,8 @@ func TestKoreanUnsplitCreateDeleteGuardMatrixClauseScope(t *testing.T) {
 		{"Without creating web-02, delete vm-prod", "vm-prod"},
 		{"볼륨 vol-1을 첨부한 VM app-01을 삭제해줘", "app-01"},
 		{"vm-create-01 VM을 삭제해줘", "vm-create-01"},
+		{"vm-create-01 VM을 삭제해줘.", "vm-create-01"},
+		{"Delete vm-prod created yesterday.", "vm-prod"},
 	}
 	for _, tc := range allowed {
 		if !isDeleteTargetConfirmedInPrompt(tc.prompt, KindVirtualMachine, tc.target, nil, tctx) {
@@ -646,5 +661,28 @@ func TestKoreanUnsplitCreateDeleteGuardMatrixClauseScope(t *testing.T) {
 		if isDeleteTargetConfirmedInPrompt(tc.prompt, KindVirtualMachine, tc.target, nil, tctx) {
 			t.Fatalf("%q: %s must not be confirmed for delete", tc.prompt, tc.target)
 		}
+	}
+
+	for _, prompt := range []string{
+		"Without creating web-02, once web-03 is created, delete vm-prod",
+		"Without creating web-02, after web-03 is deployed, delete vm-prod",
+		"Without creating web-02, web-03 is created, delete vm-prod",
+	} {
+		clauses := splitClausesWithContext(prompt, tctx)
+		if len(clauses) == 1 && strings.EqualFold(clauses[0], "delete vm-prod") {
+			t.Fatalf("%q: splitClausesWithContext swallowed create condition into %q", prompt, clauses)
+		}
+	}
+
+	donganPrompt := "web-02 VM을 하루 동안 배포하고 vm-prod VM을 삭제해줘"
+	donganClauses := splitClausesWithContext(donganPrompt, tctx)
+	if len(donganClauses) != 2 {
+		t.Fatalf("%q: expected 2 affirmative clauses, got %q", donganPrompt, donganClauses)
+	}
+	if !isDeleteTargetConfirmedInPrompt(donganPrompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+		t.Fatalf("%q: expected vm-prod confirmed for delete alongside CREATE web-02", donganPrompt)
+	}
+	if reqs := collectRequiredExplicitCreateTargets(donganPrompt, tctx, nil); len(reqs) != 1 || reqs[0].target != "web-02" {
+		t.Fatalf("%q: expected required explicit create web-02, got %+v", donganPrompt, reqs)
 	}
 }

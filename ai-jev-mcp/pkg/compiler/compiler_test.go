@@ -691,6 +691,16 @@ func TestKoreanUnsplitCreateDeleteGuardMatrixDeterministic(t *testing.T) {
 		"Do not delete vm db-01, remove vm db-02",
 		"Without deleting db-01, removing db-02, or destroying db-03",
 		"Without creating, create web-02",
+		"Delete vm-prod after web-02 is created.",
+		"Delete vm-prod after web-02 is deployed.",
+		"Without creating web-02, once web-03 is created, delete vm-prod",
+		"Without creating web-02, after web-03 is deployed, delete vm-prod",
+		"Without creating web-02, web-03 is created, delete vm-prod",
+		"web-02 VM을 1시간 동안 만들고 vm-prod 삭제",
+		"web-02 VM을 만듦과 동시에 vm-prod 삭제",
+		"web-02 VM을 생성함과 동시에 vm-prod 삭제",
+		"Once web-02 is created. delete vm-prod",
+		"After web-02 is deployed. delete vm-prod",
 	}
 	for _, prompt := range blocked {
 		tx, err := CompileDeterministicWithContext(CompileInput{
@@ -736,6 +746,8 @@ func TestKoreanUnsplitCreateDeleteGuardMatrixDeterministic(t *testing.T) {
 		{"Without creating web-02, delete vm-prod", "vm-prod"},
 		{"볼륨 vol-1을 첨부한 VM app-01을 삭제해줘", "app-01"},
 		{"vm-create-01 VM을 삭제해줘", "vm-create-01"},
+		{"vm-create-01 VM을 삭제해줘.", "vm-create-01"},
+		{"Delete vm-prod created yesterday.", "vm-prod"},
 	}
 	for _, tc := range allowed {
 		tx, err := CompileDeterministicWithContext(CompileInput{
@@ -746,5 +758,17 @@ func TestKoreanUnsplitCreateDeleteGuardMatrixDeterministic(t *testing.T) {
 		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].Action != ActionDelete || tx.Operations[0].TargetName != tc.target {
 			t.Fatalf("%q: expected ONLY DELETE %s, got ops=%+v err=%v", tc.prompt, tc.target, tx.Operations, err)
 		}
+	}
+
+	donganPrompt := "web-02 VM을 하루 동안 배포하고 vm-prod VM을 삭제해줘"
+	txDongan, errDongan := CompileDeterministicWithContext(CompileInput{
+		Prompt:        donganPrompt,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, "test")
+	if errDongan != nil || len(txDongan.Operations) != 2 ||
+		txDongan.Operations[0].Action != ActionCreate || txDongan.Operations[0].TargetName != "web-02" ||
+		txDongan.Operations[1].Action != ActionDelete || txDongan.Operations[1].TargetName != "vm-prod" {
+		t.Fatalf("%q: expected [CREATE web-02, DELETE vm-prod], got ops=%+v err=%v", donganPrompt, txDongan.Operations, errDongan)
 	}
 }

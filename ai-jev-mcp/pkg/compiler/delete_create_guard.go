@@ -13,7 +13,7 @@ var (
 	reKOLocativeNetPhrase = regexp.MustCompile(`(?i)(?:[a-z0-9][a-z0-9._-]*\s+)?(?:vpc|서브넷|subnet)\s*(?:안에|안에서|내부에|내부에서|내에|하위에)`)
 	reInlineENNegCreate   = regexp.MustCompile(`(?i)(?:^|[\s,(])(?:without|instead\s+of|rather\s+than|avoid(?:ing)?|skip(?:ping)?|not|never|do\s+not|don'?t|does\s+not|doesn'?t|did\s+not|didn'?t|must\s+not|should\s+not|cannot|can'?t|will\s+not|won'?t)\s+(?:ever\s+)?(?:create|creating|make|making|add|adding|launch|launching|deploy|deploying|provision|provisioning|allocate|allocating)\b`)
 	reInlineKONegCreate   = regexp.MustCompile(
-		`(?:(?:절대|결코|따로|새로)\s+)?(?:안|못)\s*(?:생성|추가|배포|구축|설치|할당|발급|신설|만들|만드)\p{Hangul}*` +
+		koShortNegLeftBoundaryPattern + `(?:(?:절대|결코|따로|새로)\s+)?(?:안|못)\s*(?:생성|추가|배포|구축|설치|할당|발급|신설|만들|만드)\p{Hangul}*` +
 			`|(?:생성|추가|배포|구축|설치|할당|발급|만들기?)\s*(?:은|는|을|를|도)?\s*(?:절대\s*|따로\s*)?(?:안|못)\s*(?:하|해|한|할|함)\p{Hangul}*` +
 			`|(?:생성|추가|배포|구축|설치|할당|발급|만들|만드)\p{Hangul}*?지(?:는|도|만|야|가|를|조차|마저)?\s*(?:말|마|않)\p{Hangul}*(?:\s*채(?:로)?)?` +
 			`|` + koNegatedDesireStemPattern + `\p{Hangul}*` +
@@ -23,7 +23,7 @@ var (
 	reKONonCreateChuga           = regexp.MustCompile(`추가로(?:\s|$|[.,;])|추가적(?:인|으로)?`)
 	reKOPurposeCreateMod         = regexp.MustCompile(`(?:생성|추가|배포|구축|설치|할당|발급)용(?:으로)?`)
 	reKOAdnominalCreateMod       = regexp.MustCompile(`(?:(?:생성|추가|배포|구축|설치|할당|발급|신설)(?:되었던|됐던|된|하셨던|하신|했던|한|해\s*(?:두었던|두신|둔|놓았던|놓으신|놓은|주었던|주신|준|드린))|만들어졌던|만들어진|만들어\s*(?:두었던|두신|둔|놓았던|놓으신|놓은|주었던|주신|준|드린)|만드셨던|만들었던|만드신|만든)`)
-	reENTemporalSubordLead       = regexp.MustCompile(`(?i)^(?:after|once|when|as\s+soon\s+as|upon|before|while)\b`)
+	reENTemporalSubordLead       = regexp.MustCompile(`(?i)^(?:after|once|when|as\s+soon\s+as|upon|before|while|if|until|unless)\b`)
 	reENPreNominalCreateMod      = regexp.MustCompile(`(?i)\b(?:(?:newly|recently|previously|already)\s+)?(created|deployed|provisioned|added|allocated)\b`)
 	reKOExistingTargetQualifiers = regexp.MustCompile(`^(?:(?:기존|해당|현재|구|옛|오래된|문제의|불필요한|남은|임시|테스트)\s+)+`)
 	reCreateGuardKindPrefix      = regexp.MustCompile(`(?i)^` + createGuardKindNounPattern + `(?:\s*:\s*|\s+)`)
@@ -31,8 +31,8 @@ var (
 	reKOAttachRelPrefix2         = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9._-]*\s*(?:볼륨|디스크|서브넷)(?:을|를|이|가)?\s*(?:첨부한|연결된|붙은|마운트된|가진)`)
 	reUnnamedNewObjPrefix1       = regexp.MustCompile(`(?i)(?:새|신규|새로운|별도|다른)\s*` + createGuardKindNounPattern)
 	reUnnamedNewObjPrefix2       = regexp.MustCompile(`(?i)(?:^|[\s,])` + createGuardKindNounPattern + `(?:\s*하나)?(?:을|를)(?:\s|$|[.,;])`)
-	reCreateGuardIdentTok        = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9._-]*`)
-	reKOResidualCreateStem       = regexp.MustCompile(`(?:생성|만들|만든|만듭|만드(?:시|셔|셨|신|실|십|세|는|니|나|오)|추가|배포|구축|설치|할당|발급|신설)`)
+	reCreateGuardIdentTok        = regexp.MustCompile(`(?i)[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?`)
+	reKOResidualCreateStem       = regexp.MustCompile(`(?:생성|만들|만든|만듦|만듭|만드(?:시|셔|셨|신|실|십|세|는|니|나|오)|추가|배포|구축|설치|할당|발급|신설)`)
 	reENResidualCreateVerb       = regexp.MustCompile(`(?i)\b(?:create|creates|creating|created|make|makes|making|made|add|adds|adding|added|launch|launches|launching|launched|deploy|deploys|deploying|deployed|provision|provisions|provisioning|provisioned|allocate|allocates|allocating|allocated)\b`)
 )
 
@@ -207,4 +207,19 @@ func hasResidualCreateStem(residual, boundTarget string) bool {
 		return tok
 	})
 	return reKOResidualCreateStem.MatchString(cur) || reENResidualCreateVerb.MatchString(cur)
+}
+
+func hasUnresolvedCreateConditionClause(clause string, tctx *TenantContext, extraSubnets []string) bool {
+	trimmed := strings.TrimSpace(clause)
+	if trimmed == "" || detectActionWithContext(trimmed, tctx) != ActionCreate {
+		return false
+	}
+	cur := stripNegatedAndRefCreateSpansInDeleteClause(trimmed, "", tctx, extraSubnets)
+	if !hasResidualCreateStem(cur, "") {
+		return false
+	}
+	if reENTemporalSubordLead.MatchString(trimmed) {
+		return true
+	}
+	return !hasPositiveCreateIntent(trimmed, trimmed, tctx)
 }

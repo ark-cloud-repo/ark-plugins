@@ -3645,6 +3645,16 @@ func TestKoreanUnsplitCreateDeleteGuardMatrixSchemaGuard(t *testing.T) {
 		"Without deleting, delete vm-prod",
 		"Do not create web-02 after creating web-03 delete vm-prod",
 		"Without creating, create web-02",
+		"Delete vm-prod after web-02 is created.",
+		"Delete vm-prod after web-02 is deployed.",
+		"Without creating web-02, once web-03 is created, delete vm-prod",
+		"Without creating web-02, after web-03 is deployed, delete vm-prod",
+		"Without creating web-02, web-03 is created, delete vm-prod",
+		"web-02 VM을 1시간 동안 만들고 vm-prod 삭제",
+		"web-02 VM을 만듦과 동시에 vm-prod 삭제",
+		"web-02 VM을 생성함과 동시에 vm-prod 삭제",
+		"Once web-02 is created. delete vm-prod",
+		"After web-02 is deployed. delete vm-prod",
 	}
 	for _, prompt := range blocked {
 		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
@@ -3707,6 +3717,8 @@ func TestKoreanUnsplitCreateDeleteGuardMatrixSchemaGuard(t *testing.T) {
 		{"Without creating web-02, delete vm-prod", "vm-prod"},
 		{"볼륨 vol-1을 첨부한 VM app-01을 삭제해줘", "app-01"},
 		{"vm-create-01 VM을 삭제해줘", "vm-create-01"},
+		{"vm-create-01 VM을 삭제해줘.", "vm-create-01"},
+		{"Delete vm-prod created yesterday.", "vm-prod"},
 	}
 	for _, tc := range allowed {
 		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
@@ -3751,5 +3763,19 @@ func TestKoreanUnsplitCreateDeleteGuardMatrixSchemaGuard(t *testing.T) {
 		}); err == nil {
 			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE %s", tc.prompt, tc.target)
 		}
+	}
+
+	donganPrompt := "web-02 VM을 하루 동안 배포하고 vm-prod VM을 삭제해줘"
+	donganInput := CompileInput{Prompt: donganPrompt, TenantID: "prod-core", TenantContext: tctx}
+	if _, err := ValidateDecisionOutput(donganInput, []TransactionOperation{
+		{OperationID: "op-only-del", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+	}); err == nil {
+		t.Fatalf("%q: expected ValidateDecisionOutput to reject delete-only DELETE vm-prod", donganPrompt)
+	}
+	if validated, err := ValidateDecisionOutput(donganInput, []TransactionOperation{
+		{OperationID: "op-ok-cre", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "web-02", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+		{OperationID: "op-ok-del", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+	}); err != nil || len(validated) != 2 || validated[0].TargetName != "web-02" || validated[1].TargetName != "vm-prod" {
+		t.Fatalf("%q: expected [CREATE web-02, DELETE vm-prod] validated, got %+v err=%v", donganPrompt, validated, err)
 	}
 }

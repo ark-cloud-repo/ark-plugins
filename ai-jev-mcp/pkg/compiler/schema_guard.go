@@ -35,10 +35,20 @@ func ValidateDecisionOutput(input CompileInput, ops []TransactionOperation) ([]T
 		}
 	}
 
+	hasDeleteClause := false
 	for _, c := range clauses {
-		if detectActionWithContext(c, input.TenantContext) == ActionDelete &&
-			hasUnresolvedCreateInDeleteClause(c, input.TenantContext, batchNetworks) {
-			return nil, fmt.Errorf("ambiguous unsplit create and delete actions in clause; separate each operation clearly")
+		if detectActionWithContext(c, input.TenantContext) == ActionDelete {
+			hasDeleteClause = true
+			if hasUnresolvedCreateInDeleteClause(c, input.TenantContext, batchNetworks) {
+				return nil, fmt.Errorf("ambiguous unsplit create and delete actions in clause; separate each operation clearly")
+			}
+		}
+	}
+	if hasDeleteClause {
+		for _, c := range clauses {
+			if hasUnresolvedCreateConditionClause(c, input.TenantContext, batchNetworks) {
+				return nil, fmt.Errorf("ambiguous unresolved create condition before delete action; separate or resolve the creation step first")
+			}
 		}
 	}
 
