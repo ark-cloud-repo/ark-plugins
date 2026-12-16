@@ -664,6 +664,9 @@ func TestKoreanUnsplitCreateDeleteGuardMatrixDeterministic(t *testing.T) {
 			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
 			{ID: "app-01", Name: "app-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
 			{ID: "vm-create-01", Name: "vm-create-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "vm-boot-01", Name: "vm-boot-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "vm-issue-01", Name: "vm-issue-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "vm-spin-01", Name: "vm-spin-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
 		},
 		Volumes: []VolumeContext{
 			{ID: "vol-1", Name: "vol-1", SizeGiB: 20},
@@ -688,6 +691,15 @@ func TestKoreanUnsplitCreateDeleteGuardMatrixDeterministic(t *testing.T) {
 		"web-02 VM을 1시간 동안 만들고 vm-prod 삭제",
 		"web-02 VM을 만듦과 동시에 vm-prod 삭제",
 		"web-02 VM을 생성함과 동시에 vm-prod 삭제",
+		"Delete vm-prod once you spin up a new VM named web-02",
+		"Delete vm-prod after spinning up a new VM named web-02",
+		"Delete vm-prod once web-02 is spun up",
+		"Delete vm-prod once you request a new VM named web-02",
+		"Delete vm-prod after booting a new VM named web-02",
+		"Delete vm-prod once you boot web-02",
+		"Delete vm-prod once you issue a new floating IP named fip-2",
+		"Delete vm-prod after issuing fip-2",
+		"Delete vm-prod once a new VM named web-02 is ready",
 	}
 	for _, prompt := range blocked {
 		tx, err := CompileDeterministicWithContext(CompileInput{
@@ -730,6 +742,19 @@ func TestKoreanUnsplitCreateDeleteGuardMatrixDeterministic(t *testing.T) {
 		{"vm-create-01 VM을 삭제해줘.", "vm-create-01"},
 		{"Delete vm-prod created yesterday.", "vm-prod"},
 		{"Delete vm-prod without creating web-02.", "vm-prod"},
+		{"Delete the newly created VM vm-prod", "vm-prod"},
+		{"Delete the newly created VM named vm-prod", "vm-prod"},
+		{"Delete the newly created VM called vm-prod", "vm-prod"},
+		{"Delete the newly booted VM vm-prod", "vm-prod"},
+		{"Delete the newly spun up VM vm-prod", "vm-prod"},
+		{"Delete vm-prod due to a network issue", "vm-prod"},
+		{"Delete vm-prod per change request", "vm-prod"},
+		{"Delete vm-prod as requested", "vm-prod"},
+		{"Delete vm-prod with boot volume vol-1", "vm-prod"},
+		{"Delete vm-boot-01", "vm-boot-01"},
+		{"Delete vm-issue-01", "vm-issue-01"},
+		{"Delete vm-spin-01", "vm-spin-01"},
+		{"Delete vm-prod without spinning up web-02.", "vm-prod"},
 	}
 	for _, tc := range allowed {
 		tx, err := CompileDeterministicWithContext(CompileInput{
