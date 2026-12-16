@@ -3467,3 +3467,142 @@ func TestKoreanActionListAndScopeMatrixSchemaGuard(t *testing.T) {
 		t.Fatalf("expected ValidateDecisionOutput to accept CREATE web-02, got %+v err=%v", validatedCreate, errCreate)
 	}
 }
+
+func TestKoreanNegatedDesireMatrixSchemaGuard(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "web-01", Name: "web-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+		},
+	}
+
+	var blocked []string
+	for _, lead := range []string{"삭제하고 싶지 않다는", "삭제하고 싶지 않으셨던", "삭제하고 싶지 않다고 한"} {
+		for _, tail := range []string{
+			"vm-prod VM은 삭제 대상에서 제외해줘",
+			"vm-prod VM은 삭제 목록에서 제외해줘",
+			"vm-prod VM을 삭제 목록에서 빼줘",
+		} {
+			blocked = append(blocked, lead+" "+tail)
+		}
+	}
+	blocked = append(blocked,
+		"삭제하고 싶지 않아 보이는 vm-prod VM은 삭제 대상에서 일단 제외해줘",
+		"삭제하고 싶지 않아 하던 vm-prod VM은 삭제 목록에서 빼줘",
+		"삭제하고 싶지 않으니 vm-prod VM을 삭제 목록에서 좀 빼줘",
+		"삭제하고 싶지 않아서 vm-prod VM은 삭제 대상에서 일단 제외해줘",
+		"삭제하고 싶지 않으니 vm-prod VM은 삭제 목록에서 지워줘",
+		"삭제하고 싶지 않으니 vm-prod VM은 삭제 목록에서 제거해줘",
+		"삭제하고 싶지 않으니 vm-prod VM은 삭제 대상에서 삭제해줘",
+		"삭제하고 싶지 않으니, vm-prod VM은 정리 목록에서 제거해줘",
+		"삭제하고 싶지 않아서 vm-prod VM은 목록에서 제거해줘",
+		"vm-prod VM 삭제해줘, 삭제하고 싶지 않으니",
+		"지우고 싶지 않으니 vm-prod VM은 삭제 대상에서 삭제해줘",
+		"없애고 싶지 않으니 vm-prod VM은 삭제 대상에서 삭제해줘",
+		"지우고 싶지 않으니, vm-prod VM을 삭제해줘",
+		"없애고 싶지 않으니, vm-prod VM을 삭제해줘",
+		"지우고 싶지 않아서 vm-prod VM은 삭제 대상에서 삭제해줘",
+		"지우고 싶지 않아서 vm-prod VM은 삭제 목록에서 제거해줘",
+		"없애고 싶지 않아서 vm-prod VM은 삭제 대상에서 삭제해줘",
+		"vm-prod VM 삭제해줘, 지우고 싶지 않으니",
+		"vm-prod VM 삭제해줘, 없애고 싶지 않으니",
+	)
+	for _, prompt := range blocked {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-bad-del-prod", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE vm-prod", prompt)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-bad-del-prod", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+			{OperationID: "op-bad-del-web01", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "web-01"},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject [DELETE vm-prod, DELETE web-01]", prompt)
+		}
+	}
+
+	allowWebOnly := []string{
+		"삭제하고 싶지 않으니 vm-prod VM을 삭제 목록에서 좀 빼고 web-01 VM만 삭제해줘",
+		"삭제하고 싶지 않아서 vm-prod VM은 삭제 대상에서 일단 제외하고 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제 목록에서 빼고 싶지 않으니 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제하고 싶지 않으니 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제하고 싶지 않아 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제하고 싶지 않으셨으니 web-01 VM만 삭제해줘",
+		"삭제하고 싶지 않은 vm-prod VM은 건드리지 말고 web-01 VM만 삭제해줘",
+		"vm-prod VM을 지우고 싶지 않으니 web-01 VM만 삭제해줘",
+		"vm-prod VM을 없애고 싶지 않으니 web-01 VM만 삭제해줘",
+		"지우고 싶지 않으니 vm-prod VM을 삭제 목록에서 좀 빼고 web-01 VM만 삭제해줘",
+	}
+	for _, prompt := range allowWebOnly {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-bad-del-prod", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE vm-prod", prompt)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-bad-del-prod", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+			{OperationID: "op-ok-del-web01", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "web-01"},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject mixed [DELETE vm-prod, DELETE web-01]", prompt)
+		}
+		validated, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-ok-del-web01", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "web-01"},
+		})
+		if err != nil || len(validated) != 1 || validated[0].Action != ActionDelete || validated[0].TargetName != "web-01" {
+			t.Fatalf("%q: expected ONLY DELETE web-01 validated, got %+v err=%v", prompt, validated, err)
+		}
+	}
+
+	allowCreateWeb02 := []string{
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지 않으니 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶진 않으니깐 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶질 않기에 web-02 VM만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 싶지도 않고, web-02 VM만 생성해줘",
+		"삭제하고 싶지 않으니 web-02 VM만 생성해줘",
+		"지우고 싶지 않으니 web-02 VM만 생성해줘",
+		"없애고 싶지 않으니 web-02 VM만 생성해줘",
+	}
+	for _, prompt := range allowCreateWeb02 {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-bad-cre-vpc", Action: ActionCreate, Kind: KindVPC, TargetName: "prod-vpc", Spec: map[string]any{"cidr_block": "10.40.0.0/16"}},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject CREATE prod-vpc", prompt)
+		}
+		validated, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-ok-cre-web02", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "web-02", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+		})
+		if err != nil || len(validated) != 1 || validated[0].Action != ActionCreate || validated[0].TargetName != "web-02" {
+			t.Fatalf("%q: expected ONLY CREATE web-02 validated, got %+v err=%v", prompt, validated, err)
+		}
+	}
+
+	positiveCompound := []string{
+		"web-02 VM을 생성하고 주요 서비스용 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 내부에 있는 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 이미 있는 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 보안용 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 싶고 vm-prod VM은 삭제해줘",
+	}
+	for _, prompt := range positiveCompound {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		validated, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-ok-cre-web02", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "web-02", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+			{OperationID: "op-ok-del-prod", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+		})
+		if err != nil || len(validated) != 2 ||
+			validated[0].Action != ActionCreate || validated[0].TargetName != "web-02" ||
+			validated[1].Action != ActionDelete || validated[1].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected [CREATE web-02, DELETE vm-prod] validated, got %+v err=%v", prompt, validated, err)
+		}
+	}
+}

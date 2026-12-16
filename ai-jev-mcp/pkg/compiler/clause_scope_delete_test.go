@@ -426,3 +426,111 @@ func TestKoreanActionListAndScopeMatrixClauseScope(t *testing.T) {
 		}
 	}
 }
+
+func TestKoreanNegatedDesireMatrixClauseScope(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "web-01", Name: "web-01", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+		},
+	}
+
+	var blocked []string
+	for _, lead := range []string{"삭제하고 싶지 않다는", "삭제하고 싶지 않으셨던", "삭제하고 싶지 않다고 한"} {
+		for _, tail := range []string{
+			"vm-prod VM은 삭제 대상에서 제외해줘",
+			"vm-prod VM은 삭제 목록에서 제외해줘",
+			"vm-prod VM을 삭제 목록에서 빼줘",
+		} {
+			blocked = append(blocked, lead+" "+tail)
+		}
+	}
+	blocked = append(blocked,
+		"삭제하고 싶지 않아 보이는 vm-prod VM은 삭제 대상에서 일단 제외해줘",
+		"삭제하고 싶지 않아 하던 vm-prod VM은 삭제 목록에서 빼줘",
+		"삭제하고 싶지 않으니 vm-prod VM을 삭제 목록에서 좀 빼줘",
+		"삭제하고 싶지 않아서 vm-prod VM은 삭제 대상에서 일단 제외해줘",
+		"삭제하고 싶지 않으니 vm-prod VM은 삭제 목록에서 지워줘",
+		"삭제하고 싶지 않으니 vm-prod VM은 삭제 목록에서 제거해줘",
+		"삭제하고 싶지 않으니 vm-prod VM은 삭제 대상에서 삭제해줘",
+		"삭제하고 싶지 않으니, vm-prod VM은 정리 목록에서 제거해줘",
+		"삭제하고 싶지 않아서 vm-prod VM은 목록에서 제거해줘",
+		"vm-prod VM 삭제해줘, 삭제하고 싶지 않으니",
+		"지우고 싶지 않으니 vm-prod VM은 삭제 대상에서 삭제해줘",
+		"없애고 싶지 않으니 vm-prod VM은 삭제 대상에서 삭제해줘",
+		"지우고 싶지 않으니, vm-prod VM을 삭제해줘",
+		"없애고 싶지 않으니, vm-prod VM을 삭제해줘",
+		"지우고 싶지 않아서 vm-prod VM은 삭제 대상에서 삭제해줘",
+		"지우고 싶지 않아서 vm-prod VM은 삭제 목록에서 제거해줘",
+		"없애고 싶지 않아서 vm-prod VM은 삭제 대상에서 삭제해줘",
+		"vm-prod VM 삭제해줘, 지우고 싶지 않으니",
+		"vm-prod VM 삭제해줘, 없애고 싶지 않으니",
+	)
+
+	for _, prompt := range blocked {
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: vm-prod must not be confirmed for delete", prompt)
+		}
+		if !isDeleteTargetExplicitlyProhibited(prompt, KindVirtualMachine, []string{"vm-prod"}, tctx) {
+			t.Fatalf("%q: expected vm-prod explicitly prohibited from delete", prompt)
+		}
+	}
+
+	allowWebOnly := []string{
+		"삭제하고 싶지 않으니 vm-prod VM을 삭제 목록에서 좀 빼고 web-01 VM만 삭제해줘",
+		"삭제하고 싶지 않아서 vm-prod VM은 삭제 대상에서 일단 제외하고 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제 목록에서 빼고 싶지 않으니 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제하고 싶지 않으니 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제하고 싶지 않아 web-01 VM만 삭제해줘",
+		"vm-prod VM을 삭제하고 싶지 않으셨으니 web-01 VM만 삭제해줘",
+		"삭제하고 싶지 않은 vm-prod VM은 건드리지 말고 web-01 VM만 삭제해줘",
+		"vm-prod VM을 지우고 싶지 않으니 web-01 VM만 삭제해줘",
+		"vm-prod VM을 없애고 싶지 않으니 web-01 VM만 삭제해줘",
+		"지우고 싶지 않으니 vm-prod VM을 삭제 목록에서 좀 빼고 web-01 VM만 삭제해줘",
+	}
+	for _, prompt := range allowWebOnly {
+		if !isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "web-01", nil, tctx) {
+			t.Fatalf("%q: expected web-01 confirmed for delete", prompt)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: vm-prod must not be confirmed for delete", prompt)
+		}
+		if prompt == "vm-prod VM을 삭제 목록에서 빼고 싶지 않으니 web-01 VM만 삭제해줘" {
+			if meta := summarizeKOActionMeta(prompt, tctx); !meta.RetDelete {
+				t.Fatalf("%q: expected RetDelete=true, got %+v", prompt, meta)
+			}
+		} else if !isDeleteTargetExplicitlyProhibited(prompt, KindVirtualMachine, []string{"vm-prod"}, tctx) {
+			t.Fatalf("%q: expected vm-prod explicitly prohibited from delete", prompt)
+		}
+	}
+
+	positiveCompound := []string{
+		"web-02 VM을 생성하고 주요 서비스용 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 내부에 있는 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 이미 있는 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 보안용 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 싶고 vm-prod VM은 삭제해줘",
+	}
+	for _, prompt := range positiveCompound {
+		if clauses := splitClausesWithContext(prompt, tctx); len(clauses) != 2 {
+			t.Fatalf("%q: expected 2 split clauses, got %#v", prompt, clauses)
+		}
+		if !isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: expected vm-prod confirmed for delete", prompt)
+		}
+	}
+
+	if hasRawDeleteAction("vm-prod vm을 지워줘") {
+		t.Fatal("hasRawDeleteAction must not widen affirmative delete vocabulary for 지워줘")
+	}
+	if hasRawDeleteAction("vm-prod vm을 없애줘") {
+		t.Fatal("hasRawDeleteAction must not widen affirmative delete vocabulary for 없애줘")
+	}
+}
