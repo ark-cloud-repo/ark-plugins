@@ -587,6 +587,7 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixClauseScope(t *testi
 		{"Delete vm-prod without issuing fip-2.", "vm-prod"},
 		{"Delete the newly created vm-prod", "vm-prod"},
 		{"Delete the newly created VM vm-prod", "vm-prod"},
+		{"Delete the newly created vm-prod VM", "vm-prod"},
 		{"Delete the newly created VM named vm-prod", "vm-prod"},
 		{"Delete the newly created VM called vm-prod", "vm-prod"},
 		{"Delete the newly created VM named vm-prod.", "vm-prod"},
@@ -602,6 +603,7 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixClauseScope(t *testi
 
 	for _, prompt := range []string{
 		"Delete the newly created VM vm-prod",
+		"Delete the newly created vm-prod VM",
 		"Delete the newly created VM named vm-prod",
 		"Delete the newly created VM called vm-prod",
 		"Delete the newly created VM named vm-prod.",
@@ -612,6 +614,66 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixClauseScope(t *testi
 		bound := extractBoundDeleteTargets(prompt, tctx, nil)
 		if len(bound) != 1 || bound[0].Target != "vm-prod" || bound[0].Kind != KindVirtualMachine {
 			t.Fatalf("%q: expected single bound delete target vm-prod, got %+v", prompt, bound)
+		}
+	}
+
+	possessiveFIPPrompts := []string{
+		"Delete vm-prod's floating IP",
+		"Delete the newly created VM vm-prod's floating IP",
+		"Delete the newly created vm-prod's FIP",
+		"Delete the newly created VM named vm-prod's floating IP",
+		"Delete the newly created VM vm-prod’s floating IP",
+		"Delete the newly created vm-prod’s FIP",
+		"Delete the newly created VM named vm-prod’s floating IP",
+		"Delete the newly created vm-prod VM's floating IP",
+		"Delete the newly created VM vm-prod's attached floating IP",
+		"Delete the newly created floating IP on the newly created VM named vm-prod",
+	}
+	for _, prompt := range possessiveFIPPrompts {
+		bound := extractBoundDeleteTargets(prompt, tctx, nil)
+		if len(bound) != 1 || bound[0].Target != "vm-prod" || bound[0].Kind != KindFloatingIP || !bound[0].ExplicitKind {
+			t.Fatalf("%q: expected single bound floating_ip target vm-prod, got %+v", prompt, bound)
+		}
+		if !isDeleteTargetConfirmedInPrompt(prompt, KindFloatingIP, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: expected floating_ip vm-prod confirmed for delete", prompt)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: must not confirm VM delete for vm-prod", prompt)
+		}
+	}
+
+	if bound := extractBoundDeleteTargets("Delete the newly created VM vm-ops' floating IP", tctx, nil); len(bound) != 1 || bound[0].Target != "vm-ops" || bound[0].Kind != KindFloatingIP || !bound[0].ExplicitKind {
+		t.Fatalf("expected single bound floating_ip target vm-ops, got %+v", bound)
+	}
+	for _, prompt := range []string{
+		"Delete the newly created VM vm-ops’ volume vol-1",
+		"‘Delete the newly created VM vm-prod’s volume vol-1’",
+	} {
+		if bound := extractBoundDeleteTargets(prompt, tctx, nil); len(bound) != 0 {
+			t.Fatalf("%q: expected 0 bound delete targets, got %+v", prompt, bound)
+		}
+	}
+
+	unresolvedPossessivePrompts := []string{
+		"Delete the newly created VM vm-prod's volume vol-1",
+		"Delete the newly created VM vm-prod’s volume vol-1",
+		"Delete the newly created vm-prod's volume vol-1",
+		"Delete the newly created VM named vm-prod's volume vol-1",
+		"Delete the newly created vm-prod VM's volume vol-1",
+		"Delete the newly created vm-prod VM’s volume vol-1",
+		"Delete vm-prod's volume vol-1",
+		"Delete the newly created VM vm-prod's volume",
+		"Delete the newly created VM vm-prod's primary floating IP",
+	}
+	for _, prompt := range unresolvedPossessivePrompts {
+		if bound := extractBoundDeleteTargets(prompt, tctx, nil); len(bound) != 0 {
+			t.Fatalf("%q: expected 0 bound delete targets, got %+v", prompt, bound)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: must not confirm VM delete for vm-prod", prompt)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVolume, "vol-1", nil, tctx) {
+			t.Fatalf("%q: must not confirm Volume delete for vol-1", prompt)
 		}
 	}
 

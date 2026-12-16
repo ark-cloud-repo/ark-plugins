@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 type boundCommandObject struct {
@@ -58,14 +59,15 @@ var (
 	reKOSubordinateLead           = regexp.MustCompile(`\s+(?:단,?\s*|대신(?:에)?\s+|다만\s*|단독으로\s*)`)
 	reKOSubordinateExclusionStart = regexp.MustCompile(`(?i)\s+(?:(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume)\s+[a-z0-9][a-z0-9._-]*|[a-z0-9][a-z0-9._-]*(?:\s*(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume))?)(?:\s*(?:은|는|이|가|을|를|도|만))?\s*$`)
 
-	enPreTargetDeleteModifiers = `(?:(?:the|this|that|my|attached|existing|old|unused|orphaned|current|target|specified|newly|recently|previously|already|created|deployed|provisioned|added|allocated|launched|booted|spun\s+up)\s+)*`
-	enOptionalNamingPrefix     = `(?:(?:named|called)(?:\s+as)?\s+|name\s*(?:[:=]\s*|(?:is|as)\s+|\s+))?`
-	reDelENFIPPrep             = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+(?:the\s+)?(?:floating[\s-]+ip|fip)\s+(?:on|of|for|from)\s+(?:the\s+)?(?:(?:vm|virtual[\s-]+machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9._-]*)\b`)
-	reDelENFIPPoss             = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+(?:the\s+)?(?:(?:vm|virtual[\s-]+machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9._-]*)'s\s+(?:floating[\s-]+ip|fip)\b`)
-	reDelENKindObj             = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+` + enPreTargetDeleteModifiers + `(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:\s*:\s*|\s+)` + enOptionalNamingPrefix + `([a-z0-9][a-z0-9._-]*)\b`)
-	reDelENKindVrb             = regexp.MustCompile(`(?i)\b(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)\s+(?:delete|remove|destroy|drop|release|terminate|purge)\s+(?:the\s+)?` + enOptionalNamingPrefix + `([a-z0-9][a-z0-9._-]*)\b`)
-	reDelENObjKind             = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+` + enPreTargetDeleteModifiers + `([a-z0-9][a-z0-9._-]*)\s+(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:\s|$|[.,;)'"])`)
-	reDelENBare                = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+` + enPreTargetDeleteModifiers + enOptionalNamingPrefix + `([a-z0-9][a-z0-9._-]*)\b`)
+	enPreTargetDeleteModifiers  = `(?:(?:the|this|that|my|attached|existing|old|unused|orphaned|current|target|specified|newly|recently|previously|already|created|deployed|provisioned|added|allocated|launched|booted|spun\s+up)\s+)*`
+	enOptionalNamingPrefix      = `(?:(?:named|called)(?:\s+as)?\s+|name\s*(?:[:=]\s*|(?:is|as)\s+|\s+))?`
+	reDelENFIPPrep              = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+` + enPreTargetDeleteModifiers + `(?:floating[\s-]+ip|fip)\s+(?:on|of|for|from)\s+` + enPreTargetDeleteModifiers + `(?:(?:vm|virtual[\s-]+machine|pod|workload|instance)(?:\s*:\s*|\s+))?` + enOptionalNamingPrefix + `([a-z0-9][a-z0-9._-]*)\b`)
+	reDelENFIPPoss              = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+` + enPreTargetDeleteModifiers + `(?:(?:vm|virtual[\s-]+machine|pod|workload|instance)(?:\s*:\s*|\s+))?` + enOptionalNamingPrefix + `(?:([a-z0-9][a-z0-9._-]*)(?:\s+(?:vm|virtual[\s-]+machine|pod|workload|instance))?['’]s|([a-z0-9][a-z0-9._-]*s)['’])\s+` + enPreTargetDeleteModifiers + `(?:floating[\s-]+ip|fip)\b`)
+	reDelENKindObj              = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+` + enPreTargetDeleteModifiers + `(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:\s*:\s*|\s+)` + enOptionalNamingPrefix + `([a-z0-9][a-z0-9._-]*)\b`)
+	reDelENKindVrb              = regexp.MustCompile(`(?i)\b(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)\s+(?:delete|remove|destroy|drop|release|terminate|purge)\s+(?:the\s+)?` + enOptionalNamingPrefix + `([a-z0-9][a-z0-9._-]*)\b`)
+	reDelENObjKind              = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+` + enPreTargetDeleteModifiers + `([a-z0-9][a-z0-9._-]*)\s+(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:\s|$|[.,;)'"’])`)
+	reDelENBare                 = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+` + enPreTargetDeleteModifiers + enOptionalNamingPrefix + `([a-z0-9][a-z0-9._-]*)\b`)
+	rePossessiveTrailingSFollow = regexp.MustCompile(`^[ \t]+[a-zA-Z0-9]`)
 
 	reDelKOObjKind = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9._-]*)(?:의)?\s*(공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:을|를|이|가|만|은|는|도|의)?\s*(?:(?:지금|바로|즉시|완전히|영구|우선|먼저|다시)\s+)*(?:삭제|제거|해제|폐기)`)
 	reDelKOKindObj = regexp.MustCompile(`(?i)(?:^|[\s(])(공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:\s*:\s*|\s+)([a-z0-9][a-z0-9._-]*)(?:을|를|이|가|만|은|는|도|의)?\s*(?:(?:지금|바로|즉시|완전히|영구|우선|먼저|다시)\s+)*(?:삭제|제거|해제|폐기)`)
@@ -118,11 +120,77 @@ func isDisallowedDeleteTargetToken(tok string) bool {
 		"using", "from", "in", "on", "to", "for", "of", "and", "or", "the", "a", "an",
 		"this", "my", "all", "any", "keep", "without", "not", "never", "nic", "interface",
 		"mounted", "bound", "linked", "old", "unused", "orphaned", "current", "target", "specified",
-		"newly", "recently", "previously", "already", "created", "deployed", "provisioned", "added", "allocated", "booted", "launched", "spun":
+		"newly", "recently", "previously", "already", "created", "deployed", "provisioned", "added", "allocated", "booted", "launched", "spun", "up", "as", "is":
 		return true
 	default:
 		return false
 	}
+}
+
+func hasUnclosedSingleQuoteBefore(s string, pos int) bool {
+	if pos <= 0 {
+		return false
+	}
+	if pos > len(s) {
+		pos = len(s)
+	}
+	inASCIIQuote := false
+	openCurly := 0
+	for i := 0; i < pos; {
+		r, w := utf8.DecodeRuneInString(s[i:])
+		if w < 1 {
+			w = 1
+		}
+		switch r {
+		case '‘':
+			if !inASCIIQuote {
+				openCurly++
+			}
+		case '’':
+			if !inASCIIQuote && openCurly > 0 {
+				openCurly--
+			}
+		case '\'':
+			if inASCIIQuote {
+				nextIdx := i + w
+				if nextIdx >= len(s) || !isASCIIWordByte(s[nextIdx]) || !hasClosingQuoteAhead(s, nextIdx, '\'') {
+					inASCIIQuote = false
+				}
+			} else if (i == 0 || !isASCIIWordByte(s[i-1])) && hasClosingQuoteAhead(s, i+w, '\'') {
+				inASCIIQuote = true
+			}
+		}
+		i += w
+	}
+	return inASCIIQuote || openCurly > 0
+}
+
+func hasPossessiveSuffixAfter(s string, targetStart, targetEnd int) bool {
+	if targetEnd < 0 || targetEnd >= len(s) {
+		return false
+	}
+	rest := s[targetEnd:]
+	var afterApos string
+	switch {
+	case strings.HasPrefix(rest, "'"):
+		afterApos = rest[1:]
+	case strings.HasPrefix(rest, "’"):
+		afterApos = rest[len("’"):]
+	default:
+		return false
+	}
+	if len(afterApos) > 0 && (afterApos[0] == 's' || afterApos[0] == 'S') {
+		if len(afterApos) == 1 || (!isASCIIWordByte(afterApos[1]) && afterApos[1] != '-' && afterApos[1] != '_') {
+			return true
+		}
+	}
+	if targetEnd > targetStart && targetStart >= 0 {
+		last := s[targetEnd-1]
+		if (last == 's' || last == 'S') && rePossessiveTrailingSFollow.MatchString(afterApos) && !hasUnclosedSingleQuoteBefore(s, targetStart) {
+			return true
+		}
+	}
+	return false
 }
 
 func stripNegatedAndKeepPhrases(clause string) string {
@@ -436,13 +504,36 @@ func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets 
 	}
 
 	for _, m := range reDelENFIPPrep.FindAllStringSubmatchIndex(cleaned, -1) {
+		if hasPossessiveSuffixAfter(cleaned, m[2], m[3]) {
+			usedSpans = append(usedSpans, span{start: m[0], end: m[1]})
+			continue
+		}
 		add(m[0], m[1], cleaned[m[2]:m[3]], "", KindFloatingIP, true, false)
 	}
 	for _, m := range reDelENFIPPoss.FindAllStringSubmatchIndex(cleaned, -1) {
-		add(m[0], m[1], cleaned[m[2]:m[3]], "", KindFloatingIP, true, false)
+		if overlaps(m[0], m[1]) {
+			continue
+		}
+		targetStart, targetEnd := m[2], m[3]
+		fromGroup2 := false
+		if targetStart < 0 || targetEnd <= targetStart {
+			targetStart, targetEnd = m[4], m[5]
+			fromGroup2 = true
+		}
+		if targetStart < 0 || targetEnd <= targetStart {
+			continue
+		}
+		if fromGroup2 && hasUnclosedSingleQuoteBefore(cleaned, targetStart) {
+			continue
+		}
+		add(m[0], m[1], cleaned[targetStart:targetEnd], "", KindFloatingIP, true, false)
 	}
 	for _, m := range reDelENKindObj.FindAllStringSubmatchIndex(cleaned, -1) {
 		if overlaps(m[0], m[1]) {
+			continue
+		}
+		if hasPossessiveSuffixAfter(cleaned, m[4], m[5]) {
+			usedSpans = append(usedSpans, span{start: m[0], end: m[1]})
 			continue
 		}
 		add(m[0], m[1], cleaned[m[4]:m[5]], cleaned[m[2]:m[3]], "", false, false)
@@ -451,16 +542,28 @@ func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets 
 		if overlaps(m[0], m[1]) {
 			continue
 		}
+		if hasPossessiveSuffixAfter(cleaned, m[4], m[5]) {
+			usedSpans = append(usedSpans, span{start: m[0], end: m[1]})
+			continue
+		}
 		add(m[0], m[1], cleaned[m[4]:m[5]], cleaned[m[2]:m[3]], "", false, false)
 	}
 	for _, m := range reDelENObjKind.FindAllStringSubmatchIndex(cleaned, -1) {
 		if overlaps(m[0], m[1]) {
 			continue
 		}
+		if hasPossessiveSuffixAfter(cleaned, m[4], m[5]) {
+			usedSpans = append(usedSpans, span{start: m[0], end: m[1]})
+			continue
+		}
 		add(m[0], m[1], cleaned[m[2]:m[3]], cleaned[m[4]:m[5]], "", false, false)
 	}
 	for _, m := range reDelENBare.FindAllStringSubmatchIndex(cleaned, -1) {
 		if overlaps(m[0], m[1]) {
+			continue
+		}
+		if hasPossessiveSuffixAfter(cleaned, m[2], m[3]) {
+			usedSpans = append(usedSpans, span{start: m[0], end: m[1]})
 			continue
 		}
 		add(m[0], m[1], cleaned[m[2]:m[3]], "", "", false, false)

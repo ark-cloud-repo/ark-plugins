@@ -685,6 +685,7 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixDeterministic(t *tes
 		{"Delete vm-prod without issuing fip-2.", "vm-prod"},
 		{"Delete the newly created vm-prod", "vm-prod"},
 		{"Delete the newly created VM vm-prod", "vm-prod"},
+		{"Delete the newly created vm-prod VM", "vm-prod"},
 		{"Delete the newly created VM named vm-prod", "vm-prod"},
 		{"Delete the newly created VM called vm-prod", "vm-prod"},
 		{"Delete the newly created VM named vm-prod.", "vm-prod"},
@@ -698,8 +699,53 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixDeterministic(t *tes
 			TenantID:      "prod-core",
 			TenantContext: tctx,
 		}, "test")
-		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].Action != ActionDelete || tx.Operations[0].TargetName != tc.target {
-			t.Fatalf("%q: expected ONLY DELETE %s, got ops=%+v err=%v", tc.prompt, tc.target, tx.Operations, err)
+		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].Action != ActionDelete || tx.Operations[0].Kind != KindVirtualMachine || tx.Operations[0].TargetName != tc.target {
+			t.Fatalf("%q: expected ONLY DELETE VM %s, got ops=%+v err=%v", tc.prompt, tc.target, tx.Operations, err)
+		}
+	}
+
+	possessiveFIPPrompts := []string{
+		"Delete vm-prod's floating IP",
+		"Delete the newly created VM vm-prod's floating IP",
+		"Delete the newly created vm-prod's FIP",
+		"Delete the newly created VM named vm-prod's floating IP",
+		"Delete the newly created VM vm-prod’s floating IP",
+		"Delete the newly created vm-prod’s FIP",
+		"Delete the newly created VM named vm-prod’s floating IP",
+		"Delete the newly created vm-prod VM's floating IP",
+		"Delete the newly created VM vm-prod's attached floating IP",
+		"Delete the newly created floating IP on the newly created VM named vm-prod",
+	}
+	for _, prompt := range possessiveFIPPrompts {
+		tx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].Action != ActionDelete || tx.Operations[0].Kind != KindFloatingIP || tx.Operations[0].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected ONLY DELETE FLOATING_IP vm-prod, got ops=%+v err=%v", prompt, tx.Operations, err)
+		}
+	}
+
+	unresolvedPossessivePrompts := []string{
+		"Delete the newly created VM vm-prod's volume vol-1",
+		"Delete the newly created VM vm-prod’s volume vol-1",
+		"Delete the newly created vm-prod's volume vol-1",
+		"Delete the newly created VM named vm-prod's volume vol-1",
+		"Delete the newly created vm-prod VM's volume vol-1",
+		"Delete the newly created vm-prod VM’s volume vol-1",
+		"Delete vm-prod's volume vol-1",
+		"Delete the newly created VM vm-prod's volume",
+		"Delete the newly created VM vm-prod's primary floating IP",
+	}
+	for _, prompt := range unresolvedPossessivePrompts {
+		tx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if err == nil || len(tx.Operations) != 0 {
+			t.Fatalf("%q: expected zero operations error, got ops=%+v err=%v", prompt, tx.Operations, err)
 		}
 	}
 
@@ -709,8 +755,8 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixDeterministic(t *tes
 		TenantID:      "prod-core",
 		TenantContext: tctx,
 	}, "test")
-	if errCross != nil || len(txCross.Operations) != 1 || txCross.Operations[0].Action != ActionCreate || txCross.Operations[0].TargetName != "web-03" {
-		t.Fatalf("%q: expected ONLY CREATE web-03, got ops=%+v err=%v", crossCreatePrompt, txCross.Operations, errCross)
+	if errCross != nil || len(txCross.Operations) != 1 || txCross.Operations[0].Action != ActionCreate || txCross.Operations[0].Kind != KindVirtualMachine || txCross.Operations[0].TargetName != "web-03" {
+		t.Fatalf("%q: expected ONLY CREATE VM web-03, got ops=%+v err=%v", crossCreatePrompt, txCross.Operations, errCross)
 	}
 
 	donganPrompt := "web-02 VM을 하루 동안 배포하고 vm-prod VM을 삭제해줘"
@@ -720,8 +766,8 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixDeterministic(t *tes
 		TenantContext: tctx,
 	}, "test")
 	if errDongan != nil || len(txDongan.Operations) != 2 ||
-		txDongan.Operations[0].Action != ActionCreate || txDongan.Operations[0].TargetName != "web-02" ||
-		txDongan.Operations[1].Action != ActionDelete || txDongan.Operations[1].TargetName != "vm-prod" {
-		t.Fatalf("%q: expected [CREATE web-02, DELETE vm-prod], got ops=%+v err=%v", donganPrompt, txDongan.Operations, errDongan)
+		txDongan.Operations[0].Action != ActionCreate || txDongan.Operations[0].Kind != KindVirtualMachine || txDongan.Operations[0].TargetName != "web-02" ||
+		txDongan.Operations[1].Action != ActionDelete || txDongan.Operations[1].Kind != KindVirtualMachine || txDongan.Operations[1].TargetName != "vm-prod" {
+		t.Fatalf("%q: expected [CREATE VM web-02, DELETE VM vm-prod], got ops=%+v err=%v", donganPrompt, txDongan.Operations, errDongan)
 	}
 }

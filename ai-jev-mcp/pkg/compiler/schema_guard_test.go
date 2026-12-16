@@ -3641,6 +3641,7 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixSchemaGuard(t *testi
 		{"Delete vm-prod without issuing fip-2.", "vm-prod"},
 		{"Delete the newly created vm-prod", "vm-prod"},
 		{"Delete the newly created VM vm-prod", "vm-prod"},
+		{"Delete the newly created vm-prod VM", "vm-prod"},
 		{"Delete the newly created VM named vm-prod", "vm-prod"},
 		{"Delete the newly created VM called vm-prod", "vm-prod"},
 		{"Delete the newly created VM named vm-prod.", "vm-prod"},
@@ -3653,8 +3654,60 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixSchemaGuard(t *testi
 		validated, err := ValidateDecisionOutput(input, []TransactionOperation{
 			{OperationID: "op-ok-del", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: tc.target},
 		})
-		if err != nil || len(validated) != 1 || validated[0].Action != ActionDelete || validated[0].TargetName != tc.target {
-			t.Fatalf("%q: expected ONLY DELETE %s validated, got %+v err=%v", tc.prompt, tc.target, validated, err)
+		if err != nil || len(validated) != 1 || validated[0].Action != ActionDelete || validated[0].Kind != KindVirtualMachine || validated[0].TargetName != tc.target {
+			t.Fatalf("%q: expected ONLY DELETE VM %s validated, got %+v err=%v", tc.prompt, tc.target, validated, err)
+		}
+	}
+
+	possessiveFIPPrompts := []string{
+		"Delete vm-prod's floating IP",
+		"Delete the newly created VM vm-prod's floating IP",
+		"Delete the newly created vm-prod's FIP",
+		"Delete the newly created VM named vm-prod's floating IP",
+		"Delete the newly created VM vm-prod’s floating IP",
+		"Delete the newly created vm-prod’s FIP",
+		"Delete the newly created VM named vm-prod’s floating IP",
+		"Delete the newly created vm-prod VM's floating IP",
+		"Delete the newly created VM vm-prod's attached floating IP",
+		"Delete the newly created floating IP on the newly created VM named vm-prod",
+	}
+	for _, prompt := range possessiveFIPPrompts {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		validatedFIP, errFIP := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-ok-del-fip", Action: ActionDelete, Kind: KindFloatingIP, TargetName: "vm-prod"},
+		})
+		if errFIP != nil || len(validatedFIP) != 1 || validatedFIP[0].Action != ActionDelete || validatedFIP[0].Kind != KindFloatingIP || validatedFIP[0].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected ONLY DELETE FLOATING_IP vm-prod validated, got %+v err=%v", prompt, validatedFIP, errFIP)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-bad-del-vm", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE VM vm-prod", prompt)
+		}
+	}
+
+	unresolvedPossessivePrompts := []string{
+		"Delete the newly created VM vm-prod's volume vol-1",
+		"Delete the newly created VM vm-prod’s volume vol-1",
+		"Delete the newly created vm-prod's volume vol-1",
+		"Delete the newly created VM named vm-prod's volume vol-1",
+		"Delete the newly created vm-prod VM's volume vol-1",
+		"Delete the newly created vm-prod VM’s volume vol-1",
+		"Delete vm-prod's volume vol-1",
+		"Delete the newly created VM vm-prod's volume",
+		"Delete the newly created VM vm-prod's primary floating IP",
+	}
+	for _, prompt := range unresolvedPossessivePrompts {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-bad-del-vm", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE VM vm-prod", prompt)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-bad-del-vol", Action: ActionDelete, Kind: KindVolume, TargetName: "vol-1"},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE VOLUME vol-1", prompt)
 		}
 	}
 
@@ -3703,8 +3756,8 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixSchemaGuard(t *testi
 	validatedCross, errCross := ValidateDecisionOutput(crossInput, []TransactionOperation{
 		{OperationID: "op-ok-cre-web03", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "web-03", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
 	})
-	if errCross != nil || len(validatedCross) != 1 || validatedCross[0].Action != ActionCreate || validatedCross[0].TargetName != "web-03" {
-		t.Fatalf("%q: expected ONLY CREATE web-03 validated, got %+v err=%v", crossCreatePrompt, validatedCross, errCross)
+	if errCross != nil || len(validatedCross) != 1 || validatedCross[0].Action != ActionCreate || validatedCross[0].Kind != KindVirtualMachine || validatedCross[0].TargetName != "web-03" {
+		t.Fatalf("%q: expected ONLY CREATE VM web-03 validated, got %+v err=%v", crossCreatePrompt, validatedCross, errCross)
 	}
 
 	donganPrompt := "web-02 VM을 하루 동안 배포하고 vm-prod VM을 삭제해줘"
@@ -3719,8 +3772,8 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixSchemaGuard(t *testi
 		{OperationID: "op-ok-del-prod", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
 	})
 	if errDongan != nil || len(validatedDongan) != 2 ||
-		validatedDongan[0].Action != ActionCreate || validatedDongan[0].TargetName != "web-02" ||
-		validatedDongan[1].Action != ActionDelete || validatedDongan[1].TargetName != "vm-prod" {
-		t.Fatalf("%q: expected [CREATE web-02, DELETE vm-prod] validated, got %+v err=%v", donganPrompt, validatedDongan, errDongan)
+		validatedDongan[0].Action != ActionCreate || validatedDongan[0].Kind != KindVirtualMachine || validatedDongan[0].TargetName != "web-02" ||
+		validatedDongan[1].Action != ActionDelete || validatedDongan[1].Kind != KindVirtualMachine || validatedDongan[1].TargetName != "vm-prod" {
+		t.Fatalf("%q: expected [CREATE VM web-02, DELETE VM vm-prod] validated, got %+v err=%v", donganPrompt, validatedDongan, errDongan)
 	}
 }
