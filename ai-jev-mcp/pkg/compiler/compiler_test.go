@@ -701,6 +701,22 @@ func TestKoreanUnsplitCreateDeleteGuardMatrixDeterministic(t *testing.T) {
 		"web-02 VM을 생성함과 동시에 vm-prod 삭제",
 		"Once web-02 is created. delete vm-prod",
 		"After web-02 is deployed. delete vm-prod",
+		"Delete vm-prod without creating web-02, once web-03 is created.",
+		"Delete vm-prod without creating web-02, only after web-03 is created.",
+		"Delete vm-prod without creating web-02, after creating web-03.",
+		"Delete vm-prod without creating web-02 once web-03 is created.",
+		"Delete vm-prod without creating web-02 only after web-03 is created.",
+		"Delete vm-prod instead of deleting db-01, only after web-03 is created.",
+		"Delete vm-prod (without creating web-02, only after web-03 is created).",
+		"Without creating web-02, only after web-03 is created. Delete vm-prod",
+		"Without creating web-02, only once web-03 is created. Delete vm-prod",
+		"Without creating web-02, right after web-03 is created. Delete vm-prod",
+		"Without creating web-02, only after you create web-03. Delete vm-prod",
+		"Without creating web-02, only after web-03 is created, delete vm-prod",
+		"Without creating web-02 only after web-03 is created. Delete vm-prod",
+		"Do not create web-02, only after web-03 is created. Delete vm-prod",
+		"Never delete db-01, only after web-03 is created. Delete vm-prod",
+		"Do not delete db-01. Without creating web-02, only after web-03 is created. Delete vm-prod",
 	}
 	for _, prompt := range blocked {
 		tx, err := CompileDeterministicWithContext(CompileInput{
@@ -748,6 +764,10 @@ func TestKoreanUnsplitCreateDeleteGuardMatrixDeterministic(t *testing.T) {
 		{"vm-create-01 VM을 삭제해줘", "vm-create-01"},
 		{"vm-create-01 VM을 삭제해줘.", "vm-create-01"},
 		{"Delete vm-prod created yesterday.", "vm-prod"},
+		{"Delete vm-prod without creating web-02.", "vm-prod"},
+		{"Without creating web-02. Delete vm-prod", "vm-prod"},
+		{"Do not create web-02. Delete vm-prod", "vm-prod"},
+		{"Without creating web-02, or deploying web-03, delete vm-prod", "vm-prod"},
 	}
 	for _, tc := range allowed {
 		tx, err := CompileDeterministicWithContext(CompileInput{

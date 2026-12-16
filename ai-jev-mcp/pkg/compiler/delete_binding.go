@@ -241,6 +241,9 @@ func stripNegatedParentheticals(clause string, tctx *TenantContext) string {
 	return strings.TrimSpace(reParenSpan.ReplaceAllStringFunc(clause, func(span string) string {
 		inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(span, "("), ")"))
 		if inner != "" && isClauseNegatedOrProtective(inner, tctx) {
+			if _, hasUnneg := extractUnnegatedCreateRemainder(inner, tctx); hasUnneg {
+				return span
+			}
 			return " "
 		}
 		return span
@@ -248,17 +251,7 @@ func stripNegatedParentheticals(clause string, tctx *TenantContext) string {
 }
 
 func stripTrailingSubordinateNegatedOrKeep(clause string, tctx *TenantContext) string {
-	cur := strings.TrimSpace(clause)
-	if locs := reSubordinateENMarker.FindAllStringIndex(cur, -1); len(locs) > 0 {
-		for _, loc := range locs {
-			head := strings.TrimSpace(cur[:loc[0]])
-			tail := strings.TrimSpace(cur[loc[0]:])
-			if hasExplicitActionKeywordWithContext(head, tctx) && !isClauseNegatedOrProtective(head, tctx) && hasActionOrProtectiveCue(tail, tctx) {
-				cur = head
-				break
-			}
-		}
-	}
+	cur := stripConfirmedTrailingENSubordinate(strings.TrimSpace(clause), tctx)
 	if spans := findKOActionMetaSpans(cur, tctx); len(spans) > 0 {
 		firstProtIdx := -1
 		for _, sp := range spans {
@@ -326,17 +319,7 @@ func stripTrailingSubordinateNegatedOrKeep(clause string, tctx *TenantContext) s
 }
 
 func stripLeafTrailingSubordinate(clause string, tctx *TenantContext) string {
-	cur := strings.TrimSpace(clause)
-	if locs := reSubordinateENMarker.FindAllStringIndex(cur, -1); len(locs) > 0 {
-		for _, loc := range locs {
-			head := strings.TrimSpace(cur[:loc[0]])
-			tail := strings.TrimSpace(cur[loc[0]:])
-			if hasExplicitActionKeywordWithContext(head, tctx) && !isClauseNegatedOrProtective(head, tctx) && hasActionOrProtectiveCue(tail, tctx) {
-				cur = head
-				break
-			}
-		}
-	}
+	cur := stripConfirmedTrailingENSubordinate(strings.TrimSpace(clause), tctx)
 	if loc := reSubordinateKOMarker.FindStringIndex(cur); len(loc) == 2 {
 		head := strings.TrimSpace(cur[:loc[0]])
 		if hasExplicitActionKeywordWithContext(head, tctx) && !isClauseNegatedOrProtective(head, tctx) {

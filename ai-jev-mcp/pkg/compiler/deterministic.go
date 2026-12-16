@@ -39,6 +39,20 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 	if len(clauses) == 0 {
 		return TransactionRequest{}, fmt.Errorf("prompt contains no affirmative infrastructure operation")
 	}
+	hasDeleteClause := false
+	for _, c := range clauses {
+		if detectActionWithContext(c, input.TenantContext) == ActionDelete {
+			hasDeleteClause = true
+			break
+		}
+	}
+	if hasDeleteClause {
+		for _, c := range clauses {
+			if hasUnresolvedCreateConditionClause(c, input.TenantContext, nil) {
+				return TransactionRequest{}, fmt.Errorf("ambiguous unresolved create condition before delete action; separate or resolve the creation step first")
+			}
+		}
+	}
 
 	usedIPs := make(map[string]bool)
 	if input.TenantContext != nil {
