@@ -692,6 +692,7 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixDeterministic(t *tes
 		{"Delete the newly booted VM vm-prod", "vm-prod"},
 		{"Delete the newly launched VM vm-prod", "vm-prod"},
 		{"Delete the newly spun up VM vm-prod", "vm-prod"},
+		{"Delete the newly created VM vm-prod on admin's request", "vm-prod"},
 	}
 	for _, tc := range allowedDeleteOnly {
 		tx, err := CompileDeterministicWithContext(CompileInput{
@@ -715,6 +716,8 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixDeterministic(t *tes
 		"Delete the newly created vm-prod VM's floating IP",
 		"Delete the newly created VM vm-prod's attached floating IP",
 		"Delete the newly created floating IP on the newly created VM named vm-prod",
+		"Delete the newly created VM named vm-prod VM's floating IP",
+		"Delete the newly created VM vm-prod's floating IP on admin's request",
 	}
 	for _, prompt := range possessiveFIPPrompts {
 		tx, err := CompileDeterministicWithContext(CompileInput{
@@ -737,6 +740,18 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixDeterministic(t *tes
 		"Delete vm-prod's volume vol-1",
 		"Delete the newly created VM vm-prod's volume",
 		"Delete the newly created VM vm-prod's primary floating IP",
+		"Delete the newly created vm-prod server's disk",
+		"Delete the newly created vm-prod server’s disk",
+		"Delete the newly created vm-prod app server's disk",
+		"Delete the newly created vm-prod servers' disks",
+		"Delete the newly created VM named vm-prod VM's volume vol-1",
+		"Delete the newly created VM named vm-prod VM’s volume vol-1",
+		"Delete the newly created VM vm-prod (primary)'s volume vol-1",
+		"Delete the newly created VM vm-prod's floating IP's DNS record",
+		"Delete the newly created vm-prod’s FIP’s DNS record",
+		"Delete the newly created VM vm-prod's floating IP address's DNS record",
+		"Delete the newly created VM named vm-prod VM's floating IP's DNS record",
+		"Delete the newly created floating IP on the newly created vm-prod server's disk",
 	}
 	for _, prompt := range unresolvedPossessivePrompts {
 		tx, err := CompileDeterministicWithContext(CompileInput{

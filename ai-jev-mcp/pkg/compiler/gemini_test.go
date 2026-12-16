@@ -2293,6 +2293,7 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixGemini(t *testing.T)
 		{"Delete the newly booted VM vm-prod", "vm-prod"},
 		{"Delete the newly launched VM vm-prod", "vm-prod"},
 		{"Delete the newly spun up VM vm-prod", "vm-prod"},
+		{"Delete the newly created VM vm-prod on admin's request", "vm-prod"},
 	}
 	for _, tc := range allowedDeleteOnly {
 		txOK, errOK := runMock(tc.prompt, []map[string]any{
@@ -2318,6 +2319,8 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixGemini(t *testing.T)
 		"Delete the newly created vm-prod VM's floating IP",
 		"Delete the newly created VM vm-prod's attached floating IP",
 		"Delete the newly created floating IP on the newly created VM named vm-prod",
+		"Delete the newly created VM named vm-prod VM's floating IP",
+		"Delete the newly created VM vm-prod's floating IP on admin's request",
 	}
 	for _, prompt := range possessiveFIPPrompts {
 		txFIPOK, errFIPOK := runMock(prompt, []map[string]any{
@@ -2348,6 +2351,18 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixGemini(t *testing.T)
 		"Delete vm-prod's volume vol-1",
 		"Delete the newly created VM vm-prod's volume",
 		"Delete the newly created VM vm-prod's primary floating IP",
+		"Delete the newly created vm-prod server's disk",
+		"Delete the newly created vm-prod server’s disk",
+		"Delete the newly created vm-prod app server's disk",
+		"Delete the newly created vm-prod servers' disks",
+		"Delete the newly created VM named vm-prod VM's volume vol-1",
+		"Delete the newly created VM named vm-prod VM’s volume vol-1",
+		"Delete the newly created VM vm-prod (primary)'s volume vol-1",
+		"Delete the newly created VM vm-prod's floating IP's DNS record",
+		"Delete the newly created vm-prod’s FIP’s DNS record",
+		"Delete the newly created VM vm-prod's floating IP address's DNS record",
+		"Delete the newly created VM named vm-prod VM's floating IP's DNS record",
+		"Delete the newly created floating IP on the newly created vm-prod server's disk",
 	}
 	for _, prompt := range unresolvedPossessivePrompts {
 		txEmpty, errEmpty := runMock(prompt, []map[string]any{})
@@ -2359,6 +2374,12 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixGemini(t *testing.T)
 		})
 		if errBadVM == nil || len(txBadVM.Operations) != 0 {
 			t.Fatalf("%q: expected Gemini DELETE VM vm-prod rejected with zero operations, got tx=%+v err=%v", prompt, txBadVM, errBadVM)
+		}
+		txBadFIP, errBadFIP := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_FLOATING_IP", "target_name": "vm-prod"},
+		})
+		if errBadFIP == nil || len(txBadFIP.Operations) != 0 {
+			t.Fatalf("%q: expected Gemini DELETE FLOATING_IP vm-prod rejected with zero operations, got tx=%+v err=%v", prompt, txBadFIP, errBadFIP)
 		}
 	}
 

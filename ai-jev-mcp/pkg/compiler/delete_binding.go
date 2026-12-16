@@ -165,32 +165,121 @@ func hasUnclosedSingleQuoteBefore(s string, pos int) bool {
 	return inASCIIQuote || openCurly > 0
 }
 
-func hasPossessiveSuffixAfter(s string, targetStart, targetEnd int) bool {
-	if targetEnd < 0 || targetEnd >= len(s) {
-		return false
+func possessiveSuffixEnd(s string, wordStart, wordEnd int) (int, bool) {
+	if wordEnd < 0 || wordEnd >= len(s) {
+		return 0, false
 	}
-	rest := s[targetEnd:]
-	var afterApos string
+	rest := s[wordEnd:]
+	var aposLen int
 	switch {
 	case strings.HasPrefix(rest, "'"):
-		afterApos = rest[1:]
+		aposLen = 1
 	case strings.HasPrefix(rest, "’"):
-		afterApos = rest[len("’"):]
+		aposLen = len("’")
+	default:
+		return 0, false
+	}
+	afterApos := rest[aposLen:]
+	if len(afterApos) > 0 && (afterApos[0] == 's' || afterApos[0] == 'S') {
+		if len(afterApos) == 1 || (!isASCIIWordByte(afterApos[1]) && afterApos[1] != '-' && afterApos[1] != '_') {
+			return wordEnd + aposLen + 1, true
+		}
+	}
+	if wordEnd > wordStart && wordStart >= 0 {
+		last := s[wordEnd-1]
+		if (last == 's' || last == 'S') && rePossessiveTrailingSFollow.MatchString(afterApos) && !hasUnclosedSingleQuoteBefore(s, wordStart) {
+			return wordEnd + aposLen, true
+		}
+	}
+	return 0, false
+}
+
+func isENPossessiveDescriptorBoundary(tok string) bool {
+	switch tok {
+	case "and", "or", "nor", "but", "yet",
+		"in", "on", "at", "of", "to", "for", "from", "by", "with", "without",
+		"into", "onto", "over", "under", "near", "about", "as", "than", "like",
+		"via", "through", "across", "between", "among", "around", "against",
+		"during", "despite", "except", "excluding", "including", "regarding", "per",
+		"if", "when", "whenever", "while", "whilst", "once", "after", "before",
+		"until", "till", "since", "because", "although", "though", "unless",
+		"whereas", "whether", "that", "which", "who", "whom", "whose", "where",
+		"then", "so", "else", "otherwise", "instead", "rather",
+		"is", "are", "was", "were", "be", "been", "being",
+		"has", "have", "had", "do", "does", "did",
+		"will", "would", "shall", "should", "can", "could", "may", "might", "must",
+		"not", "never", "no", "dont", "don't", "doesn't", "didn't", "won't", "wouldn't", "can't", "cannot", "shouldn't", "mustn't",
+		"the", "a", "an", "this", "these", "those", "my", "your", "his", "her", "its", "our", "their",
+		"it", "there", "here", "let", "what", "how", "why", "he", "she", "we", "you", "they", "i",
+		"all", "any", "some", "each", "every", "both", "either", "neither", "only", "just", "also", "now", "immediately", "first", "please", "asap",
+		"keep", "keeping", "preserve", "preserving", "retain", "retaining", "leave", "leaving", "protect", "protecting",
+		"delete", "remove", "destroy", "drop", "release", "terminate", "purge",
+		"create", "deploy", "add", "launch", "provision", "boot", "allocate", "request", "issue",
+		"update", "patch", "modify", "resize", "scale", "move", "rewire", "migrate", "attach", "detach", "connect", "disconnect", "touch":
+		return true
 	default:
 		return false
 	}
-	if len(afterApos) > 0 && (afterApos[0] == 's' || afterApos[0] == 'S') {
-		if len(afterApos) == 1 || (!isASCIIWordByte(afterApos[1]) && afterApos[1] != '-' && afterApos[1] != '_') {
-			return true
+}
+
+func lastWordStartInSpan(s string, start, end int) int {
+	if end <= start || start < 0 || end > len(s) {
+		return start
+	}
+	i := end
+	for i > start && s[i-1] != ' ' && s[i-1] != '\t' {
+		i--
+	}
+	return i
+}
+
+func trailingPossessiveOwnerEnd(s string, lastWordStart, phraseEnd int) (int, bool) {
+	if end, ok := possessiveSuffixEnd(s, lastWordStart, phraseEnd); ok {
+		return end, true
+	}
+	pos := phraseEnd
+	for step := 0; step < 4 && pos < len(s); step++ {
+		wsStart := pos
+		for pos < len(s) && (s[pos] == ' ' || s[pos] == '\t') {
+			pos++
+		}
+		if pos == wsStart || pos >= len(s) {
+			break
+		}
+		if s[pos] == '(' {
+			closeRel := strings.IndexByte(s[pos+1:], ')')
+			if closeRel < 0 || closeRel > 40 {
+				break
+			}
+			parenEnd := pos + 1 + closeRel + 1
+			if end, ok := possessiveSuffixEnd(s, pos, parenEnd); ok {
+				return end, true
+			}
+			pos = parenEnd
+			continue
+		}
+		tokStart := pos
+		if !isASCIIWordByte(s[pos]) {
+			break
+		}
+		for pos < len(s) && (isASCIIWordByte(s[pos]) || s[pos] == '-' || s[pos] == '_' || s[pos] == '.') {
+			pos++
+		}
+		for pos > tokStart && (s[pos-1] == '.' || s[pos-1] == '-' || s[pos-1] == '_') {
+			pos--
+		}
+		if pos == tokStart {
+			break
+		}
+		tok := strings.ToLower(s[tokStart:pos])
+		if isENPossessiveDescriptorBoundary(tok) {
+			break
+		}
+		if end, ok := possessiveSuffixEnd(s, tokStart, pos); ok {
+			return end, true
 		}
 	}
-	if targetEnd > targetStart && targetStart >= 0 {
-		last := s[targetEnd-1]
-		if (last == 's' || last == 'S') && rePossessiveTrailingSFollow.MatchString(afterApos) && !hasUnclosedSingleQuoteBefore(s, targetStart) {
-			return true
-		}
-	}
-	return false
+	return 0, false
 }
 
 func stripNegatedAndKeepPhrases(clause string) string {
@@ -504,8 +593,8 @@ func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets 
 	}
 
 	for _, m := range reDelENFIPPrep.FindAllStringSubmatchIndex(cleaned, -1) {
-		if hasPossessiveSuffixAfter(cleaned, m[2], m[3]) {
-			usedSpans = append(usedSpans, span{start: m[0], end: m[1]})
+		if possEnd, ok := trailingPossessiveOwnerEnd(cleaned, m[2], m[3]); ok {
+			usedSpans = append(usedSpans, span{start: m[0], end: possEnd})
 			continue
 		}
 		add(m[0], m[1], cleaned[m[2]:m[3]], "", KindFloatingIP, true, false)
@@ -526,14 +615,18 @@ func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets 
 		if fromGroup2 && hasUnclosedSingleQuoteBefore(cleaned, targetStart) {
 			continue
 		}
+		if possEnd, ok := trailingPossessiveOwnerEnd(cleaned, lastWordStartInSpan(cleaned, m[0], m[1]), m[1]); ok {
+			usedSpans = append(usedSpans, span{start: m[0], end: possEnd})
+			continue
+		}
 		add(m[0], m[1], cleaned[targetStart:targetEnd], "", KindFloatingIP, true, false)
 	}
 	for _, m := range reDelENKindObj.FindAllStringSubmatchIndex(cleaned, -1) {
 		if overlaps(m[0], m[1]) {
 			continue
 		}
-		if hasPossessiveSuffixAfter(cleaned, m[4], m[5]) {
-			usedSpans = append(usedSpans, span{start: m[0], end: m[1]})
+		if possEnd, ok := trailingPossessiveOwnerEnd(cleaned, m[4], m[5]); ok {
+			usedSpans = append(usedSpans, span{start: m[0], end: possEnd})
 			continue
 		}
 		add(m[0], m[1], cleaned[m[4]:m[5]], cleaned[m[2]:m[3]], "", false, false)
@@ -542,8 +635,8 @@ func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets 
 		if overlaps(m[0], m[1]) {
 			continue
 		}
-		if hasPossessiveSuffixAfter(cleaned, m[4], m[5]) {
-			usedSpans = append(usedSpans, span{start: m[0], end: m[1]})
+		if possEnd, ok := trailingPossessiveOwnerEnd(cleaned, m[4], m[5]); ok {
+			usedSpans = append(usedSpans, span{start: m[0], end: possEnd})
 			continue
 		}
 		add(m[0], m[1], cleaned[m[4]:m[5]], cleaned[m[2]:m[3]], "", false, false)
@@ -552,8 +645,8 @@ func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets 
 		if overlaps(m[0], m[1]) {
 			continue
 		}
-		if hasPossessiveSuffixAfter(cleaned, m[4], m[5]) {
-			usedSpans = append(usedSpans, span{start: m[0], end: m[1]})
+		if possEnd, ok := trailingPossessiveOwnerEnd(cleaned, lastWordStartInSpan(cleaned, m[4], m[5]), m[5]); ok {
+			usedSpans = append(usedSpans, span{start: m[0], end: possEnd})
 			continue
 		}
 		add(m[0], m[1], cleaned[m[2]:m[3]], cleaned[m[4]:m[5]], "", false, false)
@@ -562,8 +655,8 @@ func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets 
 		if overlaps(m[0], m[1]) {
 			continue
 		}
-		if hasPossessiveSuffixAfter(cleaned, m[2], m[3]) {
-			usedSpans = append(usedSpans, span{start: m[0], end: m[1]})
+		if possEnd, ok := trailingPossessiveOwnerEnd(cleaned, m[2], m[3]); ok {
+			usedSpans = append(usedSpans, span{start: m[0], end: possEnd})
 			continue
 		}
 		add(m[0], m[1], cleaned[m[2]:m[3]], "", "", false, false)

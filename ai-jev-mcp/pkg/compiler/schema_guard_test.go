@@ -3648,6 +3648,7 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixSchemaGuard(t *testi
 		{"Delete the newly booted VM vm-prod", "vm-prod"},
 		{"Delete the newly launched VM vm-prod", "vm-prod"},
 		{"Delete the newly spun up VM vm-prod", "vm-prod"},
+		{"Delete the newly created VM vm-prod on admin's request", "vm-prod"},
 	}
 	for _, tc := range allowedDeleteOnly {
 		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
@@ -3670,6 +3671,8 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixSchemaGuard(t *testi
 		"Delete the newly created vm-prod VM's floating IP",
 		"Delete the newly created VM vm-prod's attached floating IP",
 		"Delete the newly created floating IP on the newly created VM named vm-prod",
+		"Delete the newly created VM named vm-prod VM's floating IP",
+		"Delete the newly created VM vm-prod's floating IP on admin's request",
 	}
 	for _, prompt := range possessiveFIPPrompts {
 		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
@@ -3696,6 +3699,18 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixSchemaGuard(t *testi
 		"Delete vm-prod's volume vol-1",
 		"Delete the newly created VM vm-prod's volume",
 		"Delete the newly created VM vm-prod's primary floating IP",
+		"Delete the newly created vm-prod server's disk",
+		"Delete the newly created vm-prod server’s disk",
+		"Delete the newly created vm-prod app server's disk",
+		"Delete the newly created vm-prod servers' disks",
+		"Delete the newly created VM named vm-prod VM's volume vol-1",
+		"Delete the newly created VM named vm-prod VM’s volume vol-1",
+		"Delete the newly created VM vm-prod (primary)'s volume vol-1",
+		"Delete the newly created VM vm-prod's floating IP's DNS record",
+		"Delete the newly created vm-prod’s FIP’s DNS record",
+		"Delete the newly created VM vm-prod's floating IP address's DNS record",
+		"Delete the newly created VM named vm-prod VM's floating IP's DNS record",
+		"Delete the newly created floating IP on the newly created vm-prod server's disk",
 	}
 	for _, prompt := range unresolvedPossessivePrompts {
 		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
@@ -3703,6 +3718,11 @@ func TestKoreanProtectiveShortNegationAndDeleteBindingMatrixSchemaGuard(t *testi
 			{OperationID: "op-bad-del-vm", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
 		}); err == nil {
 			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE VM vm-prod", prompt)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-bad-del-fip", Action: ActionDelete, Kind: KindFloatingIP, TargetName: "vm-prod"},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE FLOATING_IP vm-prod", prompt)
 		}
 		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
 			{OperationID: "op-bad-del-vol", Action: ActionDelete, Kind: KindVolume, TargetName: "vol-1"},
