@@ -6,8 +6,7 @@ import (
 )
 
 const (
-	createGuardKindNounPattern        = `(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)`
-	createGuardMaskedIdentPlaceholder = `arkident`
+	createGuardKindNounPattern = `(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)`
 )
 
 var (
@@ -21,31 +20,34 @@ var (
 			`|(?:생성|추가|배포|구축|설치|할당|발급|만들기?)\s*없이` +
 			`|(?:(?:생성|추가|배포|구축|설치|할당|발급)하|만들|만드)(?:면|셔서는)\s*안\s*(?:돼|됨|되\p{Hangul}*)`,
 	)
-	reKONonCreateChuga           = regexp.MustCompile(`추가로(?:\s|$|[.,;])|추가적(?:인|으로)?`)
-	reKOPurposeCreateMod         = regexp.MustCompile(`(?:생성|추가|배포|구축|설치|할당|발급)용(?:으로)?`)
-	reKOAdnominalCreateMod       = regexp.MustCompile(`(?:(?:생성|추가|배포|구축|설치|할당|발급|신설)(?:되었던|됐던|된|하셨던|하신|했던|한|해\s*(?:두었던|두신|둔|놓았던|놓으신|놓은|주었던|주신|준|드린))|만들어졌던|만들어진|만들어\s*(?:두었던|두신|둔|놓았던|놓으신|놓은|주었던|주신|준|드린)|만드셨던|만들었던|만드신|만든)`)
-	reENTemporalSubordLead       = regexp.MustCompile(`(?i)^(?:after|once|when|as\s+soon\s+as|upon|before|while|if|until|unless)\b`)
-	reENPreNominalCreateMod      = regexp.MustCompile(`(?i)\b(?:(?:newly|recently|previously|already)\s+)?(created|deployed|provisioned|added|allocated|launched|booted|spun\s+up)\b`)
-	reENOptionalNamingPrefix     = regexp.MustCompile(`(?i)^(?:(?:named|called)(?:\s+as)?\s+|name\s*(?:[:=]\s*|(?:is|as)\s+|\s+))`)
-	reKOExistingTargetQualifiers = regexp.MustCompile(`^(?:(?:기존|해당|현재|구|옛|오래된|문제의|불필요한|남은|임시|테스트)\s+)+`)
-	reCreateGuardKindPrefix      = regexp.MustCompile(`(?i)^` + createGuardKindNounPattern + `(?:\s*:\s*|\s+)`)
-	reKOAttachRelPrefix1         = regexp.MustCompile(`(?i)(?:볼륨|디스크|서브넷|volume|disk|subnet)\s+[a-z0-9][a-z0-9._-]*(?:을|를|이|가)?\s*(?:첨부한|연결된|붙은|마운트된|가진)`)
-	reKOAttachRelPrefix2         = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9._-]*\s*(?:볼륨|디스크|서브넷)(?:을|를|이|가)?\s*(?:첨부한|연결된|붙은|마운트된|가진)`)
-	reUnnamedNewObjPrefix1       = regexp.MustCompile(`(?i)(?:새|신규|새로운|별도|다른)\s*` + createGuardKindNounPattern)
-	reUnnamedNewObjPrefix2       = regexp.MustCompile(`(?i)(?:^|[\s,])` + createGuardKindNounPattern + `(?:\s*하나)?(?:을|를)(?:\s|$|[.,;])`)
-	reCreateGuardIdentTok        = regexp.MustCompile(`(?i)[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?`)
-	reKOResidualCreateStem       = regexp.MustCompile(`(?:생성|만들|만든|만듦|만듭|만드(?:시|셔|셨|신|실|십|세|는|니|나|오)|추가|배포|구축|설치|할당|발급|신설)`)
-	reENResidualCreateVerb       = regexp.MustCompile(`(?i)\b(?:create|creates|creating|created|make|makes|making|made|add|adds|adding|added|launch|launches|launching|launched|deploy|deploys|deploying|deployed|provision|provisions|provisioning|provisioned|allocate|allocates|allocating|allocated|spin\s+up|spins\s+up|spinning\s+up|spun\s+up)\b`)
-	reENContextSpinSplitUp       = regexp.MustCompile(`(?i)\b(?:spin|spins|spinning|spun)\s+(?:(?:a|an|the|one|another)\s+)?(?:new\s+)?(?:` + createGuardKindNounPattern + `(?:\s+(?:named|called))?\s+)?(?:` + createGuardMaskedIdentPlaceholder + `|` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)\s+up\b`)
-	reENContextBootUp            = regexp.MustCompile(`(?i)\b(?:boot|boots|booting|booted)\s+up\b`)
-	reENContextBootNonVolKind    = regexp.MustCompile(`(?i)\b(?:boot|boots|booting)\s+(?:(?:a|an|one|another|extra|additional|replacement|standby|backup)\s+)?(?:new\s+)?(?:floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc)\b`)
-	reENContextBootVolDetKind    = regexp.MustCompile(`(?i)\b(?:boot|boots|booting)\s+(?:a|an|one|another|new)\s+(?:volume|disk|pvc|storage)\b`)
-	reENContextBootTarget        = regexp.MustCompile(`(?i)\b(?:boot|boots|booting)\s+(?:` + createGuardMaskedIdentPlaceholder + `\b|` + quotedTokenPattern + `|(?:named|called)\s+\S+)`)
-	reENContextReqIssue          = regexp.MustCompile(`(?i)\b(?:request|requests|requesting|issue|issues|issuing)\s+(?:(?:a|an|the|one|another|extra|additional|replacement|standby|backup)\s+)?(?:new\s+)?(?:` + createGuardKindNounPattern + `\b|` + createGuardMaskedIdentPlaceholder + `\b|` + quotedTokenPattern + `|(?:named|called)\s+\S+)`)
-	reENContextPassiveCreate     = regexp.MustCompile(`(?i)\b(?:` + createGuardMaskedIdentPlaceholder + `|(?:a|an|one|another)\s+new\s+` + createGuardKindNounPattern + `|` + createGuardKindNounPattern + `(?:\s+(?:named|called))?\s+` + createGuardMaskedIdentPlaceholder + `)\s+(?:is|are|was|were|has\s+been|had\s+been|gets?|got|will\s+be|be)\s+(?:booted|requested|issued)\b`)
-	reENContextIndefNewKind      = regexp.MustCompile(`(?i)\b(?:a|an|one|another)\s+new\s+` + createGuardKindNounPattern + `\b`)
-	reENContextNewKindTarget     = regexp.MustCompile(`(?i)\bnew\s+` + createGuardKindNounPattern + `(?:\s*:\s*|\s+)(?:(?:named|called|name)\s+)?(?:` + createGuardMaskedIdentPlaceholder + `\b|` + quotedTokenPattern + `)`)
-	reENEmbeddedCondWord         = regexp.MustCompile(`(?i)\b(?:once|after|when|whenever|as\s+soon\s+as|as\s+long\s+as|upon|before|while|if|until|unless|provided|assuming|in\s+case)\b`)
+	reKONonCreateChuga             = regexp.MustCompile(`추가로(?:\s|$|[.,;])|추가적(?:인|으로)?`)
+	reKOPurposeCreateMod           = regexp.MustCompile(`(?:생성|추가|배포|구축|설치|할당|발급)용(?:으로)?`)
+	reKOAdnominalCreateMod         = regexp.MustCompile(`(?:(?:생성|추가|배포|구축|설치|할당|발급|신설)(?:되었던|됐던|된|하셨던|하신|했던|한|해\s*(?:두었던|두신|둔|놓았던|놓으신|놓은|주었던|주신|준|드린))|만들어졌던|만들어진|만들어\s*(?:두었던|두신|둔|놓았던|놓으신|놓은|주었던|주신|준|드린)|만드셨던|만들었던|만드신|만든)`)
+	reENTemporalSubordLead         = regexp.MustCompile(`(?i)^(?:after|once|when|as\s+soon\s+as|upon|before|while|if|until|unless)\b`)
+	reENPreNominalCreateMod        = regexp.MustCompile(`(?i)\b(?:(?:newly|recently|previously|already)\s+)?(created|deployed|provisioned|added|allocated|launched|booted|spun\s+up)\b`)
+	reENOptionalNamingPrefix       = regexp.MustCompile(`(?i)^(?:(?:named|called)(?:\s+as)?\s+|name\s*(?:[:=]\s*|(?:is|as)\s+|\s+))`)
+	reKOExistingTargetQualifiers   = regexp.MustCompile(`^(?:(?:기존|해당|현재|구|옛|오래된|문제의|불필요한|남은|임시|테스트)\s+)+`)
+	reCreateGuardKindPrefix        = regexp.MustCompile(`(?i)^` + createGuardKindNounPattern + `(?:\s*:\s*|\s+)`)
+	reKOAttachRelPrefix1           = regexp.MustCompile(`(?i)(?:볼륨|디스크|서브넷|volume|disk|subnet)\s+[a-z0-9][a-z0-9._-]*(?:을|를|이|가)?\s*(?:첨부한|연결된|붙은|마운트된|가진)`)
+	reKOAttachRelPrefix2           = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9._-]*\s*(?:볼륨|디스크|서브넷)(?:을|를|이|가)?\s*(?:첨부한|연결된|붙은|마운트된|가진)`)
+	reUnnamedNewObjPrefix1         = regexp.MustCompile(`(?i)(?:새|신규|새로운|별도|다른)\s*` + createGuardKindNounPattern)
+	reUnnamedNewObjPrefix2         = regexp.MustCompile(`(?i)(?:^|[\s,])` + createGuardKindNounPattern + `(?:\s*하나)?(?:을|를)(?:\s|$|[.,;])`)
+	reCreateGuardIdentTok          = regexp.MustCompile(`(?i)[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?`)
+	reKOResidualCreateStem         = regexp.MustCompile(`(?:생성|만들|만든|만듦|만듭|만드(?:시|셔|셨|신|실|십|세|는|니|나|오)|추가|배포|구축|설치|할당|발급|신설)`)
+	reENResidualCreateVerb         = regexp.MustCompile(`(?i)\b(?:create|creates|creating|created|make|makes|making|made|add|adds|adding|added|launch|launches|launching|launched|deploy|deploys|deploying|deployed|provision|provisions|provisioning|provisioned|allocate|allocates|allocating|allocated|spin\s+up|spins\s+up|spinning\s+up|spun\s+up)\b`)
+	reENSpinSplitUp                = regexp.MustCompile(`(?i)\b(spin|spins|spinning|spun)\b([^,.;\n]{1,80}?)\b(up)\b`)
+	reENBootUp                     = regexp.MustCompile(`(?i)\b(boot|boots|booting|booted)\s+up\b`)
+	reENContextCreateVerb          = regexp.MustCompile(`(?i)\b(boot|boots|booting|request|requests|requesting|issue|issues|issuing)\b`)
+	reENContextPastVerb            = regexp.MustCompile(`(?i)\b(booted|requested|issued)\b`)
+	reENPassiveCreateAuxParticiple = regexp.MustCompile(`(?i)\b(?:is|are|was|were|has\s+been|have\s+been|had\s+been|will\s+be|shall\s+be|can\s+be|could\s+be|should\s+be|would\s+be|may\s+be|might\s+be|must\s+be|gets?|got|gotten|being|be)\s+(?:(?:[a-z]+(?:-[a-z]+)?|and)\s+){0,5}(booted(?:\s+up)?|requested|issued|spun\s+up)\b`)
+	reENNewWord                    = regexp.MustCompile(`(?i)\bnew\b`)
+	reENIndefBeforeNew             = regexp.MustCompile(`(?i)(?:^|[\s,(])(?:a|an|one|another|extra|additional)\s+$`)
+	reENVerbSubjectTrigger         = regexp.MustCompile(`(?i)(?:^|[\s,(])(?:you|we|i|they|he|she|it|to|please|will|shall|can|could|should|would|may|might|must|do|does|did|let|once|after|when|whenever|before|while|if|until|unless|then|first)\s*$`)
+	reENBootNounFollow             = regexp.MustCompile(`(?i)^\s+(?:volume|disk|pvc|storage|image|drive|device|partition|order|loader|log|failure|error|loop)s?\b`)
+	reENRequestNounLead            = regexp.MustCompile(`(?i)(?:^|[\s,(])(?:(?:per|by|on|upon|as\s+per|under|for|via|from)\s+(?:(?:the|a|an|this|that|my|your|our|their)\s+)?(?:(?:change|user|admin|customer|client|ops|team|support|ticket|service|maintenance|deletion|delete|removal|cleanup|decommission)\s+)?|(?:a|an|the|this|that|my|your|our|their)\s+(?:change|support|ticket|service|maintenance|deletion|delete|removal|cleanup|decommission)\s+)$`)
+	reENIssueNounLead              = regexp.MustCompile(`(?i)(?:^|[\s,(])(?:(?:due\s+to|because\s+of)\s+(?:[a-z]+\s+){0,3}|(?:experiencing|having|with|for|about|regarding|over|from)\s+(?:(?:a|an|the|this|that|some|any|known|ongoing|recurring|intermittent|critical|major|minor|severe)\s+)*(?:(?:network|connectivity|disk|memory|cpu|storage|hardware|software|dns|tls|ssl|cert|certificate|auth|login|config|routing|latency|performance|security|kernel|boot|cluster|node|service|pod|vm|volume|subnet|vpc)\s+)?|(?:a|an|the|this|that|some|any|known|ongoing|recurring|intermittent|critical|major|minor|severe)\s+(?:network|connectivity|disk|memory|cpu|storage|hardware|software|dns|tls|ssl|cert|certificate|auth|login|config|routing|latency|performance|security|kernel|boot)\s+)$`)
+	reENAsBeforePast               = regexp.MustCompile(`(?i)(?:^|[\s,(])as\s+$`)
+	reENEmbeddedCondWord           = regexp.MustCompile(`(?i)\b(?:once|after|when|whenever|as\s+soon\s+as|as\s+long\s+as|upon|before|while|if|until|unless|provided|assuming|in\s+case)\b`)
 )
 
 func stripSafeNegatedAndKeepInCreateGuard(clause string) string {
@@ -69,7 +71,7 @@ func hasUnresolvedCreateInDeleteClause(clause string, tctx *TenantContext, extra
 	}
 	cur := stripNegatedAndRefCreateSpansInDeleteClause(clause, boundTarget, tctx, extraSubnets)
 	cur = stripBoundTargetAdnominalCreateModifiers(cur, boundTarget, tctx)
-	return hasResidualCreateStem(cur, boundTarget)
+	return hasResidualCreateStemWithContext(cur, boundTarget, tctx, extraSubnets)
 }
 
 func stripNegatedAndRefCreateSpansInDeleteClause(clause, boundTarget string, tctx *TenantContext, extraSubnets []string) string {
@@ -232,28 +234,207 @@ func prefixHasSeparateCreateObject(prefix, boundTarget string, tctx *TenantConte
 	return false
 }
 
-func hasENContextualCreatePhrase(cur string) bool {
-	return reENContextSpinSplitUp.MatchString(cur) ||
-		reENContextBootUp.MatchString(cur) ||
-		reENContextBootNonVolKind.MatchString(cur) ||
-		reENContextBootVolDetKind.MatchString(cur) ||
-		reENContextBootTarget.MatchString(cur) ||
-		reENContextReqIssue.MatchString(cur) ||
-		reENContextPassiveCreate.MatchString(cur) ||
-		reENContextIndefNewKind.MatchString(cur) ||
-		reENContextNewKindTarget.MatchString(cur)
+func isStandaloneENWordMatch(s string, start, end int) bool {
+	if start > 0 && isIdentCharByte(s[start-1]) {
+		return false
+	}
+	if end < len(s) && isIdentCharByte(s[end]) {
+		return false
+	}
+	return true
+}
+
+func endsWithENVerbSubjectOrTrigger(before string) bool {
+	if strings.TrimSpace(before) == "" {
+		return true
+	}
+	return reENVerbSubjectTrigger.MatchString(before)
+}
+
+func isHarmlessENNounControl(verb, before, after string) bool {
+	if endsWithENVerbSubjectOrTrigger(before) {
+		return false
+	}
+	switch verb {
+	case "boot":
+		return reENBootNounFollow.MatchString(after)
+	case "request", "requests":
+		return reENRequestNounLead.MatchString(before)
+	case "issue", "issues":
+		return reENIssueNounLead.MatchString(before)
+	default:
+		return false
+	}
+}
+
+func extractPrerequisiteVerbTail(after string) string {
+	trimmed := strings.TrimSpace(after)
+	if trimmed == "" {
+		return ""
+	}
+	depths := computeDelimiterDepths(trimmed)
+	for i := 0; i < len(trimmed); i++ {
+		if i < len(depths) && depths[i] != 0 {
+			continue
+		}
+		switch trimmed[i] {
+		case ',', ';', '\n', ')', ']', '!', '?':
+			return strings.TrimSpace(trimmed[:i])
+		case '.':
+			if i+1 == len(trimmed) || trimmed[i+1] == ' ' || trimmed[i+1] == '\t' || trimmed[i+1] == '\n' {
+				return strings.TrimSpace(trimmed[:i])
+			}
+		}
+	}
+	return strings.TrimSpace(trimmed)
+}
+
+func isInsideENConditionalSpan(text string, pos int) bool {
+	if pos <= 0 || pos > len(text) {
+		return false
+	}
+	depths := computeDelimiterDepths(text[:pos])
+	segStart := 0
+	for i := pos - 1; i >= 0; i-- {
+		if i < len(depths) && depths[i] != 0 {
+			continue
+		}
+		b := text[i]
+		if b == ',' || b == ';' || b == '\n' || b == '(' || b == ')' || (b == '.' && (i+1 == pos || text[i+1] == ' ' || text[i+1] == '\t')) {
+			segStart = i + 1
+			break
+		}
+	}
+	seg := text[segStart:pos]
+	qRanges := reQuotedSpan.FindAllStringIndex(seg, -1)
+	for _, loc := range reENEmbeddedCondWord.FindAllStringIndex(seg, -1) {
+		if len(loc) == 2 && isStandaloneENWordMatch(seg, loc[0], loc[1]) && !isInsideQuotedRange(qRanges, loc[0], loc[1]) {
+			return true
+		}
+	}
+	return false
+}
+
+func enVerbHasCreateTargetOrKind(baseVerb, after string, tctx *TenantContext, extraSubnets []string) bool {
+	tail := extractPrerequisiteVerbTail(after)
+	if tail == "" {
+		return false
+	}
+	cand := baseVerb + " " + tail
+	if len(orderedClauseBoundCreateKinds(cand, tctx)) > 0 {
+		return true
+	}
+	names, ambiguous := extractCreateDirectTargetNames(cand, KindVirtualMachine, tctx, extraSubnets)
+	return len(names) > 0 || ambiguous
+}
+
+func normalizeENContextCreateBaseVerb(verb string) string {
+	switch verb {
+	case "boot", "boots", "booting", "booted":
+		return "boot"
+	case "request", "requests", "requesting", "requested":
+		return "request"
+	case "issue", "issues", "issuing", "issued":
+		return "issue"
+	default:
+		return verb
+	}
+}
+
+func hasUnmaskedENCreatePrerequisite(unmasked string, tctx *TenantContext, extraSubnets []string) bool {
+	qRanges := reQuotedSpan.FindAllStringIndex(unmasked, -1)
+	for _, loc := range reENBootUp.FindAllStringIndex(unmasked, -1) {
+		if isStandaloneENWordMatch(unmasked, loc[0], loc[1]) && !isInsideQuotedRange(qRanges, loc[0], loc[1]) {
+			return true
+		}
+	}
+	for _, loc := range reENSpinSplitUp.FindAllStringSubmatchIndex(unmasked, -1) {
+		if len(loc) >= 8 &&
+			isStandaloneENWordMatch(unmasked, loc[2], loc[3]) &&
+			isStandaloneENWordMatch(unmasked, loc[6], loc[7]) &&
+			!isInsideQuotedRange(qRanges, loc[0], loc[1]) &&
+			strings.TrimSpace(unmasked[loc[4]:loc[5]]) != "" {
+			return true
+		}
+	}
+	for _, loc := range reENPassiveCreateAuxParticiple.FindAllStringIndex(unmasked, -1) {
+		if isStandaloneENWordMatch(unmasked, loc[0], loc[1]) && !isInsideQuotedRange(qRanges, loc[0], loc[1]) {
+			return true
+		}
+	}
+	for _, loc := range reENContextCreateVerb.FindAllStringIndex(unmasked, -1) {
+		if !isStandaloneENWordMatch(unmasked, loc[0], loc[1]) || isInsideQuotedRange(qRanges, loc[0], loc[1]) {
+			continue
+		}
+		verb := strings.ToLower(unmasked[loc[0]:loc[1]])
+		before := unmasked[:loc[0]]
+		after := unmasked[loc[1]:]
+		if isHarmlessENNounControl(verb, before, after) {
+			continue
+		}
+		if isInsideENConditionalSpan(unmasked, loc[0]) {
+			return true
+		}
+		if enVerbHasCreateTargetOrKind(normalizeENContextCreateBaseVerb(verb), after, tctx, extraSubnets) {
+			return true
+		}
+	}
+	for _, loc := range reENContextPastVerb.FindAllStringIndex(unmasked, -1) {
+		if !isStandaloneENWordMatch(unmasked, loc[0], loc[1]) || isInsideQuotedRange(qRanges, loc[0], loc[1]) {
+			continue
+		}
+		verb := strings.ToLower(unmasked[loc[0]:loc[1]])
+		before := unmasked[:loc[0]]
+		after := unmasked[loc[1]:]
+		if reENAsBeforePast.MatchString(before) {
+			continue
+		}
+		if isInsideENConditionalSpan(unmasked, loc[0]) {
+			return true
+		}
+		if endsWithENVerbSubjectOrTrigger(before) && enVerbHasCreateTargetOrKind(normalizeENContextCreateBaseVerb(verb), after, tctx, extraSubnets) {
+			return true
+		}
+	}
+	for _, loc := range reENNewWord.FindAllStringIndex(unmasked, -1) {
+		if !isStandaloneENWordMatch(unmasked, loc[0], loc[1]) || isInsideQuotedRange(qRanges, loc[0], loc[1]) {
+			continue
+		}
+		before := unmasked[:loc[0]]
+		after := unmasked[loc[1]:]
+		tail := extractPrerequisiteVerbTail(after)
+		if tail == "" {
+			continue
+		}
+		cand := "new " + tail
+		inCond := isInsideENConditionalSpan(unmasked, loc[0])
+		if (inCond || reENIndefBeforeNew.MatchString(before)) && len(orderedClauseBoundCreateKinds(cand, tctx)) > 0 {
+			return true
+		}
+		if names, ambiguous := extractCreateDirectTargetNames(cand, KindVirtualMachine, tctx, extraSubnets); len(names) > 0 || ambiguous {
+			return true
+		}
+	}
+	return false
 }
 
 func hasResidualCreateStem(residual, boundTarget string) bool {
-	cur := maskExplicitWorkloadImages(residual)
+	return hasResidualCreateStemWithContext(residual, boundTarget, nil, nil)
+}
+
+func hasResidualCreateStemWithContext(residual, boundTarget string, tctx *TenantContext, extraSubnets []string) bool {
+	unmasked := maskExplicitWorkloadImages(residual)
 	if boundTarget != "" {
-		cur = maskWholeIdentifier(cur, boundTarget)
+		unmasked = maskWholeIdentifier(unmasked, boundTarget)
 	}
-	cur = reCreateGuardIdentTok.ReplaceAllStringFunc(cur, func(tok string) string {
+	if hasUnmaskedENCreatePrerequisite(unmasked, tctx, extraSubnets) {
+		return true
+	}
+	masked := reCreateGuardIdentTok.ReplaceAllStringFunc(unmasked, func(tok string) string {
 		if isCompoundIdentifier(tok) {
-			return " " + createGuardMaskedIdentPlaceholder + " "
+			return " "
 		}
 		return tok
 	})
-	return reKOResidualCreateStem.MatchString(cur) || reENResidualCreateVerb.MatchString(cur) || hasENContextualCreatePhrase(cur)
+	return reKOResidualCreateStem.MatchString(masked) || reENResidualCreateVerb.MatchString(masked)
 }

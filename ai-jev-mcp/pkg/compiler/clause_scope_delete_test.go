@@ -584,6 +584,27 @@ func TestKoreanUnsplitCreateDeleteGuardMatrixClauseScope(t *testing.T) {
 		"Delete vm-prod once you issue a new floating IP named fip-2",
 		"Delete vm-prod after issuing fip-2",
 		"Delete vm-prod once a new VM named web-02 is ready",
+		"Delete vm-prod once you boot web",
+		"Delete vm-prod once you request web",
+		"Delete vm-prod once you request web-02",
+		"Delete vm-prod after requesting web",
+		"Delete vm-prod after booting web",
+		"Delete vm-prod once you issue fip",
+		"Delete vm-prod after spinning web up",
+		"Delete vm-prod after spinning web-02 up",
+		"Delete vm-prod once you request a replacement VM named web-02",
+		"Delete vm-prod after requesting an additional VM named web-02",
+		"Delete vm-prod once you boot a replacement VM named web",
+		"Delete vm-prod after booting an additional VM named web-02",
+		"Delete vm-prod after issuing a replacement floating IP named fip-2",
+		"Delete vm-prod once a new replacement VM named web-02 is ready",
+		"Delete vm-prod once web is booted",
+		"Delete vm-prod once web is successfully booted",
+		"Delete vm-prod once web-02 is booted",
+		"Delete vm-prod once web-02 is successfully booted",
+		"Delete vm-prod once web-02 has been fully booted",
+		"Delete vm-prod once web is successfully requested",
+		"Delete vm-prod once fip-2 is successfully issued",
 	}
 	for _, prompt := range blocked {
 		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
@@ -624,6 +645,8 @@ func TestKoreanUnsplitCreateDeleteGuardMatrixClauseScope(t *testing.T) {
 		{"Delete vm-issue-01", "vm-issue-01"},
 		{"Delete vm-spin-01", "vm-spin-01"},
 		{"Delete vm-prod without spinning up web-02.", "vm-prod"},
+		{"Delete vm-prod after a network issue", "vm-prod"},
+		{"Delete vm-prod without requesting web-02.", "vm-prod"},
 	}
 	for _, tc := range allowed {
 		if !isDeleteTargetConfirmedInPrompt(tc.prompt, KindVirtualMachine, tc.target, nil, tctx) {
@@ -649,6 +672,7 @@ func TestKoreanUnsplitCreateDeleteGuardMatrixClauseScope(t *testing.T) {
 		"web-02를 생성하지 않은 채 vm-prod만 삭제",
 		"Delete vm-prod without creating web-02.",
 		"Delete vm-prod without spinning up web-02.",
+		"Delete vm-prod without requesting web-02.",
 	}
 	for _, prompt := range negatedCreateControls {
 		if !isCreateTargetExplicitlyProhibited(prompt, KindVirtualMachine, []string{"web-02"}, tctx) {
