@@ -11,10 +11,13 @@ import (
 )
 
 type boundCommandObject struct {
-	Target           string
-	Kind             string
-	ExplicitKind     bool
-	ExplicitWorkload bool
+	Target                string
+	Kind                  string
+	ExplicitKind          bool
+	ExplicitWorkload      bool
+	OwnerKind             string
+	OwnerExplicitKind     bool
+	OwnerExplicitWorkload bool
 }
 
 type protectiveTargetRef struct {
@@ -153,10 +156,6 @@ var (
 	reENActionBanNoNoun  = regexp.MustCompile(`(?i)\bno\s+(?:(?:(?:live|actual|real|prod|production|staging|direct|destructive|permanent|forced?|automatic|auto|manual|immediate|further|additional|accidental|unintended|unexpected|bulk|mass|batch|external|infra|infrastructure|cluster|node|network|server|host|database|db|resource|resources|floating[\s-]+ips?|fips?|virtual[\s-]+machines?|vms?|instances?|pods?|containers?|functions?|workloads?|subnets?|vpcs?|volumes?|disks?|pvcs?|storage)|(?:floating[\s-]+ips?|fips?|virtual[\s-]+machines?|vms?|instances?|pods?|containers?|functions?|workloads?|subnets?|vpcs?|volumes?|disks?|pvcs?|storage)\s+[a-z0-9][a-z0-9._-]*|[a-z0-9]+[-_][a-z0-9._-]*)\s+){0,3}(?:deletions?|removals?|destruction|termination|purg(?:e|es|ing)|erasure|wiping|changes?|modifications?|updates?|creations?|mutations?|writes?|destructive\s+(?:actions?|ops|operations?)|(?:delete|remove|destroy|terminate|drop|release|purge)\s+(?:allowed|permitted|authorized))\b`)
 	reENActionBanPred    = regexp.MustCompile(`(?i)\b(?:deletions?|removals?|destruction|termination|purg(?:e|es|ing)|changes?|modifications?|updates?|creations?|mutations?)(?:\s+of\s+(?:(?:the|this|that|any|all|live|prod|production|staging)\s+){0,2}(?:[a-z0-9][a-z0-9._-]*\s+)?(?:floating[\s-]+ips?|fips?|virtual[\s-]+machines?|vms?|instances?|pods?|containers?|functions?|workloads?|subnets?|vpcs?|volumes?|disks?|pvcs?|storage|resources?|[a-z0-9][a-z0-9._-]*))?\s+(?:(?:is|are)\s+)?(?:(?:strictly|explicitly|currently|completely|absolutely|totally|now|here)\s+)?(?:not\s+(?:allowed|permitted|authorized)|prohibited|forbidden|disallowed)\b`)
 	reENDryRunOrReadOnly = regexp.MustCompile(`(?i)\b(?:dry[\s-]+run(?:\s+only)?|simulation\s+mode|read[\s-]+only(?:\s+mode)?|preview\s+only|plan\s+only|what[\s-]+if\s+only)\b`)
-	reDelENKindObj       = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+(?:(?:the|this|that|my|attached|existing|old|unused|orphaned|current|target|specified)\s+)*(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:\s*:\s*|\s+)(?:(?:named|called|name)\s+)?([a-z0-9][a-z0-9._-]*)\b`)
-	reDelENKindVrb       = regexp.MustCompile(`(?i)\b(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)\s+(?:delete|remove|destroy|drop|release|terminate|purge)\s+(?:the\s+)?(?:(?:named|called|name)\s+)?([a-z0-9][a-z0-9._-]*)\b`)
-	reDelENObjKind       = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+(?:(?:the|this|that|my)\s+)?([a-z0-9][a-z0-9._-]*)\s+(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:\s|$|[.,;)'"’])`)
-	reDelENBare          = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+(?:(?:the|this|that|my|attached|existing|old|unused|orphaned|current|target|specified)\s+)*(?:(?:named|called|name)\s+)?([a-z0-9][a-z0-9._-]*)\b`)
 
 	reDelKOObjKind = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9._-]*)(?:의)?\s*(공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:을|를|이|가|만|은|는|도|의)?\s*(?:(?:지금|바로|즉시|완전히|영구|우선|먼저|다시)\s+)*(?:삭제|제거|해제|폐기)`)
 	reDelKOKindObj = regexp.MustCompile(`(?i)(?:^|[\s(])(공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:\s*:\s*|\s+)([a-z0-9][a-z0-9._-]*)(?:을|를|이|가|만|은|는|도|의)?\s*(?:(?:지금|바로|즉시|완전히|영구|우선|먼저|다시)\s+)*(?:삭제|제거|해제|폐기)`)
@@ -4470,6 +4469,9 @@ func sanitizeNonRecursiveAffirmativeClause(clause string, tctx *TenantContext) (
 func sanitizeAffirmativeClause(clause string, tctx *TenantContext) (string, bool) {
 	cur := stripNegatedParentheticals(clause, tctx)
 	cur = stripTrailingSubordinateNegatedOrKeep(cur, tctx)
+	if clauseMentionsFloatingIPOrLiteralIP(cur) {
+		cur = maskVerifiedIndependentProtectiveSpansForFIP(cur, tctx)
+	}
 	if strings.TrimSpace(cur) == "" || isClauseNegatedOrProtective(cur, tctx) || hasPreservedProtectiveParenthetical(cur, tctx) || hasIntactRestrictiveOrDependentDeleteTail(cur, tctx) {
 		return "", false
 	}
@@ -4957,12 +4959,20 @@ func hasENPossessiveOnOrRightAfterMatch(s string, targetStart, targetEnd, matchE
 }
 
 func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets []string) []boundCommandObject {
-	if hasAmbiguousKOActionMetaClause(clause, tctx) {
+	return extractBoundDeleteTargetsWithRaw(clause, clause, tctx, extraSubnets)
+}
+
+func extractBoundDeleteTargetsWithRaw(rawClause, affClause string, tctx *TenantContext, extraSubnets []string) []boundCommandObject {
+	if hasAmbiguousKOActionMetaClause(rawClause, tctx) || hasAmbiguousKOActionMetaClause(affClause, tctx) {
 		return nil
 	}
-	aff, ok := sanitizeAffirmativeClause(clause, tctx)
+	aff, ok := sanitizeAffirmativeClause(affClause, tctx)
 	if !ok {
 		return nil
+	}
+	rawNorm := normalizePromptText(rawClause)
+	if strings.TrimSpace(rawNorm) == "" {
+		rawNorm = aff
 	}
 	nonExecStripped := stripNonExecutingKOActionMetaSpans(aff, tctx)
 	scopeCleaned := maskKOActionMetaNounPhrases(stripKOScopeSelectHeads(nonExecStripped, tctx))
@@ -4970,16 +4980,12 @@ func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets 
 	if hasUnresolvedProt || detectActionWithContext(cleaned, tctx) != ActionDelete {
 		return nil
 	}
-	hasFIPOrLiteralIP := clauseMentionsFloatingIPOrLiteralIP(clause) || clauseMentionsFloatingIPOrLiteralIP(cleaned)
 	depths := computeDelimiterDepths(cleaned)
 	var topKODelLocs [][]int
 	for _, loc := range reKODelVerb.FindAllStringIndex(cleaned, -1) {
 		if loc[0] < len(depths) && depths[loc[0]] == 0 {
 			topKODelLocs = append(topKODelLocs, loc)
 		}
-	}
-	if hasFIPOrLiteralIP && len(topKODelLocs) == 0 {
-		return nil
 	}
 
 	var out []boundCommandObject
@@ -4997,7 +5003,7 @@ func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets 
 		return false
 	}
 
-	add := func(s, e int, targetRaw, kindRaw string, forceKind string, forceExpKind bool, forceExpWorkload bool, fromKO bool) {
+	add := func(s, e int, targetRaw, kindRaw string, forceKind string, forceExpKind bool, forceExpWorkload bool, ownerKind string, ownerExpKind bool, ownerExpWorkload bool, fromKO bool) {
 		tok := strings.ToLower(strings.TrimSpace(targetRaw))
 		if isDisallowedDeleteTargetToken(tok) {
 			return
@@ -5014,69 +5020,39 @@ func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets 
 			ek = pExp
 			ew = pWork
 		}
-		if !fromKO && (k == KindFloatingIP || isStandaloneIPOrPrefix(tok)) {
+		if !fromKO && k != KindFloatingIP && isStandaloneIPOrPrefix(tok) {
 			blocked = true
 			return
 		}
 		if (k == KindVirtualMachine || k == KindPod || (!ek && !ew)) && isNICLikeToken(tok, tctx) && matchingKindIsOnlyNIC(tok, tctx) {
 			return
 		}
-		key := fmt.Sprintf("%s|%s|%t|%t", tok, k, ek, ew)
+		key := fmt.Sprintf("%s|%s|%t|%t|%s|%t|%t", tok, k, ek, ew, ownerKind, ownerExpKind, ownerExpWorkload)
 		if seen[key] {
 			return
 		}
 		seen[key] = true
 		usedSpans = append(usedSpans, span{start: s, end: e})
 		out = append(out, boundCommandObject{
-			Target:           tok,
-			Kind:             k,
-			ExplicitKind:     ek,
-			ExplicitWorkload: ew,
+			Target:                tok,
+			Kind:                  k,
+			ExplicitKind:          ek,
+			ExplicitWorkload:      ew,
+			OwnerKind:             ownerKind,
+			OwnerExplicitKind:     ownerExpKind,
+			OwnerExplicitWorkload: ownerExpWorkload,
 		})
 	}
 
-	if !hasFIPOrLiteralIP {
-		spanIdx := buildBalancedSpanIndex(cleaned)
-		checkPossessive := func(cursor *enPossessiveCursor, targetStart, targetEnd, matchEnd int) bool {
-			key := spanIdx.scopeKey(matchEnd)
-			found, nextNoPoss := scanENPossessiveAfterMatchWithIndex(cleaned, spanIdx, targetStart, targetEnd, matchEnd, cursor.get(key))
-			if found {
-				return true
-			}
-			cursor.advance(key, nextNoPoss)
-			return false
-		}
-		var noPossKindObj, noPossKindVrb, noPossObjKind, noPossBare enPossessiveCursor
-		for _, m := range reDelENKindObj.FindAllStringSubmatchIndex(cleaned, -1) {
-			if checkPossessive(&noPossKindObj, m[4], m[5], m[1]) {
-				return nil
-			}
-			add(m[0], m[1], cleaned[m[4]:m[5]], cleaned[m[2]:m[3]], "", false, false, false)
-		}
-		for _, m := range reDelENKindVrb.FindAllStringSubmatchIndex(cleaned, -1) {
-			if checkPossessive(&noPossKindVrb, m[4], m[5], m[1]) {
-				return nil
-			}
-			add(m[0], m[1], cleaned[m[4]:m[5]], cleaned[m[2]:m[3]], "", false, false, false)
-		}
-		for _, m := range reDelENObjKind.FindAllStringSubmatchIndex(cleaned, -1) {
-			if checkPossessive(&noPossObjKind, m[2], m[3], m[5]) {
-				return nil
-			}
-			add(m[0], m[1], cleaned[m[2]:m[3]], cleaned[m[4]:m[5]], "", false, false, false)
-		}
-		for _, m := range reDelENBare.FindAllStringSubmatchIndex(cleaned, -1) {
-			if overlaps(m[0], m[1]) {
-				continue
-			}
-			if checkPossessive(&noPossBare, m[2], m[3], m[1]) {
-				return nil
-			}
-			add(m[0], m[1], cleaned[m[2]:m[3]], "", "", false, false, false)
-		}
-		if blocked {
-			return nil
-		}
+	enMatches, enBlocked := scanENBoundDeleteTargetsWithRaw(cleaned, rawNorm, tctx)
+	if enBlocked {
+		return nil
+	}
+	for _, m := range enMatches {
+		add(m.SpanStart, m.SpanEnd, m.Target, "", m.Kind, m.ExplicitKind, m.ExplicitWorkload, m.OwnerKind, m.OwnerExplicitKind, m.OwnerExplicitWorkload, false)
+	}
+	if blocked {
+		return nil
 	}
 
 	isTopLevelKOMatch := func(start, end int) bool {
@@ -5088,19 +5064,19 @@ func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets 
 			if !isTopLevelKOMatch(m[2], m[1]) {
 				continue
 			}
-			add(m[0], m[1], cleaned[m[2]:m[3]], cleaned[m[4]:m[5]], "", false, false, true)
+			add(m[0], m[1], cleaned[m[2]:m[3]], cleaned[m[4]:m[5]], "", false, false, "", false, false, true)
 		}
 		for _, m := range reDelKOKindObj.FindAllStringSubmatchIndex(cleaned, -1) {
 			if !isTopLevelKOMatch(m[2], m[1]) {
 				continue
 			}
-			add(m[0], m[1], cleaned[m[4]:m[5]], cleaned[m[2]:m[3]], "", false, false, true)
+			add(m[0], m[1], cleaned[m[4]:m[5]], cleaned[m[2]:m[3]], "", false, false, "", false, false, true)
 		}
 		for _, m := range reDelKOBare.FindAllStringSubmatchIndex(cleaned, -1) {
 			if !isTopLevelKOMatch(m[2], m[1]) || overlaps(m[0], m[1]) {
 				continue
 			}
-			add(m[0], m[1], cleaned[m[2]:m[3]], "", "", false, false, true)
+			add(m[0], m[1], cleaned[m[2]:m[3]], "", "", false, false, "", false, false, true)
 		}
 
 		if len(out) == 0 {
@@ -5113,24 +5089,64 @@ func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets 
 				if !isTopLevelKOMatch(m[2], m[1]) || isRelTail(m[1]) {
 					continue
 				}
-				add(m[0], m[1], beforeDel[m[4]:m[5]], beforeDel[m[2]:m[3]], "", false, false, true)
+				add(m[0], m[1], beforeDel[m[4]:m[5]], beforeDel[m[2]:m[3]], "", false, false, "", false, false, true)
 			}
 			for _, m := range reKOAccObjKind.FindAllStringSubmatchIndex(beforeDel, -1) {
 				if !isTopLevelKOMatch(m[2], m[1]) || isRelTail(m[1]) {
 					continue
 				}
-				add(m[0], m[1], beforeDel[m[2]:m[3]], beforeDel[m[4]:m[5]], "", false, false, true)
+				add(m[0], m[1], beforeDel[m[2]:m[3]], beforeDel[m[4]:m[5]], "", false, false, "", false, false, true)
 			}
 			for _, m := range reKOAccBare.FindAllStringSubmatchIndex(beforeDel, -1) {
 				if !isTopLevelKOMatch(m[2], m[1]) || overlaps(m[0], m[1]) || isRelTail(m[1]) {
 					continue
 				}
-				add(m[0], m[1], beforeDel[m[2]:m[3]], "", "", false, false, true)
+				add(m[0], m[1], beforeDel[m[2]:m[3]], "", "", false, false, "", false, false, true)
 			}
 		}
 	}
 
 	return out
+}
+
+func floatingIPOwnerMatches(obj boundCommandObject, tctx *TenantContext) bool {
+	if tctx == nil || len(tctx.Workloads) == 0 {
+		return true
+	}
+	if obj.OwnerExplicitKind {
+		wl := findWorkloadContext(tctx, obj.Target)
+		if wl == nil {
+			if _, err := netip.ParseAddr(obj.Target); err == nil {
+				for i := range tctx.Workloads {
+					for _, nic := range tctx.Workloads[i].NICs {
+						if strings.EqualFold(nic.FloatingIP, obj.Target) {
+							if workloadContextKind(&tctx.Workloads[i]) == obj.OwnerKind {
+								return true
+							}
+						}
+					}
+				}
+			}
+			return false
+		}
+		return workloadContextKind(wl) == obj.OwnerKind
+	}
+	if obj.OwnerExplicitWorkload {
+		if findWorkloadContext(tctx, obj.Target) != nil {
+			return true
+		}
+		if _, err := netip.ParseAddr(obj.Target); err == nil {
+			for i := range tctx.Workloads {
+				for _, nic := range tctx.Workloads[i].NICs {
+					if strings.EqualFold(nic.FloatingIP, obj.Target) {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	return true
 }
 
 func matchingKindIsOnlyNIC(tok string, tctx *TenantContext) bool {
@@ -5170,7 +5186,7 @@ func resolveBoundDeleteObject(obj boundCommandObject, tctx *TenantContext) (stri
 				return "", fmt.Errorf("delete volume %q not found in tenant_context", obj.Target)
 			}
 		case KindFloatingIP:
-			if len(tctx.Workloads) > 0 && !floatingIPTargetExists(tctx, obj.Target, obj.Target) {
+			if len(tctx.Workloads) > 0 && (!floatingIPTargetExists(tctx, obj.Target, obj.Target) || !floatingIPOwnerMatches(obj, tctx)) {
 				return "", fmt.Errorf("delete floating_ip %q not found in tenant_context", obj.Target)
 			}
 		}
@@ -5209,7 +5225,13 @@ func resolveBoundDeleteObject(obj boundCommandObject, tctx *TenantContext) (stri
 
 func boundDeleteMatchesCandidate(obj boundCommandObject, candidateKind string, tctx *TenantContext) bool {
 	if obj.ExplicitKind {
-		return obj.Kind == candidateKind
+		if obj.Kind != candidateKind {
+			return false
+		}
+		if candidateKind == KindFloatingIP && !floatingIPOwnerMatches(obj, tctx) {
+			return false
+		}
+		return true
 	}
 	if obj.ExplicitWorkload {
 		if candidateKind != KindVirtualMachine && candidateKind != KindPod {
