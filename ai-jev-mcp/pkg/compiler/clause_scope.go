@@ -1509,6 +1509,18 @@ func isActionWordToken(tok string) bool {
 	}
 }
 
+func isActionNounToken(tok string) bool {
+	switch strings.ToLower(strings.TrimSpace(tok)) {
+	case "deletion", "deletions", "removal", "removals", "destruction", "termination",
+		"purges", "purging", "erasure", "wiping", "changes",
+		"modification", "modifications", "updates", "creation", "creations",
+		"mutation", "mutations", "write", "writes":
+		return true
+	default:
+		return false
+	}
+}
+
 func isContextKnownResourceName(tok string, tctx *TenantContext) bool {
 	if tctx == nil || strings.TrimSpace(tok) == "" {
 		return false
@@ -1530,7 +1542,7 @@ func maskResourceNounTargets(text string, tctx *TenantContext) string {
 		capStart := searchFrom + locs[2]
 		capEnd := searchFrom + locs[3]
 		tok := cur[capStart:capEnd]
-		if !isActionWordToken(tok) || isCompoundIdentifier(tok) || isContextKnownResourceName(tok, tctx) {
+		if (!isActionWordToken(tok) && !isActionNounToken(tok)) || isCompoundIdentifier(tok) || isContextKnownResourceName(tok, tctx) {
 			cur = cur[:capStart] + " " + cur[capEnd:]
 			searchFrom = capStart + 1
 			continue
@@ -1622,7 +1634,7 @@ func hasRawCreateAction(scan string) bool {
 }
 
 func hasDeleteAction(segment string, tctx *TenantContext) bool {
-	return hasRawDeleteAction(actionScanText(segment, tctx))
+	return hasActionableDeleteVerb(segment, tctx)
 }
 
 func hasUpdateAction(segment string, tctx *TenantContext) bool {
@@ -1691,7 +1703,7 @@ func detectAction(lower string) string {
 func detectExplicitKind(clause string, tctx *TenantContext) (string, bool, bool) {
 	scan := actionScanText(reNICKeyword.ReplaceAllString(clause, " nic "), tctx)
 	switch {
-	case containsAnyWholeWord(scan, "fip", "floating-ip") || strings.Contains(scan, "floating ip") || containsAny(scan, "공인ip", "플로팅"):
+	case containsAnyWholeWord(scan, "fip", "floating-ip") || hasENScannerExplicitKindToken(scan, KindFloatingIP) || reFloatingIPMention.MatchString(scan):
 		return KindFloatingIP, true, false
 	case containsAnyWholeWord(scan, "subnet") || containsAny(scan, "서브넷"):
 		return KindSubnet, true, false
@@ -1701,7 +1713,7 @@ func detectExplicitKind(clause string, tctx *TenantContext) (string, bool, bool)
 		return KindVolume, true, false
 	case containsAnyWholeWord(scan, "pod", "container", "function") || containsAny(scan, "파드", "컨테이너"):
 		return KindPod, true, false
-	case containsAnyWholeWord(scan, "vm", "instance") || strings.Contains(scan, "virtual machine") || containsAny(scan, "가상머신", "인스턴스"):
+	case containsAnyWholeWord(scan, "vm", "instance") || hasENScannerExplicitKindToken(scan, KindVirtualMachine) || containsAny(scan, "가상머신", "인스턴스"):
 		return KindVirtualMachine, true, false
 	case containsAnyWholeWord(scan, "workload") || containsAny(scan, "워크로드"):
 		return KindVirtualMachine, false, true
@@ -1807,7 +1819,7 @@ func stripDestinationSubnetPhrases(clause string, tctx *TenantContext, extraSubn
 			locs := reDestEN.FindAllStringSubmatchIndex(cur, -1)
 			for i := len(locs) - 1; i >= 0; i-- {
 				m := locs[i]
-				if len(m) >= 4 && !precededByNICKeyword(cur, m[0]) {
+				if len(m) >= 4 && !precededByNICKeyword(cur, m[0]) && !hasImmediatePossessiveMark(cur, m[2], m[3]) {
 					ref := strings.ToLower(strings.TrimSpace(cur[m[2]:m[3]]))
 					if known[ref] {
 						cur = cur[:m[0]] + " " + cur[m[1]:]
