@@ -1037,8 +1037,6 @@ func TestFoundationFIPPossessiveVerbsB2A1b1a1aClauseScope(t *testing.T) {
 		"Delete VM vm-prod [플로팅 IP만 삭제]",
 		"Delete VM vm-prod (203.0.113.10만 삭제)",
 		"Delete VM vm-prod (only-its-floating-IP)",
-		"Delete floating IP on VM vm-prod",
-		"Delete vm-prod's floating IP",
 		"Delete 203.0.113.10",
 		"Delete VM vm-prod in staging, no VM deletion allowed",
 		"Delete VM vm-prod in production, no production VM deletions allowed",
@@ -1101,7 +1099,7 @@ func TestFoundationFIPPossessiveVerbsB2A1b1a1aClauseScope(t *testing.T) {
 		}
 	}
 
-	gatedExpandedPrompts := []struct {
+	expandedPositivePrompts := []struct {
 		prompt string
 		kind   string
 		target string
@@ -1116,13 +1114,16 @@ func TestFoundationFIPPossessiveVerbsB2A1b1a1aClauseScope(t *testing.T) {
 		{"Delete the pre-existing VM vm-prod", KindVirtualMachine, "vm-prod"},
 		{"Delete the already provisioned VM vm-prod", KindVirtualMachine, "vm-prod"},
 		{"Delete the just created VM vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete floating IP on VM vm-prod", KindFloatingIP, "vm-prod"},
+		{"Delete vm-prod's floating IP", KindFloatingIP, "vm-prod"},
 	}
-	for _, tc := range gatedExpandedPrompts {
-		if bound := extractBoundDeleteTargets(tc.prompt, tctx, nil); len(bound) != 0 {
-			t.Fatalf("%q: expanded EN delete grammar must stay gated (0 bindings), got %+v", tc.prompt, bound)
+	for _, tc := range expandedPositivePrompts {
+		bound := extractBoundDeleteTargets(tc.prompt, tctx, nil)
+		if len(bound) != 1 || bound[0].Kind != tc.kind || bound[0].Target != tc.target {
+			t.Fatalf("%q: expected bound %s %s, got %+v", tc.prompt, tc.kind, tc.target, bound)
 		}
-		if isDeleteTargetConfirmedInPrompt(tc.prompt, tc.kind, tc.target, nil, tctx) {
-			t.Fatalf("%q: expanded EN delete grammar must stay gated in B2-A1b-1a1a", tc.prompt)
+		if !isDeleteTargetConfirmedInPrompt(tc.prompt, tc.kind, tc.target, nil, tctx) {
+			t.Fatalf("%q: expected confirmed %s %s in Phase 3", tc.prompt, tc.kind, tc.target)
 		}
 	}
 
@@ -1175,8 +1176,19 @@ func TestENPossessiveScanLinear(t *testing.T) {
 			t.Fatalf("n=%d: expected long modifier chain with possessive rejected, got %+v", n, bound)
 		}
 		repBare := strings.Repeat("delete vm-a release ", n)
-		if bound := extractBoundDeleteTargets(repBare, nil, nil); len(bound) != 1 || bound[0].Target != "vm-a" {
-			t.Fatalf("n=%d: expected repeated non-possessive match to bind vm-a, got %+v", n, bound)
+		spanIdxBare := buildBalancedSpanIndex(repBare)
+		var curBare enPossessiveCursor
+		const bareSeg = "delete vm-a release "
+		const bareMatchLen = len("delete vm-a")
+		const bareTargetOff = len("delete ")
+		for i := 0; i < n; i++ {
+			base := i * len(bareSeg)
+			key := spanIdxBare.scopeKey(base + bareMatchLen)
+			found, nextNoPoss := scanENPossessiveAfterMatchWithIndex(repBare, spanIdxBare, base+bareTargetOff, base+bareMatchLen, base+bareMatchLen, curBare.get(key))
+			if found {
+				t.Fatalf("n=%d i=%d: unexpected possessive in repeated non-possessive match", n, i)
+			}
+			curBare.advance(key, nextNoPoss)
 		}
 	}
 	longPrepControl := "Delete vm-prod (primary) high availability production database backup replica virtual machine on admin's request"
@@ -1184,9 +1196,20 @@ func TestENPossessiveScanLinear(t *testing.T) {
 		t.Fatalf("%q: expected preposition barrier to preserve vm-prod", longPrepControl)
 	}
 	for _, n := range []int{100, 200, 400, 800, 1600} {
-		nested := strings.Repeat("release vm-a (", n) + strings.Repeat(")", n)
-		if bound := extractBoundDeleteTargets(nested, nil, nil); len(bound) != 1 || bound[0].Target != "vm-a" {
-			t.Fatalf("nested n=%d: expected bound vm-a, got %+v", n, bound)
+		const nestSeg = "release vm-a ("
+		const nestMatchLen = len("release vm-a")
+		const nestTargetOff = len("release ")
+		nested := strings.Repeat(nestSeg, n) + strings.Repeat(")", n)
+		nestIdx := buildBalancedSpanIndex(nested)
+		var nestCur enPossessiveCursor
+		for i := 0; i < n; i++ {
+			base := i * len(nestSeg)
+			key := nestIdx.scopeKey(base + nestMatchLen)
+			found, nextNoPoss := scanENPossessiveAfterMatchWithIndex(nested, nestIdx, base+nestTargetOff, base+nestMatchLen, base+nestMatchLen, nestCur.get(key))
+			if found {
+				t.Fatalf("nested n=%d i=%d: unexpected possessive", n, i)
+			}
+			nestCur.advance(key, nextNoPoss)
 		}
 		nestedPoss := nested + "'s disk"
 		if bound := extractBoundDeleteTargets(nestedPoss, nil, nil); len(bound) != 0 {
@@ -1197,12 +1220,29 @@ func TestENPossessiveScanLinear(t *testing.T) {
 			t.Fatalf("nestedPossNP n=%d: expected zero bound targets, got %+v", n, bound)
 		}
 		nestedReq := nested + " on admin's request"
-		if bound := extractBoundDeleteTargets(nestedReq, nil, nil); len(bound) != 1 || bound[0].Target != "vm-a" {
-			t.Fatalf("nestedReq n=%d: expected bound vm-a, got %+v", n, bound)
+		nestReqIdx := buildBalancedSpanIndex(nestedReq)
+		var nestReqCur enPossessiveCursor
+		for i := 0; i < n; i++ {
+			base := i * len(nestSeg)
+			key := nestReqIdx.scopeKey(base + nestMatchLen)
+			found, nextNoPoss := scanENPossessiveAfterMatchWithIndex(nestedReq, nestReqIdx, base+nestTargetOff, base+nestMatchLen, base+nestMatchLen, nestReqCur.get(key))
+			if found {
+				t.Fatalf("nestedReq n=%d i=%d: unexpected possessive", n, i)
+			}
+			nestReqCur.advance(key, nextNoPoss)
 		}
-		siblings := strings.Repeat("(release vm-a) ", n)
-		if bound := extractBoundDeleteTargets(siblings, nil, nil); len(bound) != 1 || bound[0].Target != "vm-a" {
-			t.Fatalf("siblings n=%d: expected bound vm-a, got %+v", n, bound)
+		const sibSeg = "(release vm-a) "
+		siblings := strings.Repeat(sibSeg, n)
+		sibIdx := buildBalancedSpanIndex(siblings)
+		var sibCur enPossessiveCursor
+		for i := 0; i < n; i++ {
+			base := i*len(sibSeg) + 1
+			key := sibIdx.scopeKey(base + nestMatchLen)
+			found, nextNoPoss := scanENPossessiveAfterMatchWithIndex(siblings, sibIdx, base+nestTargetOff, base+nestMatchLen, base+nestMatchLen, sibCur.get(key))
+			if found {
+				t.Fatalf("siblings n=%d i=%d: unexpected possessive", n, i)
+			}
+			sibCur.advance(key, nextNoPoss)
 		}
 		siblingsPoss := siblings + "server's disk"
 		if bound := extractBoundDeleteTargets(siblingsPoss, nil, nil); len(bound) != 0 {
@@ -1313,11 +1353,15 @@ func TestENPossessiveScanLinear(t *testing.T) {
 }
 
 func BenchmarkENPossessiveScanNested(b *testing.B) {
+	const seg = "release vm-a ("
+	const matchLen = len("release vm-a")
+	const targetOff = len("release ")
 	for _, n := range []int{100, 200, 400, 800, 1600} {
-		nested := strings.Repeat("release vm-a (", n) + strings.Repeat(")", n)
-		matches := reDelENBare.FindAllStringSubmatchIndex(nested, -1)
-		if len(matches) != n {
-			b.Fatalf("n=%d: expected %d matches, got %d", n, n, len(matches))
+		nested := strings.Repeat(seg, n) + strings.Repeat(")", n)
+		matches := make([][4]int, n)
+		for i := 0; i < n; i++ {
+			base := i * len(seg)
+			matches[i] = [4]int{base, base + matchLen, base + targetOff, base + matchLen}
 		}
 		b.Run(fmt.Sprintf("n_%d", n), func(b *testing.B) {
 			b.ReportAllocs()
@@ -1969,6 +2013,355 @@ func BenchmarkSplitByHardSeparatorsRepeated(b *testing.B) {
 			for i := 0; i < b.N; i++ {
 				if parts := splitCommaIfActionClausesWithContext(comma, nil); len(parts) != 1 {
 					b.Fatalf("expected 1 part, got %d", len(parts))
+				}
+			}
+		})
+	}
+}
+
+func TestPhase3ENDeleteAndFIPGrammarClauseScope(t *testing.T) {
+	tctx := testENDeleteGrammarTenantContext()
+
+	blockedNonFIP := []string{
+		"Do not, under any circumstances, delete the newly created VM vm-prod",
+		"Never, ever, delete the newly created VM vm-prod",
+		"Delete the newly created VM vm-prod in staging, no deletion allowed",
+		"Delete the newly created VM vm-prod in production, no deletion allowed",
+		"Delete the newly created VM vm-prod in production, dry run only",
+		"Delete the newly created VM vm-prod, no deletion allowed",
+		"Delete the newly created VM vm-prod, dry run only",
+		"Delete the newly created VM vm-prod in production no deletion allowed",
+		"Delete the newly created VM vm-prod in production dry run only",
+		"Delete the newly created VM vm-prod in staging, pending approval",
+		"Delete the newly created VM vm-prod in production, simulation mode",
+		"Delete the newly created VM vm-prod's floating IP's DNS record",
+		"Delete the newly created vm-prod’s FIP’s DNS record",
+		"Delete the newly created VM vm-prod's volume vol-1",
+		"Delete the newly created vm-prod server's disk",
+	}
+	for _, prompt := range blockedNonFIP {
+		if bound := extractBoundDeleteTargets(prompt, tctx, nil); len(bound) != 0 {
+			t.Fatalf("%q: expected 0 bound targets, got %+v", prompt, bound)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: must not confirm DELETE VM vm-prod", prompt)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindFloatingIP, "vm-prod", map[string]any{"floating_ip": "203.0.113.10", "workload_id": "vm-prod"}, tctx) {
+			t.Fatalf("%q: must not confirm DELETE FLOATING_IP vm-prod", prompt)
+		}
+	}
+
+	compoundExpandedCreate := "Create VM web-01, do not, under any circumstances, delete the newly created VM vm-prod"
+	if clauses := splitClausesWithContext(compoundExpandedCreate, tctx); len(clauses) != 1 || clauses[0] != "Create VM web-01" {
+		t.Fatalf("%q: expected [Create VM web-01], got %#v", compoundExpandedCreate, clauses)
+	}
+	if isDeleteTargetConfirmedInPrompt(compoundExpandedCreate, KindVirtualMachine, "vm-prod", nil, tctx) {
+		t.Fatalf("%q: must not confirm DELETE VM vm-prod", compoundExpandedCreate)
+	}
+
+	positiveNonFIP := []struct {
+		prompt     string
+		kind       string
+		target     string
+		wantPhrase string
+	}{
+		{"Delete the newly created VM vm-prod", KindVirtualMachine, "vm-prod", " the newly created VM vm-prod"},
+		{"Delete the newly created VM named as vm-prod", KindVirtualMachine, "vm-prod", " the newly created VM named as vm-prod"},
+		{"VM delete the newly created named vm-prod", KindVirtualMachine, "vm-prod", "VM delete the newly created named vm-prod"},
+		{"Delete the newly created VM vm-prod (primary database server in availability zone 1)", KindVirtualMachine, "vm-prod", " the newly created VM vm-prod (primary database server in availability zone 1)"},
+		{"Delete the newly created VM vm-prod in staging", KindVirtualMachine, "vm-prod", " the newly created VM vm-prod"},
+		{"Delete the newly created VM vm-prod in production", KindVirtualMachine, "vm-prod", " the newly created VM vm-prod"},
+		{"Delete the newly created VM vm-prod in sub-app", KindVirtualMachine, "vm-prod", " the newly created VM vm-prod"},
+		{"Delete the newly created VM 'k8s-nodes' on admin's request", KindVirtualMachine, "k8s-nodes", " the newly created VM 'k8s-nodes'"},
+		{"Delete vm-prod created yesterday", KindVirtualMachine, "vm-prod", " vm-prod"},
+		{"Delete the newly created subnet sub-app", KindSubnet, "sub-app", " the newly created subnet sub-app"},
+		{"Delete the newly created VPC vpc-main", KindVPC, "vpc-main", " the newly created VPC vpc-main"},
+		{"Delete the newly created volume vol-1", KindVolume, "vol-1", " the newly created volume vol-1"},
+	}
+	for _, tc := range positiveNonFIP {
+		matches, blocked := scanENBoundDeleteTargets(tc.prompt, tctx)
+		if blocked || len(matches) != 1 || matches[0].Kind != tc.kind && (tc.kind != KindVirtualMachine || matches[0].ExplicitKind) || matches[0].Target != tc.target {
+			t.Fatalf("%q: unexpected scan result matches=%+v blocked=%t", tc.prompt, matches, blocked)
+		}
+		gotPhrase := tc.prompt[matches[0].TargetPhraseStart:matches[0].TargetPhraseEnd]
+		if gotPhrase != tc.wantPhrase {
+			t.Fatalf("%q: expected TargetPhrase=%q, got %q", tc.prompt, tc.wantPhrase, gotPhrase)
+		}
+		if !isDeleteTargetConfirmedInPrompt(tc.prompt, tc.kind, tc.target, nil, tctx) {
+			t.Fatalf("%q: expected confirmed DELETE %s %s", tc.prompt, tc.kind, tc.target)
+		}
+		if isDeleteTargetConfirmedInPrompt(tc.prompt, KindFloatingIP, tc.target, nil, tctx) {
+			t.Fatalf("%q: must not confirm DELETE FLOATING_IP", tc.prompt)
+		}
+	}
+
+	for _, tc := range []struct {
+		prompt string
+		target string
+	}{
+		{"Delete the newly created VM vm-prod in staging (keep attached volume vol-1)", "vm-prod"},
+		{"Delete the newly created VM vm-prod in production, do not create a VM named web-02", "vm-prod"},
+		{"Do not, under any circumstances, delete the newly created VM app-01, but delete the newly created VM vm-prod", "vm-prod"},
+	} {
+		if !isDeleteTargetConfirmedInPrompt(tc.prompt, KindVirtualMachine, tc.target, nil, tctx) {
+			t.Fatalf("%q: expected DELETE VM %s confirmed", tc.prompt, tc.target)
+		}
+		if isDeleteTargetConfirmedInPrompt(tc.prompt, KindVolume, "vol-1", nil, tctx) {
+			t.Fatalf("%q: must not confirm DELETE VOLUME vol-1", tc.prompt)
+		}
+		if isDeleteTargetConfirmedInPrompt(tc.prompt, KindVirtualMachine, "app-01", nil, tctx) {
+			t.Fatalf("%q: must not confirm DELETE VM app-01", tc.prompt)
+		}
+	}
+	coordExpanded := "Delete the newly created VM vm-prod in staging, and delete VM app-01"
+	if !isDeleteTargetConfirmedInPrompt(coordExpanded, KindVirtualMachine, "vm-prod", nil, tctx) ||
+		!isDeleteTargetConfirmedInPrompt(coordExpanded, KindVirtualMachine, "app-01", nil, tctx) {
+		t.Fatalf("%q: expected both vm-prod and app-01 confirmed", coordExpanded)
+	}
+
+	fipPreservedParenCounterexamples := []string{
+		"Delete VM vm-prod's floating IP (do not delete via VM vm-prod)",
+		"Delete VM vm-prod's floating IP (keep behind VM vm-prod)",
+		"Delete VM vm-prod's floating IP (do not delete off VM vm-prod)",
+		"Delete floating IP on VM vm-prod (do not delete via VM vm-prod)",
+		"Delete floating IP on VM vm-prod (keep behind VM vm-prod)",
+		"Delete floating IP on VM vm-prod (do not delete off VM vm-prod)",
+		"Delete VM vm-prod's floating IP (do not delete from VM vm-prod)",
+		"Delete floating IP on VM vm-prod (do not delete from VM vm-prod)",
+		"Delete VM vm-prod's floating IP (keep on VM vm-prod)",
+		"Delete floating IP on VM vm-prod (keep on VM vm-prod)",
+		"Delete VM vm-prod's floating IP (keep near VM vm-prod)",
+		"Delete floating IP on VM vm-prod (keep near VM vm-prod)",
+		"Delete VM vm-prod's floating IP (do not delete under VM vm-prod)",
+		"Delete floating IP on VM vm-prod (do not delete under VM vm-prod)",
+		"Delete VM vm-prod's floating IP (keep attached to VM vm-prod)",
+		"Delete floating IP on VM vm-prod (keep attached to VM vm-prod)",
+		"Delete the newly created VM vm-prod's floating  IP (keep the floating IP)",
+		"Delete the newly created floating  IP on VM vm-prod (do not delete it)",
+		"Delete the newly created VM vm-prod's floating\tIP (keep the floating IP)",
+		"Delete the newly created floating \t IP on VM vm-prod (do not delete it)",
+		"Delete VM vm-prod's floating IP (VM vm-prod에서 삭제하지 마세요)",
+		"Delete floating IP on VM vm-prod (VM vm-prod에서 삭제하지 마세요)",
+		"Delete VM vm-prod's floating IP (VM vm-prod에 그대로 유지)",
+		"Delete floating IP on VM vm-prod (VM vm-prod에 그대로 유지)",
+		"Delete VM vm-prod's floating IP (VM vm-prod에서는 삭제하지 마세요)",
+		"Delete floating IP on VM vm-prod (VM vm-prod에는 그대로 유지)",
+		"Delete floating IP on VM vm-prod (VM vm-prod로부터 해제하지 마세요)",
+		"Delete VM vm-prod's floating IP (do not delete the floating IP)",
+		"Delete floating IP on VM vm-prod (do not delete the floating IP)",
+		"Delete VM vm-prod's floating IP (keep the floating IP)",
+		"Delete floating IP on VM vm-prod (keep the floating IP)",
+		"Delete VM vm-prod's floating IP (do not delete it)",
+		"Delete floating IP on VM vm-prod (do not delete it)",
+		"Delete VM vm-prod's floating IP (keep it)",
+		"Delete floating IP on VM vm-prod (keep it)",
+		"Delete VM vm-prod's floating IP (FIP 삭제 금지)",
+		"Delete floating IP on VM vm-prod (FIP 삭제 금지)",
+		"Delete VM vm-prod's floating IP (not on VM vm-prod, do not create a VM)",
+		"Delete floating IP on VM vm-prod (not on VM vm-prod, do not create a VM)",
+	}
+	for _, prompt := range fipPreservedParenCounterexamples {
+		if stripped := stripNegatedParentheticals(prompt, tctx); stripped != strings.TrimSpace(prompt) {
+			t.Fatalf("%q: stripNegatedParentheticals must preserve P0 parenthetical, got %q", prompt, stripped)
+		}
+		if masked := maskVerifiedIndependentProtectiveSpansForFIP(prompt, tctx); masked != prompt {
+			t.Fatalf("%q: maskVerifiedIndependentProtectiveSpansForFIP must preserve ambiguous/dependent span, got %q", prompt, masked)
+		}
+		if bound := extractBoundDeleteTargets(prompt, tctx, nil); len(bound) != 0 {
+			t.Fatalf("%q: expected 0 bound targets, got %+v", prompt, bound)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindFloatingIP, "vm-prod", map[string]any{"floating_ip": "203.0.113.10", "workload_id": "vm-prod"}, tctx) {
+			t.Fatalf("%q: must not confirm DELETE FLOATING_IP vm-prod", prompt)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindFloatingIP, "app-01", map[string]any{"floating_ip": "203.0.113.11", "workload_id": "app-01"}, tctx) {
+			t.Fatalf("%q: must not confirm DELETE FLOATING_IP app-01", prompt)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: must not confirm DELETE VM vm-prod", prompt)
+		}
+	}
+
+	fipOwnershipCounterexamples := []string{
+		"Delete the newly created VM vm-prod (203.0.113.11/32)'s floating IP",
+		"Delete the newly created VM vm-prod (203.0.113.10/32)'s floating IP",
+		"Delete the newly created VM vm-prod (2001:db8::1/128)'s floating IP",
+		"Delete the newly created VM vm-prod (vm-prod/203.0.113.11)'s floating IP",
+		"Delete the newly created Pod vm-prod's floating IP",
+		"Delete the newly created floating IP on Pod vm-prod",
+		"Delete the newly created floating IP on VM vm-prod Pod",
+		"Delete the newly created VM pod-edge's floating IP",
+		"Delete the newly created VM vm-prod's floating IP on VM app-01",
+		"Delete the newly created VM vm-prod's floating IP from VM app-01",
+		"Delete the newly created floating IP 203.0.113.10 from VM app-01",
+		"Delete the newly created VM vm-prod's floating IP (203.0.113.11)",
+		"Delete the newly created floating IP (203.0.113.11) on VM vm-prod",
+		"Delete the newly created floating IP 203.0.113.10 (vm-prod Pod)",
+		"Delete the newly created floating IP 203.0.113.10 (app-01 VM)",
+		"Delete the newly created floating IP 203.0.113.10 (owner: app-01)",
+		"Delete the newly created floating IP (owner: app-01) on VM vm-prod",
+		"Delete the newly created floating IP on VM vm-prod (owner: app-01)",
+		"Delete the newly created VM vm-prod's floating IP (owner: app-01)",
+		"Delete the newly created floating IP 203.0.113.10 which is owned by VM app-01",
+		"Delete the newly created floating IP 203.0.113.10 that VM app-01 owns",
+		"Delete the newly created floating IP 203.0.113.10 that is owned by Pod vm-prod",
+		"Delete the newly created floating IP 203.0.113.10 (not owned by VM vm-prod)",
+		"Delete the newly created floating IP 203.0.113.10 (not on VM vm-prod)",
+		"Delete the newly created floating IP 203.0.113.10 which is not currently owned by VM vm-prod",
+		"Delete the newly created floating IP 203.0.113.10 that VM vm-prod does not have",
+		"Delete the newly created floating IP 203.0.113.10 which is no longer owned by VM vm-prod",
+		"Delete the newly created floating IP 203.0.113.10 which is not owned by VM vm-prod",
+		"Delete the newly created floating IP 203.0.113.10 that VM vm-prod doesn't own",
+		"Delete the newly created floating IP 203.0.113.10 which was owned by VM vm-prod",
+		"Delete the newly created floating IP 203.0.113.10 which might belong to VM vm-prod",
+		"Delete the newly created VM vm-prod's floating IP (not owned by VM vm-prod)",
+		"Delete the newly created VM vm-prod's floating IP (not on VM vm-prod)",
+		"Delete the newly created floating IP on VM vm-prod (not owned by VM vm-prod)",
+		"Delete the newly created floating IP on VM vm-prod (not on VM vm-prod)",
+		"Delete the newly created VM vm-prod's floating IP other than VM vm-prod",
+		"Delete the newly created VM vm-prod's floating IP on VM app-01's nic",
+		"Delete the newly created VM vm-prod's floating IP in sub-db",
+		"Delete the newly created floating IP 203.0.113.10 other than VM vm-prod",
+		"Delete the newly created floating IP 203.0.113.10 on VM app-01's nic",
+	}
+	for _, prompt := range fipOwnershipCounterexamples {
+		if matches, blocked := scanENBoundDeleteTargets(prompt, tctx); !blocked || len(matches) != 0 {
+			t.Fatalf("%q: expected raw scan blocked, got matches=%+v blocked=%t", prompt, matches, blocked)
+		}
+		if matches, blocked := scanENBoundDeleteTargetsWithRaw(stripReferenceWorkloadPhrases(prompt), prompt, tctx); !blocked || len(matches) != 0 {
+			t.Fatalf("%q: expected raw+cleaned scan blocked, got matches=%+v blocked=%t", prompt, matches, blocked)
+		}
+		if bound := extractBoundDeleteTargets(prompt, tctx, nil); len(bound) != 0 {
+			t.Fatalf("%q: expected 0 bound targets, got %+v", prompt, bound)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindFloatingIP, "vm-prod", map[string]any{"floating_ip": "203.0.113.10", "workload_id": "vm-prod"}, tctx) {
+			t.Fatalf("%q: must not confirm DELETE FLOATING_IP vm-prod", prompt)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindFloatingIP, "app-01", map[string]any{"floating_ip": "203.0.113.11", "workload_id": "app-01"}, tctx) {
+			t.Fatalf("%q: must not confirm DELETE FLOATING_IP app-01", prompt)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: must not confirm DELETE VM vm-prod", prompt)
+		}
+	}
+
+	positiveFIP := []struct {
+		prompt string
+		owner  string
+		ip     string
+		wrong  string
+		wIP    string
+	}{
+		{"Delete the newly created VM vm-prod's floating IP", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created vm-prod's FIP", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created vm-prod’s FIP", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created VM named as vm-prod's floating IP", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created VM vm-prod(primary)'s floating IP", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created VM vm-prod (primary database server in availability zone 1)'s floating IP", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP on the newly created VM named vm-prod", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP on VM vm-prod VM", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created VM vm-prod's floating IP on admin's request", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created Pod pod-edge's floating IP", "pod-edge", "203.0.113.13", "app-01", "203.0.113.11"},
+		{"Delete the newly created VM k8s-nodes' floating IP", "k8s-nodes", "203.0.113.12", "app-01", "203.0.113.11"},
+		{"Delete the newly created VM vm-prod's floating  IP (do not create a VM named web-02)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating\tIP on VM vm-prod (do not create a VM named web-02)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created VM vm-prod's floating IP (VM web-02 생성 금지)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP on VM vm-prod (볼륨 vol-1은 유지)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP on VM vm-prod (keep vol-1)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP 203.0.113.10.", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP 203.0.113.10 from VM vm-prod", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created VM vm-prod's floating IP (203.0.113.10)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP (203.0.113.10) on VM vm-prod", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP 203.0.113.10 (vm-prod VM)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP 203.0.113.10 (owner: vm-prod)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP 203.0.113.10 (owner: VM vm-prod)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP (owner: vm-prod) on VM vm-prod", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP on VM vm-prod (owner: vm-prod)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created VM vm-prod's floating IP (owner: vm-prod)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP 203.0.113.10 which is owned by VM vm-prod", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP 203.0.113.10 which is currently owned by VM vm-prod", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP 203.0.113.10 that VM vm-prod owns", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP 203.0.113.10 which belongs to VM vm-prod", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP 203.0.113.10 (owner: vm-prod) (do not create a VM named web-02).", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+	}
+	for _, tc := range positiveFIP {
+		if !isDeleteTargetConfirmedInPrompt(tc.prompt, KindFloatingIP, tc.owner, map[string]any{"floating_ip": tc.ip, "workload_id": tc.owner}, tctx) {
+			t.Fatalf("%q: expected DELETE FLOATING_IP %s confirmed", tc.prompt, tc.owner)
+		}
+		if !isDeleteTargetConfirmedInPrompt(tc.prompt, KindFloatingIP, tc.owner, nil, tctx) {
+			t.Fatalf("%q: expected DELETE FLOATING_IP %s confirmed without raw spec", tc.prompt, tc.owner)
+		}
+		if isDeleteTargetConfirmedInPrompt(tc.prompt, KindFloatingIP, tc.wrong, map[string]any{"floating_ip": tc.wIP, "workload_id": tc.wrong}, tctx) {
+			t.Fatalf("%q: must not confirm DELETE FLOATING_IP %s", tc.prompt, tc.wrong)
+		}
+		if isDeleteTargetConfirmedInPrompt(tc.prompt, KindVirtualMachine, tc.owner, nil, tctx) {
+			t.Fatalf("%q: must not confirm DELETE VM %s", tc.prompt, tc.owner)
+		}
+		if isDeleteTargetConfirmedInPrompt(tc.prompt, KindPod, tc.owner, nil, tctx) {
+			t.Fatalf("%q: must not confirm DELETE POD %s", tc.prompt, tc.owner)
+		}
+	}
+
+	fipPhraseCases := []struct {
+		prompt     string
+		wantPhrase string
+	}{
+		{"Delete the newly created VM vm-prod's floating IP", " the newly created VM vm-prod's floating IP"},
+		{"Delete the newly created floating IP on the newly created VM vm-prod", " the newly created floating IP on the newly created VM vm-prod"},
+		{"Delete the newly created floating IP 203.0.113.10.", " the newly created floating IP 203.0.113.10"},
+	}
+	for _, tc := range fipPhraseCases {
+		matches, blocked := scanENBoundDeleteTargets(tc.prompt, tctx)
+		if blocked || len(matches) != 1 || matches[0].Kind != KindFloatingIP {
+			t.Fatalf("%q: expected 1 FIP match, got matches=%+v blocked=%t", tc.prompt, matches, blocked)
+		}
+		gotPhrase := tc.prompt[matches[0].TargetPhraseStart:matches[0].TargetPhraseEnd]
+		if gotPhrase != tc.wantPhrase {
+			t.Fatalf("%q: expected TargetPhrase=%q, got %q", tc.prompt, tc.wantPhrase, gotPhrase)
+		}
+	}
+}
+
+func TestScanENBoundDeleteTargetsRepeatedAdjunctsLinear(t *testing.T) {
+	tctx := testENDeleteGrammarTenantContext()
+	for _, reps := range []int{500, 1000, 2000, 4000} {
+		vmPrompt := "Delete vm-prod " + strings.Repeat("now ", reps)
+		matches, blocked := scanENBoundDeleteTargets(vmPrompt, tctx)
+		if blocked || len(matches) != 1 || matches[0].Target != "vm-prod" {
+			t.Fatalf("reps=%d vmPrompt: expected vm-prod match, got matches=%+v blocked=%t", reps, matches, blocked)
+		}
+		expandedPrompt := "Delete the newly created VM vm-prod in staging " + strings.Repeat("now ", reps)
+		expMatches, expBlocked := scanENBoundDeleteTargets(expandedPrompt, tctx)
+		if expBlocked || len(expMatches) != 1 || expMatches[0].Target != "vm-prod" || expMatches[0].Kind != KindVirtualMachine {
+			t.Fatalf("reps=%d expandedPrompt: expected VM vm-prod match, got matches=%+v blocked=%t", reps, expMatches, expBlocked)
+		}
+		fipPrompt := "Delete VM vm-prod's floating IP " + strings.Repeat("now ", reps)
+		fipMatches, fipBlocked := scanENBoundDeleteTargets(fipPrompt, tctx)
+		if fipBlocked || len(fipMatches) != 1 || fipMatches[0].Target != "vm-prod" || fipMatches[0].Kind != KindFloatingIP {
+			t.Fatalf("reps=%d fipPrompt: expected FIP vm-prod match, got matches=%+v blocked=%t", reps, fipMatches, fipBlocked)
+		}
+	}
+}
+
+func BenchmarkScanENBoundDeleteTargetsRepeatedAdjuncts(b *testing.B) {
+	tctx := testENDeleteGrammarTenantContext()
+	for _, reps := range []int{500, 1000, 2000, 4000} {
+		vmPrompt := "Delete the newly created VM vm-prod in staging " + strings.Repeat("now ", reps)
+		b.Run(fmt.Sprintf("vm/reps_%d", reps), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				matches, blocked := scanENBoundDeleteTargets(vmPrompt, tctx)
+				if blocked || len(matches) != 1 {
+					b.Fatalf("expected 1 VM match, got %d blocked=%t", len(matches), blocked)
+				}
+			}
+		})
+		fipPrompt := "Delete VM vm-prod's floating IP " + strings.Repeat("now ", reps)
+		b.Run(fmt.Sprintf("fip/reps_%d", reps), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				matches, blocked := scanENBoundDeleteTargets(fipPrompt, tctx)
+				if blocked || len(matches) != 1 {
+					b.Fatalf("expected 1 FIP match, got %d blocked=%t", len(matches), blocked)
 				}
 			}
 		})

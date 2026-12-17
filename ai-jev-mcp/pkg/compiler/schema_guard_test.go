@@ -3993,8 +3993,6 @@ func TestValidateDecisionOutputFoundationB2A1b1a1a(t *testing.T) {
 		"Delete VM vm-prod [플로팅 IP만 삭제]",
 		"Delete VM vm-prod (203.0.113.10만 삭제)",
 		"Delete VM vm-prod (only-its-floating-IP)",
-		"Delete floating IP on VM vm-prod",
-		"Delete vm-prod's floating IP",
 		"Delete 203.0.113.10",
 		"Delete VM vm-prod in staging, no VM deletion allowed",
 		"Delete VM vm-prod in production, no production VM deletions allowed",
@@ -4005,13 +4003,6 @@ func TestValidateDecisionOutputFoundationB2A1b1a1a(t *testing.T) {
 		"Delete VM vm-prod in production, dry run only",
 		"Delete VM vm-prod in production, simulation mode",
 		"Delete VM vm-prod, deletion of VMs is not allowed",
-		"Delete the newly created VM vm-prod",
-		"Delete the newly-created VM vm-prod",
-		"Delete the recently deployed VM vm-prod",
-		"Delete the previously created VM vm-prod",
-		"Delete the pre-existing VM vm-prod",
-		"Delete the already provisioned VM vm-prod",
-		"Delete the just created VM vm-prod",
 		"Delete VM vm-prod at 203.0.113.10:443",
 		"Delete VM vm-prod (only 203.0.113.10:443)",
 		"Delete VM vm-prod only floating\u00a0IP",
@@ -4080,21 +4071,33 @@ func TestValidateDecisionOutputFoundationB2A1b1a1a(t *testing.T) {
 		}
 	}
 
-	gatedKindControls := []struct {
+	expandedKindControls := []struct {
 		prompt string
 		kind   string
 		target string
 	}{
+		{"Delete the newly created VM vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly-created VM vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete the recently deployed VM vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete the previously created VM vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete the pre-existing VM vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete the already provisioned VM vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete the just created VM vm-prod", KindVirtualMachine, "vm-prod"},
 		{"Delete the newly created subnet sub-app", KindSubnet, "sub-app"},
 		{"Delete the newly created VPC vpc-main", KindVPC, "vpc-main"},
 		{"Delete the newly created volume vol-1", KindVolume, "vol-1"},
+		{"Delete floating IP on VM vm-prod", KindFloatingIP, "vm-prod"},
+		{"Delete vm-prod's floating IP", KindFloatingIP, "vm-prod"},
 	}
-	for _, tc := range gatedKindControls {
+	for _, tc := range expandedKindControls {
 		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
-		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
-			{OperationID: "op-del-gated", Action: ActionDelete, Kind: tc.kind, TargetName: tc.target},
-		}); err == nil {
-			t.Fatalf("%q: expanded EN delete grammar must stay gated for %s %s in B2-A1b-1a1a", tc.prompt, tc.kind, tc.target)
+		op := TransactionOperation{OperationID: "op-del-exp", Action: ActionDelete, Kind: tc.kind, TargetName: tc.target}
+		if tc.kind == KindFloatingIP {
+			op.Spec = map[string]any{"floating_ip": "203.0.113.10", "workload_id": "vm-prod"}
+		}
+		validated, err := ValidateDecisionOutput(input, []TransactionOperation{op})
+		if err != nil || len(validated) != 1 || validated[0].Kind != tc.kind || validated[0].TargetName != tc.target {
+			t.Fatalf("%q: expected %s %s validated in Phase 3, got %+v err=%v", tc.prompt, tc.kind, tc.target, validated, err)
 		}
 	}
 
@@ -4354,6 +4357,223 @@ func TestValidateDecisionOutputClauseProtectionAndLinearSplitterP2(t *testing.T)
 		})
 		if err != nil || len(validated) != 2 {
 			t.Fatalf("%q: expected both vm-prod and app-01 validated, got %+v err=%v", multiPrompt, validated, err)
+		}
+	}
+}
+
+func TestValidateDecisionOutputPhase3ENDeleteAndFIPGrammar(t *testing.T) {
+	tctx := testENDeleteGrammarTenantContext()
+
+	rejectAllPrompts := []string{
+		"Do not, under any circumstances, delete the newly created VM vm-prod",
+		"Never, ever, delete the newly created VM vm-prod",
+		"Delete the newly created VM vm-prod in staging, no deletion allowed",
+		"Delete the newly created VM vm-prod in production, no deletion allowed",
+		"Delete the newly created VM vm-prod in production, dry run only",
+		"Delete the newly created VM vm-prod, no deletion allowed",
+		"Delete the newly created VM vm-prod, dry run only",
+		"Delete the newly created VM vm-prod in production no deletion allowed",
+		"Delete the newly created VM vm-prod in production dry run only",
+		"Delete the newly created VM vm-prod in staging, pending approval",
+		"Delete the newly created VM vm-prod in production, simulation mode",
+		"Delete the newly created VM vm-prod's floating IP's DNS record",
+		"Delete the newly created vm-prod’s FIP’s DNS record",
+		"Delete the newly created VM vm-prod's volume vol-1",
+		"Delete the newly created vm-prod server's disk",
+		"Delete VM vm-prod's floating IP (do not delete via VM vm-prod)",
+		"Delete VM vm-prod's floating IP (keep behind VM vm-prod)",
+		"Delete VM vm-prod's floating IP (do not delete off VM vm-prod)",
+		"Delete floating IP on VM vm-prod (do not delete via VM vm-prod)",
+		"Delete floating IP on VM vm-prod (keep behind VM vm-prod)",
+		"Delete floating IP on VM vm-prod (do not delete off VM vm-prod)",
+		"Delete VM vm-prod's floating IP (do not delete from VM vm-prod)",
+		"Delete floating IP on VM vm-prod (do not delete from VM vm-prod)",
+		"Delete VM vm-prod's floating IP (keep on VM vm-prod)",
+		"Delete floating IP on VM vm-prod (keep on VM vm-prod)",
+		"Delete VM vm-prod's floating IP (keep near VM vm-prod)",
+		"Delete floating IP on VM vm-prod (keep near VM vm-prod)",
+		"Delete VM vm-prod's floating IP (do not delete under VM vm-prod)",
+		"Delete floating IP on VM vm-prod (do not delete under VM vm-prod)",
+		"Delete VM vm-prod's floating IP (keep attached to VM vm-prod)",
+		"Delete floating IP on VM vm-prod (keep attached to VM vm-prod)",
+		"Delete the newly created VM vm-prod's floating  IP (keep the floating IP)",
+		"Delete the newly created floating  IP on VM vm-prod (do not delete it)",
+		"Delete the newly created VM vm-prod's floating\tIP (keep the floating IP)",
+		"Delete the newly created floating \t IP on VM vm-prod (do not delete it)",
+		"Delete VM vm-prod's floating IP (VM vm-prod에서 삭제하지 마세요)",
+		"Delete floating IP on VM vm-prod (VM vm-prod에서 삭제하지 마세요)",
+		"Delete VM vm-prod's floating IP (VM vm-prod에 그대로 유지)",
+		"Delete floating IP on VM vm-prod (VM vm-prod에 그대로 유지)",
+		"Delete VM vm-prod's floating IP (VM vm-prod에서는 삭제하지 마세요)",
+		"Delete floating IP on VM vm-prod (VM vm-prod에는 그대로 유지)",
+		"Delete floating IP on VM vm-prod (VM vm-prod로부터 해제하지 마세요)",
+		"Delete VM vm-prod's floating IP (do not delete the floating IP)",
+		"Delete floating IP on VM vm-prod (do not delete the floating IP)",
+		"Delete VM vm-prod's floating IP (keep the floating IP)",
+		"Delete floating IP on VM vm-prod (keep the floating IP)",
+		"Delete VM vm-prod's floating IP (do not delete it)",
+		"Delete floating IP on VM vm-prod (do not delete it)",
+		"Delete VM vm-prod's floating IP (keep it)",
+		"Delete floating IP on VM vm-prod (keep it)",
+		"Delete VM vm-prod's floating IP (FIP 삭제 금지)",
+		"Delete floating IP on VM vm-prod (FIP 삭제 금지)",
+		"Delete VM vm-prod's floating IP (not on VM vm-prod, do not create a VM)",
+		"Delete floating IP on VM vm-prod (not on VM vm-prod, do not create a VM)",
+		"Delete the newly created VM vm-prod (203.0.113.11/32)'s floating IP",
+		"Delete the newly created VM vm-prod (203.0.113.10/32)'s floating IP",
+		"Delete the newly created VM vm-prod (2001:db8::1/128)'s floating IP",
+		"Delete the newly created VM vm-prod (vm-prod/203.0.113.11)'s floating IP",
+		"Delete the newly created Pod vm-prod's floating IP",
+		"Delete the newly created floating IP on Pod vm-prod",
+		"Delete the newly created floating IP on VM vm-prod Pod",
+		"Delete the newly created VM pod-edge's floating IP",
+		"Delete the newly created VM vm-prod's floating IP on VM app-01",
+		"Delete the newly created VM vm-prod's floating IP from VM app-01",
+		"Delete the newly created floating IP 203.0.113.10 from VM app-01",
+		"Delete the newly created VM vm-prod's floating IP (203.0.113.11)",
+		"Delete the newly created floating IP (203.0.113.11) on VM vm-prod",
+		"Delete the newly created floating IP 203.0.113.10 (vm-prod Pod)",
+		"Delete the newly created floating IP 203.0.113.10 (app-01 VM)",
+		"Delete the newly created floating IP 203.0.113.10 (owner: app-01)",
+		"Delete the newly created floating IP (owner: app-01) on VM vm-prod",
+		"Delete the newly created floating IP on VM vm-prod (owner: app-01)",
+		"Delete the newly created VM vm-prod's floating IP (owner: app-01)",
+		"Delete the newly created floating IP 203.0.113.10 which is owned by VM app-01",
+		"Delete the newly created floating IP 203.0.113.10 that VM app-01 owns",
+		"Delete the newly created floating IP 203.0.113.10 that is owned by Pod vm-prod",
+		"Delete the newly created floating IP 203.0.113.10 (not owned by VM vm-prod)",
+		"Delete the newly created floating IP 203.0.113.10 (not on VM vm-prod)",
+		"Delete the newly created floating IP 203.0.113.10 which is not currently owned by VM vm-prod",
+		"Delete the newly created floating IP 203.0.113.10 that VM vm-prod does not have",
+		"Delete the newly created floating IP 203.0.113.10 which is no longer owned by VM vm-prod",
+		"Delete the newly created floating IP 203.0.113.10 which is not owned by VM vm-prod",
+		"Delete the newly created floating IP 203.0.113.10 that VM vm-prod doesn't own",
+		"Delete the newly created floating IP 203.0.113.10 which was owned by VM vm-prod",
+		"Delete the newly created floating IP 203.0.113.10 which might belong to VM vm-prod",
+		"Delete the newly created VM vm-prod's floating IP (not owned by VM vm-prod)",
+		"Delete the newly created VM vm-prod's floating IP (not on VM vm-prod)",
+		"Delete the newly created floating IP on VM vm-prod (not owned by VM vm-prod)",
+		"Delete the newly created floating IP on VM vm-prod (not on VM vm-prod)",
+		"Delete the newly created VM vm-prod's floating IP other than VM vm-prod",
+		"Delete the newly created VM vm-prod's floating IP on VM app-01's nic",
+		"Delete the newly created VM vm-prod's floating IP in sub-db",
+		"Delete the newly created floating IP 203.0.113.10 other than VM vm-prod",
+		"Delete the newly created floating IP 203.0.113.10 on VM app-01's nic",
+	}
+	for _, prompt := range rejectAllPrompts {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-del-vm", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE VM vm-prod", prompt)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-del-fip-prod", Action: ActionDelete, Kind: KindFloatingIP, TargetName: "vm-prod", Spec: map[string]any{"floating_ip": "203.0.113.10", "workload_id": "vm-prod"}},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE FLOATING_IP vm-prod", prompt)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-del-fip-app", Action: ActionDelete, Kind: KindFloatingIP, TargetName: "app-01", Spec: map[string]any{"floating_ip": "203.0.113.11", "workload_id": "app-01"}},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE FLOATING_IP app-01", prompt)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-del-vol", Action: ActionDelete, Kind: KindVolume, TargetName: "vol-1"},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE VOLUME vol-1", prompt)
+		}
+	}
+
+	positiveFIP := []struct {
+		prompt string
+		owner  string
+		ip     string
+		wrong  string
+		wIP    string
+	}{
+		{"Delete the newly created VM vm-prod's floating IP", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created vm-prod's FIP", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created vm-prod’s FIP", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created VM named as vm-prod's floating IP", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created VM vm-prod(primary)'s floating IP", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created VM vm-prod (primary database server in availability zone 1)'s floating IP", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP on the newly created VM named vm-prod", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP on VM vm-prod VM", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created VM vm-prod's floating IP on admin's request", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created Pod pod-edge's floating IP", "pod-edge", "203.0.113.13", "app-01", "203.0.113.11"},
+		{"Delete the newly created VM k8s-nodes' floating IP", "k8s-nodes", "203.0.113.12", "app-01", "203.0.113.11"},
+		{"Delete the newly created VM vm-prod's floating  IP (do not create a VM named web-02)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating\tIP on VM vm-prod (do not create a VM named web-02)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created VM vm-prod's floating IP (VM web-02 생성 금지)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP on VM vm-prod (볼륨 vol-1은 유지)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP on VM vm-prod (keep vol-1)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP 203.0.113.10.", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP 203.0.113.10 from VM vm-prod", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created VM vm-prod's floating IP (203.0.113.10)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP (203.0.113.10) on VM vm-prod", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP 203.0.113.10 (vm-prod VM)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP 203.0.113.10 (owner: vm-prod)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP 203.0.113.10 (owner: VM vm-prod)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP (owner: vm-prod) on VM vm-prod", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP on VM vm-prod (owner: vm-prod)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created VM vm-prod's floating IP (owner: vm-prod)", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP 203.0.113.10 which is owned by VM vm-prod", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP 203.0.113.10 which is currently owned by VM vm-prod", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP 203.0.113.10 that VM vm-prod owns", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP 203.0.113.10 which belongs to VM vm-prod", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+		{"Delete the newly created floating IP 203.0.113.10 (owner: vm-prod) (do not create a VM named web-02).", "vm-prod", "203.0.113.10", "app-01", "203.0.113.11"},
+	}
+	for _, tc := range positiveFIP {
+		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
+		validated, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-ok-fip", Action: ActionDelete, Kind: KindFloatingIP, TargetName: tc.owner, Spec: map[string]any{"floating_ip": tc.ip, "workload_id": tc.owner}},
+		})
+		if err != nil || len(validated) != 1 || validated[0].Kind != KindFloatingIP || validated[0].TargetName != tc.owner {
+			t.Fatalf("%q: expected DELETE FLOATING_IP %s validated, got %+v err=%v", tc.prompt, tc.owner, validated, err)
+		}
+		if _, errWrongOwner := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-bad-owner", Action: ActionDelete, Kind: KindFloatingIP, TargetName: tc.wrong, Spec: map[string]any{"floating_ip": tc.wIP, "workload_id": tc.wrong}},
+		}); errWrongOwner == nil {
+			t.Fatalf("%q: expected wrong owner %s rejected", tc.prompt, tc.wrong)
+		}
+		if _, errWrongKind := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-bad-vm", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: tc.owner},
+		}); errWrongKind == nil {
+			t.Fatalf("%q: expected DELETE VM %s rejected", tc.prompt, tc.owner)
+		}
+	}
+
+	positiveNonFIP := []struct {
+		prompt string
+		kind   string
+		target string
+	}{
+		{"Delete the newly created VM vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM named as vm-prod", KindVirtualMachine, "vm-prod"},
+		{"VM delete the newly created named vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM vm-prod (primary database server in availability zone 1)", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM vm-prod in staging", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM vm-prod in production", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM vm-prod in sub-app", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM 'k8s-nodes' on admin's request", KindVirtualMachine, "k8s-nodes"},
+		{"Delete vm-prod created yesterday", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created subnet sub-app", KindSubnet, "sub-app"},
+		{"Delete the newly created VPC vpc-main", KindVPC, "vpc-main"},
+		{"Delete the newly created volume vol-1", KindVolume, "vol-1"},
+		{"Delete the newly created VM vm-prod in staging (keep attached volume vol-1)", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM vm-prod in production, do not create a VM named web-02", KindVirtualMachine, "vm-prod"},
+		{"Do not, under any circumstances, delete the newly created VM app-01, but delete the newly created VM vm-prod", KindVirtualMachine, "vm-prod"},
+	}
+	for _, tc := range positiveNonFIP {
+		validated, err := ValidateDecisionOutput(CompileInput{
+			Prompt:        tc.prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, []TransactionOperation{
+			{OperationID: "op-ok", Action: ActionDelete, Kind: tc.kind, TargetName: tc.target},
+		})
+		if err != nil || len(validated) != 1 || validated[0].Kind != tc.kind || validated[0].TargetName != tc.target {
+			t.Fatalf("%q: expected DELETE %s %s validated, got %+v err=%v", tc.prompt, tc.kind, tc.target, validated, err)
 		}
 	}
 }

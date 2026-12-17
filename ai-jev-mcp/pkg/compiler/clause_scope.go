@@ -1690,11 +1690,16 @@ func splitCommaIfActionClauses(segment string) []string {
 	return splitCommaIfActionClausesWithContext(segment, nil)
 }
 
-func splitClausesWithContext(prompt string, tctx *TenantContext) []string {
+type clausePair struct {
+	Raw         string
+	Affirmative string
+}
+
+func splitClausePairsWithContext(prompt string, tctx *TenantContext) []clausePair {
 	normalized := normalizePromptText(prompt)
 	src := stripNegatedParentheticals(normalized, tctx)
 	blocks := joinListAndScopedLines(src, tctx)
-	var out []string
+	var out []clausePair
 	sawProtective := false
 	for _, block := range blocks {
 		for _, p := range splitHardClauses(block, tctx) {
@@ -1709,12 +1714,22 @@ func splitClausesWithContext(prompt string, tctx *TenantContext) []string {
 					sawProtective = true
 					continue
 				}
-				out = append(out, aff)
+				out = append(out, clausePair{Raw: trimmed, Affirmative: aff})
 			}
 		}
 	}
 	if len(out) == 0 && !sawProtective && strings.TrimSpace(prompt) != "" {
-		return []string{strings.TrimSpace(normalized)}
+		t := strings.TrimSpace(normalized)
+		return []clausePair{{Raw: t, Affirmative: t}}
+	}
+	return out
+}
+
+func splitClausesWithContext(prompt string, tctx *TenantContext) []string {
+	pairs := splitClausePairsWithContext(prompt, tctx)
+	out := make([]string, len(pairs))
+	for i, p := range pairs {
+		out[i] = p.Affirmative
 	}
 	return out
 }
@@ -2380,8 +2395,8 @@ func confirmedUpdateTargetsInClause(clause string, tctx *TenantContext, extraSub
 	return nil
 }
 
-func confirmedDeleteTargetsInClause(clause, kind string, tctx *TenantContext, extraSubnets []string) []string {
-	bound := extractBoundDeleteTargets(clause, tctx, extraSubnets)
+func confirmedDeleteTargetsInClauseWithRaw(rawClause, affClause, kind string, tctx *TenantContext, extraSubnets []string) []string {
+	bound := extractBoundDeleteTargetsWithRaw(rawClause, affClause, tctx, extraSubnets)
 	if len(bound) != 1 {
 		return nil
 	}
@@ -2389,7 +2404,19 @@ func confirmedDeleteTargetsInClause(clause, kind string, tctx *TenantContext, ex
 	if kind != "" && !boundDeleteMatchesCandidate(obj, kind, tctx) {
 		return nil
 	}
-	return []string{obj.Target}
+	effectiveKind := kind
+	if effectiveKind == "" {
+		effectiveKind = obj.Kind
+	}
+	out := []string{obj.Target}
+	if resolved := resolveDeleteTargetName(obj, effectiveKind, tctx); resolved != "" && resolved != obj.Target {
+		out = append(out, resolved)
+	}
+	return out
+}
+
+func confirmedDeleteTargetsInClause(clause, kind string, tctx *TenantContext, extraSubnets []string) []string {
+	return confirmedDeleteTargetsInClauseWithRaw(clause, clause, kind, tctx, extraSubnets)
 }
 
 func isDeleteTargetConfirmedInPrompt(prompt, kind, target string, raw map[string]any, tctx *TenantContext, extraSubnets ...string) bool {
@@ -2424,10 +2451,18 @@ func isDeleteTargetConfirmedInPrompt(prompt, kind, target string, raw map[string
 				addMatcher(vol.ID)
 			}
 		case KindFloatingIP:
-			if wl := findWorkloadContext(tctx, readString(raw["workload_id"])); wl != nil {
+			addWL := func(wl *WorkloadContext) {
+				if wl == nil {
+					return
+				}
 				addMatcher(wl.Name)
 				addMatcher(wl.ID)
+				for _, nic := range wl.NICs {
+					addMatcher(nic.FloatingIP)
+				}
 			}
+			addWL(findWorkloadContext(tctx, target))
+			addWL(findWorkloadContext(tctx, readString(raw["workload_id"])))
 			addMatcher(readString(raw["floating_ip"]))
 			addMatcher(readString(raw["workload_id"]))
 		}
@@ -2448,8 +2483,8 @@ func isDeleteTargetConfirmedInPrompt(prompt, kind, target string, raw map[string
 	if isDeleteTargetExplicitlyProhibited(prompt, kind, matchers, tctx) {
 		return false
 	}
-	for _, c := range splitClausesWithContext(prompt, tctx) {
-		for _, dt := range confirmedDeleteTargetsInClause(c, kind, tctx, extraSubnets) {
+	for _, pair := range splitClausePairsWithContext(prompt, tctx) {
+		for _, dt := range confirmedDeleteTargetsInClauseWithRaw(pair.Raw, pair.Affirmative, kind, tctx, extraSubnets) {
 			if matcherSet[dt] {
 				return true
 			}
