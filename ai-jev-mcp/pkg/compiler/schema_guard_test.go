@@ -4045,6 +4045,12 @@ func TestValidateDecisionOutputFoundationB2A1b1a1a(t *testing.T) {
 		`Delete VM vm-prod ("primary)" server's disk`,
 		`Delete VM vm-prod (primary) "a 'b" ' server's disk`,
 		"((Delete VM vm-prod))'s disk",
+		`"(Delete VM vm-prod" server's disk)`,
+		`("Delete VM vm-prod) server's disk"`,
+		`"'Delete VM vm-prod" server's disk'`,
+		"((Delete VM vm-prod nodes))' disk",
+		"(Delete VM vm-prod nodes) ' disk",
+		"Delete VM vm-prod ((nodes))' disk 'ok'",
 	}
 	for _, prompt := range rejectAllPrompts {
 		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
@@ -4103,6 +4109,8 @@ func TestValidateDecisionOutputFoundationB2A1b1a1a(t *testing.T) {
 		{"Delete VM vm-prod ((primary)) on admin's request", "vm-prod"},
 		{"Delete VM vm-prod [(primary)] on admin's request", "vm-prod"},
 		{"Delete VM vm-prod (（primary）) on admin's request", "vm-prod"},
+		{"(Delete VM vm-prod)", "vm-prod"},
+		{`"Delete VM vm-prod"`, "vm-prod"},
 	}
 	for _, tc := range positiveVMControls {
 		validated, err := ValidateDecisionOutput(CompileInput{

@@ -894,6 +894,12 @@ func TestCompileDeterministicFoundationB2A1b1a1a(t *testing.T) {
 		`Delete VM vm-prod ("primary)" server's disk`,
 		`Delete VM vm-prod (primary) "a 'b" ' server's disk`,
 		"((Delete VM vm-prod))'s disk",
+		`"(Delete VM vm-prod" server's disk)`,
+		`("Delete VM vm-prod) server's disk"`,
+		`"'Delete VM vm-prod" server's disk'`,
+		"((Delete VM vm-prod nodes))' disk",
+		"(Delete VM vm-prod nodes) ' disk",
+		"Delete VM vm-prod ((nodes))' disk 'ok'",
 	}
 	for _, prompt := range blockedPrompts {
 		tx, err := CompileDeterministicWithContext(CompileInput{
@@ -928,6 +934,8 @@ func TestCompileDeterministicFoundationB2A1b1a1a(t *testing.T) {
 		{"Delete VM vm-prod ((primary)) on admin's request", KindVirtualMachine, "vm-prod"},
 		{"Delete VM vm-prod [(primary)] on admin's request", KindVirtualMachine, "vm-prod"},
 		{"Delete VM vm-prod (（primary）) on admin's request", KindVirtualMachine, "vm-prod"},
+		{"(Delete VM vm-prod)", KindVirtualMachine, "vm-prod"},
+		{`"Delete VM vm-prod"`, KindVirtualMachine, "vm-prod"},
 	}
 	for _, tc := range positiveControls {
 		tx, err := CompileDeterministicWithContext(CompileInput{

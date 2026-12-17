@@ -2742,6 +2742,12 @@ func TestGeminiDecisionEngineFoundationB2A1b1a1a(t *testing.T) {
 		`Delete VM vm-prod ("primary)" server's disk`,
 		`Delete VM vm-prod (primary) "a 'b" ' server's disk`,
 		"((Delete VM vm-prod))'s disk",
+		`"(Delete VM vm-prod" server's disk)`,
+		`("Delete VM vm-prod) server's disk"`,
+		`"'Delete VM vm-prod" server's disk'`,
+		"((Delete VM vm-prod nodes))' disk",
+		"(Delete VM vm-prod nodes) ' disk",
+		"Delete VM vm-prod ((nodes))' disk 'ok'",
 	}
 	for _, prompt := range blockedPrompts {
 		if txEmpty, errEmpty := runMock(prompt, []map[string]any{}); errEmpty == nil || len(txEmpty.Operations) != 0 {
@@ -2804,6 +2810,8 @@ func TestGeminiDecisionEngineFoundationB2A1b1a1a(t *testing.T) {
 		{"Delete VM vm-prod ((primary)) on admin's request", "vm-prod"},
 		{"Delete VM vm-prod [(primary)] on admin's request", "vm-prod"},
 		{"Delete VM vm-prod (（primary）) on admin's request", "vm-prod"},
+		{"(Delete VM vm-prod)", "vm-prod"},
+		{`"Delete VM vm-prod"`, "vm-prod"},
 	}
 	for _, tc := range positiveVMControls {
 		txOK, errOK := runMock(tc.prompt, []map[string]any{

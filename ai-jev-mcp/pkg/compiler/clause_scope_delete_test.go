@@ -996,6 +996,12 @@ func TestFoundationFIPPossessiveVerbsB2A1b1a1aClauseScope(t *testing.T) {
 		{`Delete VM vm-prod ("primary)" server's disk`, ""},
 		{`Delete VM vm-prod (primary) "a 'b" ' server's disk`, ""},
 		{"((Delete VM vm-prod))'s disk", ""},
+		{`"(Delete VM vm-prod" server's disk)`, ""},
+		{`("Delete VM vm-prod) server's disk"`, ""},
+		{`"'Delete VM vm-prod" server's disk'`, ""},
+		{"((Delete VM vm-prod nodes))' disk", ""},
+		{"(Delete VM vm-prod nodes) ' disk", ""},
+		{"Delete VM vm-prod ((nodes))' disk 'ok'", ""},
 	}
 	for _, tc := range possessiveBlocked {
 		if bound := extractBoundDeleteTargets(tc.prompt, tctx, nil); len(bound) != 0 {
@@ -1130,6 +1136,8 @@ func TestFoundationFIPPossessiveVerbsB2A1b1a1aClauseScope(t *testing.T) {
 		{"Delete VM vm-prod ((primary)) on admin's request", "vm-prod"},
 		{"Delete VM vm-prod [(primary)] on admin's request", "vm-prod"},
 		{"Delete VM vm-prod (（primary）) on admin's request", "vm-prod"},
+		{"(Delete VM vm-prod)", "vm-prod"},
+		{`"Delete VM vm-prod"`, "vm-prod"},
 	}
 	for _, tc := range positiveVMControls {
 		if !isDeleteTargetConfirmedInPrompt(tc.prompt, KindVirtualMachine, tc.target, nil, tctx) {
@@ -1218,6 +1226,37 @@ func TestENPossessiveScanLinear(t *testing.T) {
 	}
 	if crossedQBIdx.isClosingQuoteForScope(crossedQBQuotePos, crossedQBMatchEnd) {
 		t.Fatalf("%q: inner closing quote at %d must not close outer scope", crossedQuoteBracketSample, crossedQBQuotePos)
+	}
+	crossedOuterQuoteSample := `"(Delete VM vm-prod" server's disk)`
+	crossedOuterQuoteIdx := buildBalancedSpanIndex(crossedOuterQuoteSample)
+	crossedOuterQuoteMatchEnd := len(`"(Delete VM vm-prod`)
+	crossedOuterQuotePos := len(`"(Delete VM vm-prod`)
+	if crossedOuterQuoteIdx.isClosingQuoteForScope(crossedOuterQuotePos, crossedOuterQuoteMatchEnd) {
+		t.Fatalf("%q: crossed quote closer at %d must not close outer bracket scope", crossedOuterQuoteSample, crossedOuterQuotePos)
+	}
+	crossedOuterBracketSample := `("Delete VM vm-prod) server's disk"`
+	crossedOuterBracketIdx := buildBalancedSpanIndex(crossedOuterBracketSample)
+	crossedOuterBracketMatchEnd := len(`("Delete VM vm-prod`)
+	crossedOuterBracketPos := len(`("Delete VM vm-prod`)
+	if crossedOuterBracketIdx.isClosingBracketForScope(crossedOuterBracketPos, crossedOuterBracketMatchEnd) {
+		t.Fatalf("%q: crossed bracket closer at %d must not close outer quote scope", crossedOuterBracketSample, crossedOuterBracketPos)
+	}
+	crossedNestedQuoteSample := `"'Delete VM vm-prod" server's disk'`
+	crossedNestedQuoteIdx := buildBalancedSpanIndex(crossedNestedQuoteSample)
+	crossedNestedQuoteMatchEnd := len(`"'Delete VM vm-prod`)
+	crossedNestedQuotePos := len(`"'Delete VM vm-prod`)
+	if crossedNestedQuoteIdx.isClosingQuoteForScope(crossedNestedQuotePos, crossedNestedQuoteMatchEnd) {
+		t.Fatalf("%q: crossed double quote closer at %d must not close outer single-quote scope", crossedNestedQuoteSample, crossedNestedQuotePos)
+	}
+	balancedBracketSample := "(Delete VM vm-prod)"
+	balancedBracketIdx := buildBalancedSpanIndex(balancedBracketSample)
+	if !balancedBracketIdx.isClosingBracketForScope(len(balancedBracketSample)-1, len("(Delete VM vm-prod")) {
+		t.Fatalf("%q: expected balanced closing bracket for scope", balancedBracketSample)
+	}
+	balancedQuoteSample := `"Delete VM vm-prod"`
+	balancedQuoteIdx := buildBalancedSpanIndex(balancedQuoteSample)
+	if !balancedQuoteIdx.isClosingQuoteForScope(len(balancedQuoteSample)-1, len(`"Delete VM vm-prod`)) {
+		t.Fatalf("%q: expected balanced closing quote for scope", balancedQuoteSample)
 	}
 	spanSamples := []string{
 		"(a [b) c]",
