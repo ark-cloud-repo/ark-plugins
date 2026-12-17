@@ -2636,3 +2636,161 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixGemini(t *testing.T) {
 		}
 	}
 }
+
+func TestGeminiDecisionEngineFoundationB2A1b1a1a(t *testing.T) {
+	tctx := testENDeleteGrammarTenantContext()
+	runMock := func(prompt string, ops []map[string]any) (TransactionRequest, error) {
+		srv := newMockGeminiEnvelopeServer(ops, "gemini-3.5-flash-lite-001")
+		defer srv.Close()
+		return CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srv.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+	}
+
+	blockedPrompts := []string{
+		"Delete vm-prod (primary) high availability production database backup replica virtual machine's disk",
+		"Delete VM vm-prod (primary) high availability production database backup replica virtual machine's disk",
+		"Delete vm-prod (primary) tier-1 az-2 active/standby canary release high availability production database backup replica virtual machine's disk",
+		"Delete VM vm-prod (primary)'s volume vol-1",
+		"Delete VM vm-prod (primary)’s volume vol-1",
+		"Delete VM vm-prod 's disk",
+		"Delete VM vm-prod ’s disk",
+		"Delete VM vm-prod (primary) 's disk",
+		"Delete VM vm-prod [primary]'s disk",
+		"Delete VM vm-prod (primary) 's volume vol-1",
+		"Delete VM vm-prod [primary]'s volume vol-1",
+		"Delete vm-prod VM's volume vol-1",
+		"Delete vm-prod VM (primary)'s volume vol-1",
+		"Delete vm-prod 's disk",
+		"Delete vm-prod (primary) server's disk",
+		"Delete vm-prod (primary) virtual machine's disk",
+		"Delete vm-prod [primary] virtual machine's disk",
+		"Delete vm-prod (primary) virtual machine’s volume vol-1",
+		"Delete VM vm-prod (primary) virtual machine's disk",
+		"Delete VM vm-prod [primary] virtual machine's volume vol-1",
+		"Delete vm-prod (primary) virtual machine 's disk",
+		"Delete vm-prod (primary) virtual machine (v2)'s disk",
+		"Delete vm-prod virtual machine’s disk",
+		"Delete vm-prod primary virtual machine's disk",
+		"Delete vm-prod (primary) database server's disk",
+		"Delete vm-prod (primary) virtual machines' disk",
+		"Delete vm-prod (delete app-01 virtual machine's disk)",
+		"Delete VM vm-prod's volume vol-1",
+		"Delete vm-prod server's disk",
+		"Delete VM vm-prod (floating IP만 삭제)",
+		"Delete VM vm-prod (플로팅 IP만 삭제)",
+		"Delete VM vm-prod [플로팅 IP만 삭제]",
+		"Delete VM vm-prod (203.0.113.10만 삭제)",
+		"Delete VM vm-prod (only-its-floating-IP)",
+		"Delete floating IP on VM vm-prod",
+		"Delete vm-prod's floating IP",
+		"Delete 203.0.113.10",
+		"Delete VM vm-prod in staging, no VM deletion allowed",
+		"Delete VM vm-prod in production, no production VM deletions allowed",
+		"Delete VM vm-prod in staging, no deletion allowed",
+		"Delete VM vm-prod in staging, no delete allowed",
+		"Delete VM vm-prod in staging, no VM delete allowed",
+		"Delete VM vm-prod in staging, read-only mode",
+		"Delete VM vm-prod in production, dry run only",
+		"Delete VM vm-prod in production, simulation mode",
+		"Delete VM vm-prod, deletion of VMs is not allowed",
+		"Delete the newly created VM vm-prod",
+		"Delete the newly-created VM vm-prod",
+		"Delete the recently deployed VM vm-prod",
+		"Delete the previously created VM vm-prod",
+		"Delete the pre-existing VM vm-prod",
+		"Delete the already provisioned VM vm-prod",
+		"Delete the just created VM vm-prod",
+	}
+	for _, prompt := range blockedPrompts {
+		if txEmpty, errEmpty := runMock(prompt, []map[string]any{}); errEmpty == nil || len(txEmpty.Operations) != 0 {
+			t.Fatalf("%q: expected empty fallback error and 0 ops, got tx=%+v err=%v", prompt, txEmpty, errEmpty)
+		}
+		if txBadVM, errBadVM := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+		}); errBadVM == nil || len(txBadVM.Operations) != 0 {
+			t.Fatalf("%q: expected DELETE VM vm-prod error and 0 ops, got tx=%+v err=%v", prompt, txBadVM, errBadVM)
+		}
+		if txBadFIP, errBadFIP := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_FLOATING_IP", "target_name": "vm-prod", "spec": map[string]any{"floating_ip": "203.0.113.10", "workload_id": "vm-prod"}},
+		}); errBadFIP == nil || len(txBadFIP.Operations) != 0 {
+			t.Fatalf("%q: expected DELETE FLOATING_IP error and 0 ops, got tx=%+v err=%v", prompt, txBadFIP, errBadFIP)
+		}
+		if txBadVol, errBadVol := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VOLUME", "target_name": "vol-1"},
+		}); errBadVol == nil || len(txBadVol.Operations) != 0 {
+			t.Fatalf("%q: expected DELETE VOLUME vol-1 error and 0 ops, got tx=%+v err=%v", prompt, txBadVol, errBadVol)
+		}
+	}
+
+	gatedKindControls := []struct {
+		prompt    string
+		protoKind string
+		target    string
+	}{
+		{"Delete the newly created subnet sub-app", "RESOURCE_KIND_SUBNET", "sub-app"},
+		{"Delete the newly created VPC vpc-main", "RESOURCE_KIND_VPC", "vpc-main"},
+		{"Delete the newly created volume vol-1", "RESOURCE_KIND_VOLUME", "vol-1"},
+	}
+	for _, tc := range gatedKindControls {
+		if txEmpty, errEmpty := runMock(tc.prompt, []map[string]any{}); errEmpty == nil || len(txEmpty.Operations) != 0 {
+			t.Fatalf("%q: expected gated empty fallback error and 0 ops, got tx=%+v err=%v", tc.prompt, txEmpty, errEmpty)
+		}
+		if txBad, errBad := runMock(tc.prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": tc.protoKind, "target_name": tc.target},
+		}); errBad == nil || len(txBad.Operations) != 0 {
+			t.Fatalf("%q: expanded EN delete grammar must stay gated in B2-A1b-1a1a, got tx=%+v err=%v", tc.prompt, txBad, errBad)
+		}
+	}
+
+	positiveVMControls := []struct {
+		prompt string
+		target string
+	}{
+		{"Delete vm-prod on admin's request", "vm-prod"},
+		{"Delete VM vm-prod (primary) on admin's request", "vm-prod"},
+		{"Delete vm-prod (primary) virtual machine on admin's request", "vm-prod"},
+		{"Delete vm-prod (primary) high availability production database backup replica virtual machine on admin's request", "vm-prod"},
+		{"Delete vm-prod with no issue", "vm-prod"},
+		{"Delete vm-prod, for the release", "vm-prod"},
+		{"For this issue, delete vm-prod.", "vm-prod"},
+		{"Delete VM vm-prod", "vm-prod"},
+		{"Delete VM app-01 (keep attached volume app-01)", "app-01"},
+		{"Delete vm-prod (do not create a VM named web-02).", "vm-prod"},
+	}
+	for _, tc := range positiveVMControls {
+		txOK, errOK := runMock(tc.prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": tc.target},
+		})
+		if errOK != nil || txOK.EngineSource != EngineSourceGemini || len(txOK.Operations) != 1 || txOK.Operations[0].Action != ActionDelete || txOK.Operations[0].Kind != KindVirtualMachine || txOK.Operations[0].TargetName != tc.target {
+			t.Fatalf("%q: expected Gemini ONLY DELETE VM %s, got tx=%+v err=%v", tc.prompt, tc.target, txOK, errOK)
+		}
+		txEmpty, errEmpty := runMock(tc.prompt, []map[string]any{})
+		if errEmpty != nil || len(txEmpty.Operations) != 1 || txEmpty.Operations[0].Action != ActionDelete || txEmpty.Operations[0].Kind != KindVirtualMachine || txEmpty.Operations[0].TargetName != tc.target {
+			t.Fatalf("%q: expected empty fallback ONLY DELETE VM %s, got tx=%+v err=%v", tc.prompt, tc.target, txEmpty, errEmpty)
+		}
+	}
+
+	koFIPPrompt := "vm-prod의 플로팅 IP 삭제해줘"
+	if txBadVM, errBadVM := runMock(koFIPPrompt, []map[string]any{
+		{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+	}); errBadVM != nil || txBadVM.EngineSource != EngineSourceDeterministicFallback || txBadVM.FallbackReason == "" || len(txBadVM.Operations) != 1 || txBadVM.Operations[0].Kind != KindFloatingIP || txBadVM.Operations[0].TargetName != "vm-prod" {
+		t.Fatalf("%q: expected Gemini DELETE VM rejected and fallback to DELETE FLOATING_IP vm-prod, got tx=%+v err=%v", koFIPPrompt, txBadVM, errBadVM)
+	}
+	if txOKFIP, errOKFIP := runMock(koFIPPrompt, []map[string]any{
+		{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_FLOATING_IP", "target_name": "vm-prod", "spec": map[string]any{"floating_ip": "203.0.113.10", "workload_id": "vm-prod"}},
+	}); errOKFIP != nil || txOKFIP.EngineSource != EngineSourceGemini || len(txOKFIP.Operations) != 1 || txOKFIP.Operations[0].Action != ActionDelete || txOKFIP.Operations[0].Kind != KindFloatingIP || txOKFIP.Operations[0].TargetName != "vm-prod" {
+		t.Fatalf("%q: expected Gemini ONLY DELETE FLOATING_IP vm-prod, got tx=%+v err=%v", koFIPPrompt, txOKFIP, errOKFIP)
+	}
+	if txEmptyFIP, errEmptyFIP := runMock(koFIPPrompt, []map[string]any{}); errEmptyFIP != nil || len(txEmptyFIP.Operations) != 1 || txEmptyFIP.Operations[0].Action != ActionDelete || txEmptyFIP.Operations[0].Kind != KindFloatingIP || txEmptyFIP.Operations[0].TargetName != "vm-prod" {
+		t.Fatalf("%q: expected empty fallback ONLY DELETE FLOATING_IP vm-prod, got tx=%+v err=%v", koFIPPrompt, txEmptyFIP, errEmptyFIP)
+	}
+}

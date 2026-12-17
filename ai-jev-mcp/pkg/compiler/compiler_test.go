@@ -800,3 +800,104 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixDeterministic(t *testin
 		t.Fatalf("%q: expected ONLY CREATE VM web-02, got ops=%+v err=%v", retainedCreatePrompt, txRetainedCreate.Operations, errRetainedCreate)
 	}
 }
+
+func TestCompileDeterministicFoundationB2A1b1a1a(t *testing.T) {
+	tctx := testENDeleteGrammarTenantContext()
+
+	blockedPrompts := []string{
+		"Delete vm-prod (primary) high availability production database backup replica virtual machine's disk",
+		"Delete VM vm-prod (primary) high availability production database backup replica virtual machine's disk",
+		"Delete vm-prod (primary) tier-1 az-2 active/standby canary release high availability production database backup replica virtual machine's disk",
+		"Delete VM vm-prod (primary)'s volume vol-1",
+		"Delete VM vm-prod (primary)’s volume vol-1",
+		"Delete VM vm-prod 's disk",
+		"Delete VM vm-prod ’s disk",
+		"Delete VM vm-prod (primary) 's disk",
+		"Delete VM vm-prod [primary]'s disk",
+		"Delete VM vm-prod (primary) 's volume vol-1",
+		"Delete VM vm-prod [primary]'s volume vol-1",
+		"Delete vm-prod VM's volume vol-1",
+		"Delete vm-prod VM (primary)'s volume vol-1",
+		"Delete vm-prod 's disk",
+		"Delete vm-prod (primary) server's disk",
+		"Delete vm-prod (primary) virtual machine's disk",
+		"Delete vm-prod [primary] virtual machine's disk",
+		"Delete vm-prod (primary) virtual machine’s volume vol-1",
+		"Delete VM vm-prod (primary) virtual machine's disk",
+		"Delete VM vm-prod [primary] virtual machine's volume vol-1",
+		"Delete vm-prod (primary) virtual machine 's disk",
+		"Delete vm-prod (primary) virtual machine (v2)'s disk",
+		"Delete vm-prod virtual machine’s disk",
+		"Delete vm-prod primary virtual machine's disk",
+		"Delete vm-prod (primary) database server's disk",
+		"Delete vm-prod (primary) virtual machines' disk",
+		"Delete vm-prod (delete app-01 virtual machine's disk)",
+		"Delete VM vm-prod's volume vol-1",
+		"Delete vm-prod server's disk",
+		"Delete VM vm-prod (floating IP만 삭제)",
+		"Delete VM vm-prod (플로팅 IP만 삭제)",
+		"Delete VM vm-prod [플로팅 IP만 삭제]",
+		"Delete VM vm-prod (203.0.113.10만 삭제)",
+		"Delete VM vm-prod (only-its-floating-IP)",
+		"Delete floating IP on VM vm-prod",
+		"Delete vm-prod's floating IP",
+		"Delete 203.0.113.10",
+		"Delete VM vm-prod in staging, no VM deletion allowed",
+		"Delete VM vm-prod in production, no production VM deletions allowed",
+		"Delete VM vm-prod in staging, no deletion allowed",
+		"Delete VM vm-prod in staging, no delete allowed",
+		"Delete VM vm-prod in staging, no VM delete allowed",
+		"Delete VM vm-prod in staging, read-only mode",
+		"Delete VM vm-prod in production, dry run only",
+		"Delete VM vm-prod in production, simulation mode",
+		"Delete VM vm-prod, deletion of VMs is not allowed",
+		"Delete the newly created VM vm-prod",
+		"Delete the newly-created VM vm-prod",
+		"Delete the recently deployed VM vm-prod",
+		"Delete the newly created subnet sub-app",
+		"Delete the newly created VPC vpc-main",
+		"Delete the newly created volume vol-1",
+		"Delete the previously created VM vm-prod",
+		"Delete the pre-existing VM vm-prod",
+		"Delete the already provisioned VM vm-prod",
+		"Delete the just created VM vm-prod",
+	}
+	for _, prompt := range blockedPrompts {
+		tx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if err == nil || len(tx.Operations) != 0 {
+			t.Fatalf("%q: expected error and 0 ops, got ops=%+v err=%v", prompt, tx.Operations, err)
+		}
+	}
+
+	positiveControls := []struct {
+		prompt string
+		kind   string
+		target string
+	}{
+		{"Delete vm-prod on admin's request", KindVirtualMachine, "vm-prod"},
+		{"Delete VM vm-prod (primary) on admin's request", KindVirtualMachine, "vm-prod"},
+		{"Delete vm-prod (primary) virtual machine on admin's request", KindVirtualMachine, "vm-prod"},
+		{"Delete vm-prod (primary) high availability production database backup replica virtual machine on admin's request", KindVirtualMachine, "vm-prod"},
+		{"vm-prod의 플로팅 IP 삭제해줘", KindFloatingIP, "vm-prod"},
+		{"Delete vm-prod with no issue", KindVirtualMachine, "vm-prod"},
+		{"Delete vm-prod, for the release", KindVirtualMachine, "vm-prod"},
+		{"For this issue, delete vm-prod.", KindVirtualMachine, "vm-prod"},
+		{"Delete VM vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete VM app-01 (keep attached volume app-01)", KindVirtualMachine, "app-01"},
+		{"Delete vm-prod (do not create a VM named web-02).", KindVirtualMachine, "vm-prod"},
+	}
+	for _, tc := range positiveControls {
+		tx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        tc.prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].Action != ActionDelete || tx.Operations[0].Kind != tc.kind || tx.Operations[0].TargetName != tc.target {
+			t.Fatalf("%q: expected ONLY DELETE %s %s, got ops=%+v err=%v", tc.prompt, tc.kind, tc.target, tx.Operations, err)
+		}
+	}
+}

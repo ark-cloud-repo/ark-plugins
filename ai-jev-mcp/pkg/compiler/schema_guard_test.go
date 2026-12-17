@@ -3954,3 +3954,148 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixSchemaGuard(t *testing.
 		}
 	}
 }
+
+func TestValidateDecisionOutputFoundationB2A1b1a1a(t *testing.T) {
+	tctx := testENDeleteGrammarTenantContext()
+
+	rejectAllPrompts := []string{
+		"Delete vm-prod (primary) high availability production database backup replica virtual machine's disk",
+		"Delete VM vm-prod (primary) high availability production database backup replica virtual machine's disk",
+		"Delete vm-prod (primary) tier-1 az-2 active/standby canary release high availability production database backup replica virtual machine's disk",
+		"Delete VM vm-prod (primary)'s volume vol-1",
+		"Delete VM vm-prod (primary)’s volume vol-1",
+		"Delete VM vm-prod 's disk",
+		"Delete VM vm-prod ’s disk",
+		"Delete VM vm-prod (primary) 's disk",
+		"Delete VM vm-prod [primary]'s disk",
+		"Delete VM vm-prod (primary) 's volume vol-1",
+		"Delete VM vm-prod [primary]'s volume vol-1",
+		"Delete vm-prod VM's volume vol-1",
+		"Delete vm-prod VM (primary)'s volume vol-1",
+		"Delete vm-prod 's disk",
+		"Delete vm-prod (primary) server's disk",
+		"Delete vm-prod (primary) virtual machine's disk",
+		"Delete vm-prod [primary] virtual machine's disk",
+		"Delete vm-prod (primary) virtual machine’s volume vol-1",
+		"Delete VM vm-prod (primary) virtual machine's disk",
+		"Delete VM vm-prod [primary] virtual machine's volume vol-1",
+		"Delete vm-prod (primary) virtual machine 's disk",
+		"Delete vm-prod (primary) virtual machine (v2)'s disk",
+		"Delete vm-prod virtual machine’s disk",
+		"Delete vm-prod primary virtual machine's disk",
+		"Delete vm-prod (primary) database server's disk",
+		"Delete vm-prod (primary) virtual machines' disk",
+		"Delete vm-prod (delete app-01 virtual machine's disk)",
+		"Delete VM vm-prod's volume vol-1",
+		"Delete vm-prod server's disk",
+		"Delete VM vm-prod (floating IP만 삭제)",
+		"Delete VM vm-prod (플로팅 IP만 삭제)",
+		"Delete VM vm-prod [플로팅 IP만 삭제]",
+		"Delete VM vm-prod (203.0.113.10만 삭제)",
+		"Delete VM vm-prod (only-its-floating-IP)",
+		"Delete floating IP on VM vm-prod",
+		"Delete vm-prod's floating IP",
+		"Delete 203.0.113.10",
+		"Delete VM vm-prod in staging, no VM deletion allowed",
+		"Delete VM vm-prod in production, no production VM deletions allowed",
+		"Delete VM vm-prod in staging, no deletion allowed",
+		"Delete VM vm-prod in staging, no delete allowed",
+		"Delete VM vm-prod in staging, no VM delete allowed",
+		"Delete VM vm-prod in staging, read-only mode",
+		"Delete VM vm-prod in production, dry run only",
+		"Delete VM vm-prod in production, simulation mode",
+		"Delete VM vm-prod, deletion of VMs is not allowed",
+		"Delete the newly created VM vm-prod",
+		"Delete the newly-created VM vm-prod",
+		"Delete the recently deployed VM vm-prod",
+		"Delete the previously created VM vm-prod",
+		"Delete the pre-existing VM vm-prod",
+		"Delete the already provisioned VM vm-prod",
+		"Delete the just created VM vm-prod",
+	}
+	for _, prompt := range rejectAllPrompts {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-del-vm", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE VM vm-prod", prompt)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-del-fip", Action: ActionDelete, Kind: KindFloatingIP, TargetName: "vm-prod", Spec: map[string]any{"floating_ip": "203.0.113.10", "workload_id": "vm-prod"}},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE FLOATING_IP", prompt)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-del-vol", Action: ActionDelete, Kind: KindVolume, TargetName: "vol-1"},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE VOLUME vol-1", prompt)
+		}
+	}
+
+	gatedKindControls := []struct {
+		prompt string
+		kind   string
+		target string
+	}{
+		{"Delete the newly created subnet sub-app", KindSubnet, "sub-app"},
+		{"Delete the newly created VPC vpc-main", KindVPC, "vpc-main"},
+		{"Delete the newly created volume vol-1", KindVolume, "vol-1"},
+	}
+	for _, tc := range gatedKindControls {
+		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-del-gated", Action: ActionDelete, Kind: tc.kind, TargetName: tc.target},
+		}); err == nil {
+			t.Fatalf("%q: expanded EN delete grammar must stay gated for %s %s in B2-A1b-1a1a", tc.prompt, tc.kind, tc.target)
+		}
+	}
+
+	positiveVMControls := []struct {
+		prompt string
+		target string
+	}{
+		{"Delete vm-prod on admin's request", "vm-prod"},
+		{"Delete VM vm-prod (primary) on admin's request", "vm-prod"},
+		{"Delete vm-prod (primary) virtual machine on admin's request", "vm-prod"},
+		{"Delete vm-prod (primary) high availability production database backup replica virtual machine on admin's request", "vm-prod"},
+		{"Delete vm-prod with no issue", "vm-prod"},
+		{"Delete vm-prod, for the release", "vm-prod"},
+		{"For this issue, delete vm-prod.", "vm-prod"},
+		{"Delete VM vm-prod", "vm-prod"},
+		{"Delete VM app-01 (keep attached volume app-01)", "app-01"},
+		{"Delete vm-prod (do not create a VM named web-02).", "vm-prod"},
+	}
+	for _, tc := range positiveVMControls {
+		validated, err := ValidateDecisionOutput(CompileInput{
+			Prompt:        tc.prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, []TransactionOperation{
+			{OperationID: "op-ok-del", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: tc.target},
+		})
+		if err != nil || len(validated) != 1 || validated[0].Action != ActionDelete || validated[0].Kind != KindVirtualMachine || validated[0].TargetName != tc.target {
+			t.Fatalf("%q: expected ONLY DELETE VM %s validated, got %+v err=%v", tc.prompt, tc.target, validated, err)
+		}
+	}
+
+	koFIPPrompt := "vm-prod의 플로팅 IP 삭제해줘"
+	if _, err := ValidateDecisionOutput(CompileInput{
+		Prompt:        koFIPPrompt,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, []TransactionOperation{
+		{OperationID: "op-bad-vm", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+	}); err == nil {
+		t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE VM vm-prod", koFIPPrompt)
+	}
+	validatedFIP, errFIP := ValidateDecisionOutput(CompileInput{
+		Prompt:        koFIPPrompt,
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, []TransactionOperation{
+		{OperationID: "op-ok-fip", Action: ActionDelete, Kind: KindFloatingIP, TargetName: "vm-prod", Spec: map[string]any{"floating_ip": "203.0.113.10", "workload_id": "vm-prod"}},
+	})
+	if errFIP != nil || len(validatedFIP) != 1 || validatedFIP[0].Action != ActionDelete || validatedFIP[0].Kind != KindFloatingIP || validatedFIP[0].TargetName != "vm-prod" {
+		t.Fatalf("%q: expected DELETE FLOATING_IP vm-prod validated, got %+v err=%v", koFIPPrompt, validatedFIP, errFIP)
+	}
+}
