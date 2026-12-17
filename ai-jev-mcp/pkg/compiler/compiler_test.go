@@ -896,6 +896,43 @@ func TestCompileDeterministicClauseProtectionHardeningB2A1b1a1(t *testing.T) {
 		"Delete VM vm-prod (no vm-prod deletion allowed)",
 		"Delete VM vm-prod [NO-VM-DELETION-ALLOWED]",
 		"Delete VM vm-prod (deletion of VMs is not allowed)",
+		"Delete VM vm-prod (볼륨 vol-1만을 삭제)",
+		"Delete VM vm-prod [볼륨 vol-1만을 삭제]",
+		"Delete VM vm-prod (볼륨만을 삭제)",
+		"Delete VM vm-prod (볼륨 vol-1만요)",
+		"Delete VM vm-prod (볼륨 vol-1만이에요)",
+		"Delete VM vm-prod (볼륨 vol-1만입니다)",
+		"Delete VM vm-prod (볼륨 vol-1만은 삭제)",
+		"Delete VM vm-prod (볼륨 vol-1뿐)",
+		"Delete VM vm-prod (오직 볼륨 vol-1 삭제)",
+		"Delete VM vm-prod (VM 말고 볼륨 vol-1 삭제)",
+		"Delete VM vm-prod, 플로팅 IP만을 삭제",
+		"Delete VM vm-prod, 플로팅 IP만요",
+		"Delete VM vm-prod, 볼륨 vol-1만을 삭제",
+		"Delete VM vm-prod, 볼륨만을 삭제",
+		"Delete vm-prod (primary) virtual machine's disk",
+		"Delete vm-prod [primary] virtual machine's disk",
+		"Delete vm-prod (primary) virtual machine’s volume vol-1",
+		"Delete VM vm-prod (primary) virtual machine's disk",
+		"Delete VM vm-prod [primary] virtual machine's volume vol-1",
+		"Delete vm-prod (primary) virtual machine 's disk",
+		"Delete vm-prod (primary) virtual machine (v2)'s disk",
+		"Delete vm-prod virtual machine’s disk",
+		"Delete vm-prod primary virtual machine's disk",
+		"Delete vm-prod (primary) database server's disk",
+		"Delete VM vm-prod, only delete its volume",
+		"Delete VM vm-prod, delete only its disk",
+		"Delete VM vm-prod, delete its disk only",
+		"Delete VM vm-prod, just delete its disk",
+		"Delete VM vm-prod, only its volume",
+		"Delete VM vm-prod, delete its disk",
+		"Delete VM vm-prod, only delete volume vol-1",
+		"Delete VM vm-prod; only delete its volume",
+		"Delete VM vm-prod, but only delete its volume",
+		"Delete VM vm-prod. Only delete its volume",
+		"Delete VM vm-prod; instead delete its volume",
+		"Delete VM vm-prod\nonly delete its volume",
+		"Delete VM vm-prod, (볼륨 vol-1만을 삭제)",
 		"Delete the newly created VM vm-prod",
 		"Delete the newly created VM named as vm-prod",
 		"VM delete the newly created named vm-prod",
@@ -943,6 +980,11 @@ func TestCompileDeterministicClauseProtectionHardeningB2A1b1a1(t *testing.T) {
 		{"Delete vm-prod on admin's request", "vm-prod"},
 		{"Delete vm-prod with no issue", "vm-prod"},
 		{"For this issue, delete vm-prod.", "vm-prod"},
+		{"Delete VM vm-prod (primary) on admin's request", "vm-prod"},
+		{"Delete vm-prod (primary) virtual machine on admin's request", "vm-prod"},
+		{"Delete vm-prod, for the release", "vm-prod"},
+		{"Do not delete VM vm-prod; only delete VM app-01", "app-01"},
+		{"Do not delete VM vm-prod, but only delete VM app-01", "app-01"},
 	}
 	for _, tc := range positiveControls {
 		tx, err := CompileDeterministicWithContext(CompileInput{
@@ -953,5 +995,16 @@ func TestCompileDeterministicClauseProtectionHardeningB2A1b1a1(t *testing.T) {
 		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].Action != ActionDelete || tx.Operations[0].Kind != KindVirtualMachine || tx.Operations[0].TargetName != tc.target {
 			t.Fatalf("%q: expected ONLY DELETE VM %s, got ops=%+v err=%v", tc.prompt, tc.target, tx.Operations, err)
 		}
+	}
+
+	txMultiDel, errMultiDel := CompileDeterministicWithContext(CompileInput{
+		Prompt:        "Delete VM vm-prod, delete VM app-01",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, "test")
+	if errMultiDel != nil || len(txMultiDel.Operations) != 2 ||
+		txMultiDel.Operations[0].Action != ActionDelete || txMultiDel.Operations[0].Kind != KindVirtualMachine || txMultiDel.Operations[0].TargetName != "vm-prod" ||
+		txMultiDel.Operations[1].Action != ActionDelete || txMultiDel.Operations[1].Kind != KindVirtualMachine || txMultiDel.Operations[1].TargetName != "app-01" {
+		t.Fatalf("expected multi-delete [vm-prod, app-01], got ops=%+v err=%v", txMultiDel.Operations, errMultiDel)
 	}
 }

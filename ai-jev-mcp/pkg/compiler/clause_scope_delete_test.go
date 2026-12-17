@@ -1088,6 +1088,43 @@ func TestClauseProtectionHardeningB2A1b1a1ClauseScope(t *testing.T) {
 		{"Delete VM vm-prod (no vm-prod deletion allowed)", ""},
 		{"Delete VM vm-prod [NO-VM-DELETION-ALLOWED]", ""},
 		{"Delete VM vm-prod (deletion of VMs is not allowed)", ""},
+		{"Delete VM vm-prod (볼륨 vol-1만을 삭제)", "vol-1"},
+		{"Delete VM vm-prod [볼륨 vol-1만을 삭제]", "vol-1"},
+		{"Delete VM vm-prod (볼륨만을 삭제)", ""},
+		{"Delete VM vm-prod (볼륨 vol-1만요)", "vol-1"},
+		{"Delete VM vm-prod (볼륨 vol-1만이에요)", "vol-1"},
+		{"Delete VM vm-prod (볼륨 vol-1만입니다)", "vol-1"},
+		{"Delete VM vm-prod (볼륨 vol-1만은 삭제)", "vol-1"},
+		{"Delete VM vm-prod (볼륨 vol-1뿐)", "vol-1"},
+		{"Delete VM vm-prod (오직 볼륨 vol-1 삭제)", "vol-1"},
+		{"Delete VM vm-prod (VM 말고 볼륨 vol-1 삭제)", "vol-1"},
+		{"Delete VM vm-prod, 플로팅 IP만을 삭제", ""},
+		{"Delete VM vm-prod, 플로팅 IP만요", ""},
+		{"Delete VM vm-prod, 볼륨 vol-1만을 삭제", "vol-1"},
+		{"Delete VM vm-prod, 볼륨만을 삭제", ""},
+		{"Delete vm-prod (primary) virtual machine's disk", ""},
+		{"Delete vm-prod [primary] virtual machine's disk", ""},
+		{"Delete vm-prod (primary) virtual machine’s volume vol-1", "vol-1"},
+		{"Delete VM vm-prod (primary) virtual machine's disk", ""},
+		{"Delete VM vm-prod [primary] virtual machine's volume vol-1", "vol-1"},
+		{"Delete vm-prod (primary) virtual machine 's disk", ""},
+		{"Delete vm-prod (primary) virtual machine (v2)'s disk", ""},
+		{"Delete vm-prod virtual machine’s disk", ""},
+		{"Delete vm-prod primary virtual machine's disk", ""},
+		{"Delete vm-prod (primary) database server's disk", ""},
+		{"Delete VM vm-prod, only delete its volume", ""},
+		{"Delete VM vm-prod, delete only its disk", ""},
+		{"Delete VM vm-prod, delete its disk only", ""},
+		{"Delete VM vm-prod, just delete its disk", ""},
+		{"Delete VM vm-prod, only its volume", ""},
+		{"Delete VM vm-prod, delete its disk", ""},
+		{"Delete VM vm-prod, only delete volume vol-1", "vol-1"},
+		{"Delete VM vm-prod; only delete its volume", ""},
+		{"Delete VM vm-prod, but only delete its volume", ""},
+		{"Delete VM vm-prod. Only delete its volume", ""},
+		{"Delete VM vm-prod; instead delete its volume", ""},
+		{"Delete VM vm-prod\nonly delete its volume", ""},
+		{"Delete VM vm-prod, (볼륨 vol-1만을 삭제)", "vol-1"},
 	}
 	for _, tc := range r1r2AndPossFIPBlocked {
 		if bound := extractBoundDeleteTargets(tc.prompt, tctx, nil); len(bound) != 0 {
@@ -1112,6 +1149,34 @@ func TestClauseProtectionHardeningB2A1b1a1ClauseScope(t *testing.T) {
 	}
 	if gotKOFIP := extractBoundDeleteTargets("vm-prod의 플로팅 IP 삭제해줘", tctx, nil); len(gotKOFIP) != 1 || gotKOFIP[0].Kind != KindFloatingIP || gotKOFIP[0].Target != "vm-prod" {
 		t.Fatalf("expected independently bound KO FIP delete target vm-prod, got %+v", gotKOFIP)
+	}
+
+	for _, unsplitPrompt := range []string{
+		"Delete VM vm-prod, 플로팅 IP만을 삭제",
+		"Delete VM vm-prod, only delete its volume",
+		"Delete VM vm-prod, delete only its disk",
+		"Delete VM vm-prod, delete its disk only",
+	} {
+		if gotCommaSplit := splitCommaIfActionClausesWithContext(unsplitPrompt, tctx); len(gotCommaSplit) != 1 {
+			t.Fatalf("%q: expected 1 unsplit clause, got %#v", unsplitPrompt, gotCommaSplit)
+		}
+		if gotAff := splitClausesWithContext(unsplitPrompt, tctx); len(gotAff) != 0 {
+			t.Fatalf("%q: expected 0 affirmative clauses, got %#v", unsplitPrompt, gotAff)
+		}
+	}
+	compoundRestricted := "Create VM web-01, Delete VM vm-prod, only delete its volume"
+	if gotAff := splitClausesWithContext(compoundRestricted, tctx); len(gotAff) != 1 || gotAff[0] != "Create VM web-01" {
+		t.Fatalf("%q: expected [Create VM web-01], got %#v", compoundRestricted, gotAff)
+	}
+	if isDeleteTargetConfirmedInPrompt(compoundRestricted, KindVirtualMachine, "vm-prod", nil, tctx) {
+		t.Fatalf("%q: must not confirm DELETE VM vm-prod", compoundRestricted)
+	}
+	if gotMulti := splitClausesWithContext("Delete VM vm-prod, delete VM app-01", tctx); len(gotMulti) != 2 {
+		t.Fatalf("expected multi-delete split into 2 clauses, got %#v", gotMulti)
+	}
+	if !isDeleteTargetConfirmedInPrompt("Delete VM vm-prod, delete VM app-01", KindVirtualMachine, "vm-prod", nil, tctx) ||
+		!isDeleteTargetConfirmedInPrompt("Delete VM vm-prod, delete VM app-01", KindVirtualMachine, "app-01", nil, tctx) {
+		t.Fatal("expected multi-delete positive control to confirm both vm-prod and app-01")
 	}
 
 	preserveCases := []struct {
@@ -1145,6 +1210,14 @@ func TestClauseProtectionHardeningB2A1b1a1ClauseScope(t *testing.T) {
 		{"Delete VM vm-prod [attached volume vol-1 only]", "[attached volume vol-1 only]"},
 		{"Delete VM vm-prod (no VM deletion allowed)", "(no VM deletion allowed)"},
 		{"Delete VM vm-prod in staging, no VM deletion allowed", "no VM deletion allowed"},
+		{"Delete VM vm-prod (볼륨 vol-1만을 삭제)", "(볼륨 vol-1만을 삭제)"},
+		{"Delete VM vm-prod [볼륨 vol-1만을 삭제]", "[볼륨 vol-1만을 삭제]"},
+		{"Delete VM vm-prod (볼륨만을 삭제)", "(볼륨만을 삭제)"},
+		{"Delete VM vm-prod (볼륨 vol-1만요)", "(볼륨 vol-1만요)"},
+		{"Delete VM vm-prod, 플로팅 IP만을 삭제", "플로팅 IP만을 삭제"},
+		{"Delete VM vm-prod, only delete its volume", "only delete its volume"},
+		{"Delete VM vm-prod, delete only its disk", "delete only its disk"},
+		{"Delete VM vm-prod, delete its disk only", "delete its disk only"},
 	}
 	for _, tc := range preserveCases {
 		afterParen := stripNegatedParentheticals(tc.prompt, tctx)
@@ -1180,6 +1253,11 @@ func TestClauseProtectionHardeningB2A1b1a1ClauseScope(t *testing.T) {
 		{"Delete vm-prod on admin's request", "vm-prod"},
 		{"Delete vm-prod with no issue", "vm-prod"},
 		{"For this issue, delete vm-prod.", "vm-prod"},
+		{"Delete VM vm-prod (primary) on admin's request", "vm-prod"},
+		{"Delete vm-prod (primary) virtual machine on admin's request", "vm-prod"},
+		{"Delete vm-prod, for the release", "vm-prod"},
+		{"Do not delete VM vm-prod; only delete VM app-01", "app-01"},
+		{"Do not delete VM vm-prod, but only delete VM app-01", "app-01"},
 	}
 	for _, tc := range positiveControls {
 		if !isDeleteTargetConfirmedInPrompt(tc.prompt, KindVirtualMachine, tc.target, nil, tctx) {

@@ -639,6 +639,12 @@ func joinListAndScopedLines(src string, tctx *TenantContext) []string {
 			}
 		}
 
+		if !sawBlank && !ml.isListItem && ml.quoteDepth == curQuoteDepth && isRestrictiveOrDependentRightDeletion(cur, ml.bare, tctx) {
+			cur = strings.TrimSpace(cur) + "; " + strings.TrimSpace(ml.text)
+			prevItemEndedHard = endsWithHardSentenceTerminator(ml.text)
+			continue
+		}
+
 		if (endsWithHardSentenceTerminator(cur) || (inListItems && prevItemEndedHard)) &&
 			!(negScopeActive && reLeadingOrNor.MatchString(ml.bare)) &&
 			!lookahead &&
@@ -690,7 +696,7 @@ func joinListAndScopedLines(src string, tctx *TenantContext) []string {
 	return blocks
 }
 
-func splitByStandaloneInstead(piece string) []string {
+func splitByStandaloneInsteadWithScope(piece string, tctx *TenantContext) []string {
 	depths := computeDelimiterDepths(piece)
 	var out []string
 	start := 0
@@ -701,7 +707,12 @@ func splitByStandaloneInstead(piece string) []string {
 		if reOfPrefix.MatchString(piece[m[1]:]) {
 			continue
 		}
-		sub := strings.TrimSpace(piece[start:m[0]])
+		left := strings.TrimSpace(piece[start:m[0]])
+		right := strings.TrimSpace(piece[m[1]:])
+		if isRestrictiveOrDependentRightDeletion(left, right, tctx) {
+			continue
+		}
+		sub := left
 		if sub != "" {
 			out = append(out, sub)
 		}
@@ -734,6 +745,10 @@ func splitByKoreanDaesinWithScope(segment string, tctx *TenantContext) []string 
 		}
 		left := strings.TrimSpace(cur[:loc[0]])
 		right := strings.TrimSpace(cur[loc[1]:])
+		if isRestrictiveOrDependentRightDeletion(left, right, tctx) {
+			out = append(out, cur)
+			break
+		}
 		if left == "" {
 			if right != "" {
 				out = append(out, right)
@@ -770,7 +785,7 @@ func leadingHardClauseSegment(right string, tctx *TenantContext) string {
 		trimmed = strings.TrimSpace(trimmed[:idx])
 	}
 	for _, sub := range splitByKoreanDaesinWithScope(trimmed, tctx) {
-		for _, st := range splitByStandaloneInstead(sub) {
+		for _, st := range splitByStandaloneInsteadWithScope(sub, tctx) {
 			parts := splitByHardSeparatorsWithScope(st, tctx)
 			if len(parts) > 0 && strings.TrimSpace(parts[0]) != "" {
 				return strings.TrimSpace(parts[0])
@@ -1238,7 +1253,7 @@ func splitHardClauses(block string, tctx *TenantContext) []string {
 			continue
 		}
 		for _, sub := range splitByKoreanDaesinWithScope(trimmed, tctx) {
-			for _, st := range splitByStandaloneInstead(sub) {
+			for _, st := range splitByStandaloneInsteadWithScope(sub, tctx) {
 				if strings.TrimSpace(st) != "" {
 					stage1 = append(stage1, strings.TrimSpace(st))
 				}
@@ -1251,6 +1266,22 @@ func splitHardClauses(block string, tctx *TenantContext) []string {
 		out = append(out, splitByHardSeparatorsWithScope(piece, tctx)...)
 	}
 	return out
+}
+
+func isRestrictiveOrDependentRightDeletion(left, right string, tctx *TenantContext) bool {
+	trimmedLeft := strings.TrimSpace(left)
+	trimmedRight := strings.TrimSpace(right)
+	if trimmedLeft == "" || trimmedRight == "" {
+		return false
+	}
+	if isClauseNegatedOrProtective(trimmedLeft, tctx) || !hasActionableDeleteVerb(trimmedLeft, tctx) {
+		return false
+	}
+	segs := splitTopLevelDeleteSegments(trimmedRight)
+	if len(segs) == 0 {
+		return false
+	}
+	return isRestrictiveOrDependentRightSegment(segs[0], tctx)
 }
 
 func splitByHardSeparatorsWithScope(segment string, tctx *TenantContext) []string {
@@ -1268,11 +1299,17 @@ func splitByHardSeparatorsWithScope(segment string, tctx *TenantContext) []strin
 				continue
 			}
 			if cur[i] == ';' {
+				if isRestrictiveOrDependentRightDeletion(cur[:i], cur[i+1:], tctx) {
+					continue
+				}
 				splitStart = i
 				splitEnd = i + 1
 				break
 			}
 			if cur[i] == '.' && i+1 < len(cur) && (cur[i+1] == ' ' || cur[i+1] == '\t') {
+				if isRestrictiveOrDependentRightDeletion(cur[:i], cur[i+2:], tctx) {
+					continue
+				}
 				splitStart = i
 				splitEnd = i + 2
 				break
@@ -1288,6 +1325,9 @@ func splitByHardSeparatorsWithScope(segment string, tctx *TenantContext) []strin
 				}
 				left := strings.TrimSpace(cur[:m[0]])
 				right := strings.TrimSpace(cur[m[1]:])
+				if isRestrictiveOrDependentRightDeletion(left, right, tctx) {
+					continue
+				}
 				isContrastive := re == reHardClauseSplit && !strings.Contains(strings.ToLower(cur[m[0]:m[1]]), "then") && !strings.Contains(strings.ToLower(cur[m[0]:m[1]]), "while") && !strings.Contains(cur[m[0]:m[1]], "&&") && !strings.Contains(cur[m[0]:m[1]], "그리고")
 				if isContrastive && isClauseNegatedOrProtective(right, tctx) &&
 					(clauseMentionsFloatingIPOrLiteralIP(left) || clauseMentionsFloatingIPOrLiteralIP(right) || !isIndependentResolvedProtectiveSegment(right, summarizeOuterClauseRefs(left, tctx), tctx)) {
@@ -1482,14 +1522,8 @@ func canSplitActionCoordination(left, right string, tctx *TenantContext) bool {
 	if isClauseNegatedOrProtective(right, tctx) && (clauseMentionsFloatingIPOrLiteralIP(left) || clauseMentionsFloatingIPOrLiteralIP(right) || !isIndependentResolvedProtectiveSegment(right, summarizeOuterClauseRefs(left, tctx), tctx)) {
 		return false
 	}
-	if !isClauseNegatedOrProtective(left, tctx) && hasDeleteAction(left, tctx) &&
-		clauseMentionsFloatingIPOrLiteralIP(right) && hasDeleteAction(right, tctx) {
-		rightLow := strings.ToLower(right)
-		if reKOBracketExclusiveMan.MatchString(rightLow) ||
-			containsAnyWholeWord(rightLow, "only", "just", "solely", "merely", "exclusively") ||
-			hasENUnresolvedPronounWordInText(right) {
-			return false
-		}
+	if isRestrictiveOrDependentRightDeletion(left, right, tctx) {
+		return false
 	}
 	if (isClauseNegatedOrProtective(left, tctx) || isOpenNegationLead(left, tctx)) &&
 		!isCompleteIndependentProtectiveLeftClause(left, right, false, tctx) {
@@ -1818,7 +1852,7 @@ func hasRawCreateAction(scan string) bool {
 }
 
 func hasDeleteAction(segment string, tctx *TenantContext) bool {
-	return hasRawDeleteAction(actionScanText(segment, tctx))
+	return hasActionableDeleteVerb(segment, tctx)
 }
 
 func hasUpdateAction(segment string, tctx *TenantContext) bool {
