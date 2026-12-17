@@ -2852,3 +2852,213 @@ func TestGeminiDecisionEngineFoundationB2A1b1a1a(t *testing.T) {
 		t.Fatalf("%q: expected empty fallback ONLY DELETE FLOATING_IP vm-prod, got tx=%+v err=%v", koFIPPrompt, txEmptyFIP, errEmptyFIP)
 	}
 }
+
+func TestGeminiDecisionEngineClauseProtectionAndLinearSplitterP2(t *testing.T) {
+	tctx := testENDeleteGrammarTenantContext()
+	runMock := func(prompt string, ops []map[string]any) (TransactionRequest, error) {
+		srv := newMockGeminiEnvelopeServer(ops, "gemini-3.5-flash-lite-001")
+		defer srv.Close()
+		return CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srv.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+	}
+
+	blockedPrompts := []string{
+		"Delete VM vm-prod (delete its disk instead)",
+		"Delete VM vm-prod [delete its disk instead]",
+		"Delete VM vm-prod {delete its disk instead}",
+		"Delete VM vm-prod （delete its disk instead）",
+		"Delete VM vm-prod (its disk instead)",
+		"Delete VM vm-prod (its disk)",
+		"Delete VM vm-prod (delete volume vol-1)",
+		"Delete VM vm-prod [remove volume vol-1]",
+		"Delete VM vm-prod (볼륨 vol-1에 한정하여 삭제)",
+		"Delete VM vm-prod (볼륨 vol-1에 한정해서 삭제)",
+		"Delete VM vm-prod [볼륨 vol-1에 한정하여 삭제]",
+		"Delete VM vm-prod (볼륨 vol-1에 국한하여 삭제)",
+		"Delete VM vm-prod (볼륨 vol-1에 한하여 삭제)",
+		"Delete VM vm-prod (볼륨 vol-1 삭제)",
+		"Delete VM vm-prod (볼륨 vol-1 지워)",
+		"Delete VM vm-prod (볼륨 vol-1만을 삭제)",
+		"Delete VM vm-prod [볼륨 vol-1만을 삭제]",
+		"Delete VM vm-prod (볼륨만을 삭제)",
+		"Delete VM vm-prod (볼륨 vol-1만요)",
+		"Delete VM vm-prod (VM 말고 볼륨 vol-1 삭제)",
+		"Delete VM vm-prod (its attached volume vol-1 only)",
+		"Delete VM vm-prod [attached volume vol-1 only]",
+		"Delete VM vm-prod (no VM deletion allowed)",
+		"Delete VM vm-prod [NO-VM-DELETION-ALLOWED]",
+		"Delete VM vm-prod [DO-NOT-DELETE]",
+		"Delete VM vm-prod (only-its-floating-IP)",
+		"Delete VM vm-prod (only its floating IP)",
+		"Delete VM vm-prod [only its floating IP]",
+		"Delete VM vm-prod in sub-app (only its floating IP)",
+		"Delete VM vm-prod (only attached volume vol-1)",
+		"Delete VM vm-prod (not the VM, just its floating IP)",
+		"Delete VM vm-prod (do not delete this VM)",
+		"Delete VM vm-prod (do not delete it)",
+		"Delete VM vm-prod (keep it)",
+		"Delete VM vm-prod (keep VM app-01 as well as this VM)",
+		"Delete VM vm-prod (keep volume vol-1 as well as this VM)",
+		"Delete VM vm-prod (이 VM과 볼륨 vol-1은 유지)",
+		"Delete VM vm-prod, but keep volume vol-1 as well as this VM",
+		"Delete VM vm-prod (do not delete the above-mentioned VM)",
+		"Delete VM vm-prod (keep the just-created VM)",
+		"Delete VM vm-prod (must be preserved)",
+		"Delete VM vm-prod (must remain intact)",
+		"Delete VM vm-prod (keep tier-1 VM)",
+		"Delete VM vm-prod (do not delete az-1 VM)",
+		"Delete the newly created VM vm-prod (only its floating IP)",
+		"Delete the newly created VM vm-prod [only its floating IP]",
+		"Delete the newly created VM vm-prod in sub-app (only its floating IP)",
+		"Delete the newly created VM vm-prod (only attached volume vol-1)",
+		"Delete the newly created VM vm-prod (not the VM, just its floating IP)",
+		"Delete the newly created VM vm-prod (do not delete this VM)",
+		"Delete the newly created VM vm-prod (do not delete it)",
+		"Delete the newly created VM vm-prod (keep it)",
+		"Delete the newly created VM vm-prod (keep VM app-01 as well as this VM)",
+		"Delete the newly created VM vm-prod (keep volume vol-1 as well as this VM)",
+		"Delete the newly created VM vm-prod (이 VM과 볼륨 vol-1은 유지)",
+		"Delete the newly created VM vm-prod, but keep volume vol-1 as well as this VM",
+		"Delete the newly created VM vm-prod (do not delete the above-mentioned VM)",
+		"Delete the newly created VM vm-prod (keep the just-created VM)",
+		"Delete the newly created VM vm-prod (must be preserved)",
+		"Delete the newly created VM vm-prod (must remain intact)",
+		"Delete the newly created VM vm-prod [DO-NOT-DELETE]",
+		"Delete the newly created VM vm-prod (only-its-floating-IP)",
+		"Delete VM vm-prod, actually, only delete its disk",
+		"Delete VM vm-prod, please, only delete its disk",
+		"Delete VM vm-prod, wait, sorry, actually, only delete its disk",
+		"Delete VM vm-prod; actually; only delete its disk",
+		"Delete VM vm-prod. Actually, only delete its disk",
+		"Delete VM vm-prod, actually: only its disk",
+		"Delete VM vm-prod, actually — only its disk",
+		"Delete VM vm-prod\nactually\nonly delete its disk",
+		"Delete VM vm-prod.\nActually.\nOnly delete its disk.",
+		"Delete VM vm-prod: only its disk",
+		"Delete VM vm-prod — only its disk",
+		"Delete VM vm-prod – only its disk",
+		"Delete VM vm-prod -- only its disk",
+		"Delete VM vm-prod - only its disk",
+		"Delete VM vm-prod: delete its disk instead",
+		"Delete VM vm-prod — delete its disk instead",
+		"Delete VM vm-prod, 볼륨 vol-1에 한정하여 삭제",
+		"Delete VM vm-prod: 볼륨 vol-1에 한정해서 삭제",
+		"Delete VM vm-prod, 플로팅 IP만을 삭제",
+		"Delete VM vm-prod, only delete its volume",
+		"Delete VM vm-prod, delete only its disk",
+		"Delete VM vm-prod, delete its disk only",
+		"Do not, under any circumstances, delete VM vm-prod",
+		"Never, ever, delete VM vm-prod",
+		"Do not, under any circumstances, delete the newly created VM vm-prod",
+		"Never, ever, delete the newly created VM vm-prod",
+		"Please do not, for now, delete VM vm-prod",
+		"Under no circumstances, delete VM vm-prod",
+		"On no account, ever, delete VM vm-prod",
+		"Do not, however tempting, delete VM vm-prod",
+		"Do not, in production, release VM vm-prod",
+		"Do not, in production release VM vm-prod",
+		"절대, 어떤 경우에도, VM vm-prod 삭제하지 마",
+	}
+	for _, prompt := range blockedPrompts {
+		if txEmpty, errEmpty := runMock(prompt, []map[string]any{}); errEmpty == nil || len(txEmpty.Operations) != 0 {
+			t.Fatalf("%q: expected empty fallback error and 0 ops, got tx=%+v err=%v", prompt, txEmpty, errEmpty)
+		}
+		if txBadVM, errBadVM := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+		}); errBadVM == nil || len(txBadVM.Operations) != 0 {
+			t.Fatalf("%q: expected DELETE VM vm-prod error and 0 ops, got tx=%+v err=%v", prompt, txBadVM, errBadVM)
+		}
+		if txBadFIP, errBadFIP := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_FLOATING_IP", "target_name": "vm-prod", "spec": map[string]any{"floating_ip": "203.0.113.10", "workload_id": "vm-prod"}},
+		}); errBadFIP == nil || len(txBadFIP.Operations) != 0 {
+			t.Fatalf("%q: expected DELETE FLOATING_IP error and 0 ops, got tx=%+v err=%v", prompt, txBadFIP, errBadFIP)
+		}
+		if txBadVol, errBadVol := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VOLUME", "target_name": "vol-1"},
+		}); errBadVol == nil || len(txBadVol.Operations) != 0 {
+			t.Fatalf("%q: expected DELETE VOLUME vol-1 error and 0 ops, got tx=%+v err=%v", prompt, txBadVol, errBadVol)
+		}
+	}
+
+	compoundCreateOnly := []string{
+		"Create VM web-01, Delete VM vm-prod, actually, only delete its disk",
+		"Create VM web-01, Delete VM vm-prod, only delete its volume",
+		"Create VM web-01, do not, under any circumstances, delete VM vm-prod",
+		"Create VM web-01, do not, for any reason, in any env, delete VM vm-prod",
+	}
+	for _, prompt := range compoundCreateOnly {
+		txBadVM, errBadVM := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+		})
+		if errBadVM != nil || txBadVM.EngineSource != EngineSourceDeterministicFallback || txBadVM.FallbackReason == "" || len(txBadVM.Operations) != 1 || txBadVM.Operations[0].Action != ActionCreate || txBadVM.Operations[0].TargetName != "web-01" {
+			t.Fatalf("%q: expected Gemini DELETE VM vm-prod rejected and fallback to CREATE VM web-01, got tx=%+v err=%v", prompt, txBadVM, errBadVM)
+		}
+		txEmpty, errEmpty := runMock(prompt, []map[string]any{})
+		if errEmpty != nil || len(txEmpty.Operations) != 1 || txEmpty.Operations[0].Action != ActionCreate || txEmpty.Operations[0].TargetName != "web-01" {
+			t.Fatalf("%q: expected empty fallback ONLY CREATE VM web-01, got tx=%+v err=%v", prompt, txEmpty, errEmpty)
+		}
+	}
+
+	multiOwnerPrompt := "Delete VM vm-prod, delete VM app-01, actually, only delete its disk"
+	txBadSecond, errBadSecond := runMock(multiOwnerPrompt, []map[string]any{
+		{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+		{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "app-01"},
+	})
+	if errBadSecond != nil || txBadSecond.EngineSource != EngineSourceDeterministicFallback || len(txBadSecond.Operations) != 1 || txBadSecond.Operations[0].TargetName != "vm-prod" {
+		t.Fatalf("%q: expected Gemini app-01 rejected and fallback to ONLY vm-prod, got tx=%+v err=%v", multiOwnerPrompt, txBadSecond, errBadSecond)
+	}
+	txOKFirst, errOKFirst := runMock(multiOwnerPrompt, []map[string]any{
+		{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+	})
+	if errOKFirst != nil || txOKFirst.EngineSource != EngineSourceGemini || len(txOKFirst.Operations) != 1 || txOKFirst.Operations[0].TargetName != "vm-prod" {
+		t.Fatalf("%q: expected Gemini ONLY DELETE VM vm-prod, got tx=%+v err=%v", multiOwnerPrompt, txOKFirst, errOKFirst)
+	}
+
+	positiveSingle := []struct {
+		prompt string
+		target string
+	}{
+		{"Delete VM app-01 (keep attached volume app-01)", "app-01"},
+		{"Delete VM vm-prod (keep attached volume vol-1)", "vm-prod"},
+		{"Delete vm-prod (do not create a VM named web-02).", "vm-prod"},
+		{"Delete VM vm-prod [do not create a VM named web-02]", "vm-prod"},
+		{"Do not, under any circumstances, delete vm vm-prod, but delete vm app-01", "app-01"},
+		{"Keep vm vm-prod untouched, delete vm app-01", "app-01"},
+		{"Do not delete VM vm-prod; only delete VM app-01", "app-01"},
+		{"Do not delete VM vm-prod, but only delete VM app-01", "app-01"},
+	}
+	for _, tc := range positiveSingle {
+		txOK, errOK := runMock(tc.prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": tc.target},
+		})
+		if errOK != nil || txOK.EngineSource != EngineSourceGemini || len(txOK.Operations) != 1 || txOK.Operations[0].Action != ActionDelete || txOK.Operations[0].Kind != KindVirtualMachine || txOK.Operations[0].TargetName != tc.target {
+			t.Fatalf("%q: expected Gemini ONLY DELETE VM %s, got tx=%+v err=%v", tc.prompt, tc.target, txOK, errOK)
+		}
+		txEmpty, errEmpty := runMock(tc.prompt, []map[string]any{})
+		if errEmpty != nil || len(txEmpty.Operations) != 1 || txEmpty.Operations[0].Action != ActionDelete || txEmpty.Operations[0].Kind != KindVirtualMachine || txEmpty.Operations[0].TargetName != tc.target {
+			t.Fatalf("%q: expected empty fallback ONLY DELETE VM %s, got tx=%+v err=%v", tc.prompt, tc.target, txEmpty, errEmpty)
+		}
+	}
+
+	for _, multiPrompt := range []string{
+		"Delete VM vm-prod, please, delete VM app-01",
+		"Delete VM vm-prod, delete VM app-01",
+	} {
+		txOK, errOK := runMock(multiPrompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "app-01"},
+		})
+		if errOK != nil || txOK.EngineSource != EngineSourceGemini || len(txOK.Operations) != 2 {
+			t.Fatalf("%q: expected Gemini DELETE vm-prod and app-01, got tx=%+v err=%v", multiPrompt, txOK, errOK)
+		}
+	}
+}

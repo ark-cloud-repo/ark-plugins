@@ -1501,3 +1501,476 @@ func BenchmarkENActionVerbNounHomonymList(b *testing.B) {
 		})
 	}
 }
+
+func TestClauseProtectionAndLinearSplitterP2ClauseScope(t *testing.T) {
+	tctx := testENDeleteGrammarTenantContext()
+
+	commaLeadBlocked := []string{
+		"Do not, under any circumstances, delete the newly created VM vm-prod",
+		"Never, ever, delete the newly created VM vm-prod",
+		"Do not, under any circumstances, delete VM vm-prod",
+		"Never, ever, delete VM vm-prod",
+		"Please do not, for now, delete VM vm-prod",
+		"Under no circumstances, delete VM vm-prod",
+		"On no account, ever, delete VM vm-prod",
+		"By no means, delete VM vm-prod",
+		"At no time, delete VM vm-prod",
+		"Do not, however tempting, delete VM vm-prod",
+		"Do not, in production, release VM vm-prod",
+		"Do not, in production release VM vm-prod",
+		"절대, 어떤 경우에도, VM vm-prod 삭제하지 마",
+	}
+	for _, prompt := range commaLeadBlocked {
+		if clauses := splitClausesWithContext(prompt, tctx); len(clauses) != 0 {
+			t.Fatalf("%q: expected 0 affirmative clauses, got %#v", prompt, clauses)
+		}
+		if !isDeleteTargetExplicitlyProhibited(prompt, KindVirtualMachine, []string{"vm-prod"}, tctx) {
+			t.Fatalf("%q: expected vm-prod explicitly prohibited", prompt)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: must not confirm DELETE VM vm-prod", prompt)
+		}
+	}
+
+	bracketAndProtectionBlocked := []struct {
+		prompt   string
+		checkVol string
+	}{
+		{"Delete VM vm-prod (delete its disk instead)", ""},
+		{"Delete VM vm-prod [delete its disk instead]", ""},
+		{"Delete VM vm-prod {delete its disk instead}", ""},
+		{"Delete VM vm-prod （delete its disk instead）", ""},
+		{"Delete VM vm-prod (its disk instead)", ""},
+		{"Delete VM vm-prod (its disk)", ""},
+		{"Delete VM vm-prod (delete volume vol-1)", "vol-1"},
+		{"Delete VM vm-prod [remove volume vol-1]", "vol-1"},
+		{"Delete VM vm-prod (볼륨 vol-1에 한정하여 삭제)", "vol-1"},
+		{"Delete VM vm-prod (볼륨 vol-1에 한정해서 삭제)", "vol-1"},
+		{"Delete VM vm-prod [볼륨 vol-1에 한정하여 삭제]", "vol-1"},
+		{"Delete VM vm-prod (볼륨 vol-1에 국한하여 삭제)", "vol-1"},
+		{"Delete VM vm-prod (볼륨 vol-1에 한하여 삭제)", "vol-1"},
+		{"Delete VM vm-prod (볼륨 vol-1 삭제)", "vol-1"},
+		{"Delete VM vm-prod (볼륨 vol-1 지워)", "vol-1"},
+		{"Delete VM vm-prod (볼륨 vol-1만을 삭제)", "vol-1"},
+		{"Delete VM vm-prod [볼륨 vol-1만을 삭제]", "vol-1"},
+		{"Delete VM vm-prod (볼륨만을 삭제)", ""},
+		{"Delete VM vm-prod (볼륨 vol-1만요)", "vol-1"},
+		{"Delete VM vm-prod (볼륨 vol-1만이에요)", "vol-1"},
+		{"Delete VM vm-prod (볼륨 vol-1만입니다)", "vol-1"},
+		{"Delete VM vm-prod (볼륨 vol-1만은 삭제)", "vol-1"},
+		{"Delete VM vm-prod (볼륨 vol-1뿐)", "vol-1"},
+		{"Delete VM vm-prod (오직 볼륨 vol-1 삭제)", "vol-1"},
+		{"Delete VM vm-prod (VM 말고 볼륨 vol-1 삭제)", "vol-1"},
+		{"Delete VM vm-prod (its attached volume vol-1 only)", "vol-1"},
+		{"Delete VM vm-prod [attached volume vol-1 only]", "vol-1"},
+		{"Delete VM vm-prod (attached volume (vol-1) only)", "vol-1"},
+		{"Delete VM vm-prod (attached volume vol-1 solely)", "vol-1"},
+		{"Delete VM vm-prod (볼륨 vol-1만 삭제)", "vol-1"},
+		{"Delete VM vm-prod [볼륨 vol-1만]", "vol-1"},
+		{"Delete VM vm-prod (no VM deletion allowed)", ""},
+		{"Delete VM vm-prod (no virtual machine deletion allowed)", ""},
+		{"Delete VM vm-prod (no vm-prod deletion allowed)", ""},
+		{"Delete VM vm-prod [NO-VM-DELETION-ALLOWED]", ""},
+		{"Delete VM vm-prod (deletion of VMs is not allowed)", ""},
+		{"Delete VM vm-prod [DO-NOT-DELETE]", ""},
+		{"Delete VM vm-prod (only-its-floating-IP)", ""},
+		{"Delete VM vm-prod (only its floating IP)", ""},
+		{"Delete VM vm-prod [only its floating IP]", ""},
+		{"Delete VM vm-prod in sub-app (only its floating IP)", ""},
+		{"Delete VM vm-prod (only attached volume vol-1)", "vol-1"},
+		{"Delete VM vm-prod (not the VM, just its floating IP)", ""},
+		{"Delete VM vm-prod (do not delete this VM)", ""},
+		{"Delete VM vm-prod (do not delete it)", ""},
+		{"Delete VM vm-prod (keep it)", ""},
+		{"Delete VM vm-prod (keep VM app-01 as well as this VM)", ""},
+		{"Delete VM vm-prod (keep volume vol-1 as well as this VM)", "vol-1"},
+		{"Delete VM vm-prod (이 VM과 볼륨 vol-1은 유지)", "vol-1"},
+		{"Delete VM vm-prod, but keep volume vol-1 as well as this VM", "vol-1"},
+		{"Delete VM vm-prod (do not delete the above-mentioned VM)", ""},
+		{"Delete VM vm-prod (keep the just-created VM)", ""},
+		{"Delete VM vm-prod (must be preserved)", ""},
+		{"Delete VM vm-prod (must remain intact)", ""},
+		{"Delete VM vm-prod (keep tier-1 VM)", ""},
+		{"Delete VM vm-prod (do not delete az-1 VM)", ""},
+		{"Delete the newly created VM vm-prod (only its floating IP)", ""},
+		{"Delete the newly created VM vm-prod [only its floating IP]", ""},
+		{"Delete the newly created VM vm-prod in sub-app (only its floating IP)", ""},
+		{"Delete the newly created VM vm-prod (only attached volume vol-1)", "vol-1"},
+		{"Delete the newly created VM vm-prod (not the VM, just its floating IP)", ""},
+		{"Delete the newly created VM vm-prod (do not delete this VM)", ""},
+		{"Delete the newly created VM vm-prod (do not delete it)", ""},
+		{"Delete the newly created VM vm-prod (keep it)", ""},
+		{"Delete the newly created VM vm-prod (keep VM app-01 as well as this VM)", ""},
+		{"Delete the newly created VM vm-prod (keep volume vol-1 as well as this VM)", "vol-1"},
+		{"Delete the newly created VM vm-prod (이 VM과 볼륨 vol-1은 유지)", "vol-1"},
+		{"Delete the newly created VM vm-prod, but keep volume vol-1 as well as this VM", "vol-1"},
+		{"Delete the newly created VM vm-prod (do not delete the above-mentioned VM)", ""},
+		{"Delete the newly created VM vm-prod (keep the just-created VM)", ""},
+		{"Delete the newly created VM vm-prod (must be preserved)", ""},
+		{"Delete the newly created VM vm-prod (must remain intact)", ""},
+		{"Delete the newly created VM vm-prod [DO-NOT-DELETE]", ""},
+		{"Delete the newly created VM vm-prod (only-its-floating-IP)", ""},
+		{"Delete the newly created VM vm-prod (keep tier-1 VM)", ""},
+		{"Delete the newly created VM vm-prod (do not delete az-1 VM)", ""},
+		{"Delete floating IP on VM vm-prod (do not delete via VM vm-prod)", ""},
+		{"Delete floating  IP (keep the floating IP)", ""},
+		{"Delete floating IP on VM vm-prod (VM vm-prod에서 삭제하지 마세요)", ""},
+		{"Delete VM vm-prod (203.0.113.11/32)'s floating IP", ""},
+	}
+	for _, tc := range bracketAndProtectionBlocked {
+		if bound := extractBoundDeleteTargets(tc.prompt, tctx, nil); len(bound) != 0 {
+			t.Fatalf("%q: expected zero bound delete targets, got %+v", tc.prompt, bound)
+		}
+		if isDeleteTargetConfirmedInPrompt(tc.prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: must not confirm DELETE VM vm-prod", tc.prompt)
+		}
+		if isDeleteTargetConfirmedInPrompt(tc.prompt, KindFloatingIP, "203.0.113.10", map[string]any{"floating_ip": "203.0.113.10", "workload_id": "vm-prod"}, tctx) {
+			t.Fatalf("%q: must not confirm DELETE FLOATING_IP", tc.prompt)
+		}
+		if tc.checkVol != "" && isDeleteTargetConfirmedInPrompt(tc.prompt, KindVolume, tc.checkVol, nil, tctx) {
+			t.Fatalf("%q: must not confirm DELETE VOLUME %s", tc.prompt, tc.checkVol)
+		}
+	}
+
+	splitterVetoBlocked := []struct {
+		prompt   string
+		checkVol string
+	}{
+		{"Delete VM vm-prod, actually, only delete its disk", ""},
+		{"Delete VM vm-prod, please, only delete its disk", ""},
+		{"Delete VM vm-prod, wait, sorry, actually, only delete its disk", ""},
+		{"Delete VM vm-prod; actually; only delete its disk", ""},
+		{"Delete VM vm-prod. Actually, only delete its disk", ""},
+		{"Delete VM vm-prod, actually: only its disk", ""},
+		{"Delete VM vm-prod, actually — only its disk", ""},
+		{"Delete VM vm-prod\nactually\nonly delete its disk", ""},
+		{"Delete VM vm-prod.\nActually.\nOnly delete its disk.", ""},
+		{"Delete VM vm-prod: only its disk", ""},
+		{"Delete VM vm-prod — only its disk", ""},
+		{"Delete VM vm-prod – only its disk", ""},
+		{"Delete VM vm-prod -- only its disk", ""},
+		{"Delete VM vm-prod - only its disk", ""},
+		{"Delete VM vm-prod: delete its disk instead", ""},
+		{"Delete VM vm-prod — delete its disk instead", ""},
+		{"Delete VM vm-prod, 볼륨 vol-1에 한정하여 삭제", "vol-1"},
+		{"Delete VM vm-prod: 볼륨 vol-1에 한정해서 삭제", "vol-1"},
+		{"Delete VM vm-prod, 플로팅 IP만을 삭제", ""},
+		{"Delete VM vm-prod, 플로팅 IP만요", ""},
+		{"Delete VM vm-prod, 볼륨 vol-1만을 삭제", "vol-1"},
+		{"Delete VM vm-prod, 볼륨만을 삭제", ""},
+		{"Delete VM vm-prod, only delete its volume", ""},
+		{"Delete VM vm-prod, delete only its disk", ""},
+		{"Delete VM vm-prod, delete its disk only", ""},
+		{"Delete VM vm-prod, just delete its disk", ""},
+		{"Delete VM vm-prod, only its volume", ""},
+		{"Delete VM vm-prod, delete its disk", ""},
+		{"Delete VM vm-prod, only delete volume vol-1", "vol-1"},
+		{"Delete VM vm-prod; only delete its volume", ""},
+		{"Delete VM vm-prod, but only delete its volume", ""},
+		{"Delete VM vm-prod. Only delete its volume", ""},
+		{"Delete VM vm-prod; instead delete its volume", ""},
+		{"Delete VM vm-prod\nonly delete its volume", ""},
+		{"Delete VM vm-prod, (볼륨 vol-1만을 삭제)", "vol-1"},
+	}
+	for _, tc := range splitterVetoBlocked {
+		if clauses := splitClausesWithContext(tc.prompt, tctx); len(clauses) != 0 {
+			t.Fatalf("%q: expected 0 affirmative owner clauses, got %#v", tc.prompt, clauses)
+		}
+		if bound := extractBoundDeleteTargets(tc.prompt, tctx, nil); len(bound) != 0 {
+			t.Fatalf("%q: expected 0 bound delete targets, got %+v", tc.prompt, bound)
+		}
+		if isDeleteTargetConfirmedInPrompt(tc.prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: must not confirm DELETE VM vm-prod", tc.prompt)
+		}
+		if isDeleteTargetConfirmedInPrompt(tc.prompt, KindFloatingIP, "203.0.113.10", map[string]any{"floating_ip": "203.0.113.10", "workload_id": "vm-prod"}, tctx) {
+			t.Fatalf("%q: must not confirm DELETE FLOATING_IP", tc.prompt)
+		}
+		if tc.checkVol != "" && isDeleteTargetConfirmedInPrompt(tc.prompt, KindVolume, tc.checkVol, nil, tctx) {
+			t.Fatalf("%q: must not confirm DELETE VOLUME %s", tc.prompt, tc.checkVol)
+		}
+	}
+
+	preserveCases := []struct {
+		prompt    string
+		wantToken string
+	}{
+		{"Delete VM vm-prod (delete its disk instead)", "(delete its disk instead)"},
+		{"Delete VM vm-prod [delete its disk instead]", "[delete its disk instead]"},
+		{"Delete VM vm-prod {delete its disk instead}", "{delete its disk instead}"},
+		{"Delete VM vm-prod （delete its disk instead）", "（delete its disk instead）"},
+		{"Delete VM vm-prod (its disk instead)", "(its disk instead)"},
+		{"Delete VM vm-prod (its disk)", "(its disk)"},
+		{"Delete VM vm-prod (delete volume vol-1)", "(delete volume vol-1)"},
+		{"Delete VM vm-prod [remove volume vol-1]", "[remove volume vol-1]"},
+		{"Delete VM vm-prod (볼륨 vol-1에 한정하여 삭제)", "(볼륨 vol-1에 한정하여 삭제)"},
+		{"Delete VM vm-prod (볼륨 vol-1에 한정해서 삭제)", "(볼륨 vol-1에 한정해서 삭제)"},
+		{"Delete VM vm-prod [볼륨 vol-1에 한정하여 삭제]", "[볼륨 vol-1에 한정하여 삭제]"},
+		{"Delete VM vm-prod (볼륨 vol-1에 국한하여 삭제)", "(볼륨 vol-1에 국한하여 삭제)"},
+		{"Delete VM vm-prod (볼륨 vol-1에 한하여 삭제)", "(볼륨 vol-1에 한하여 삭제)"},
+		{"Delete VM vm-prod (볼륨 vol-1 삭제)", "(볼륨 vol-1 삭제)"},
+		{"Delete VM vm-prod (볼륨 vol-1 지워)", "(볼륨 vol-1 지워)"},
+		{"Delete VM vm-prod (볼륨 vol-1만을 삭제)", "(볼륨 vol-1만을 삭제)"},
+		{"Delete VM vm-prod [볼륨 vol-1만을 삭제]", "[볼륨 vol-1만을 삭제]"},
+		{"Delete VM vm-prod (볼륨 vol-1만요)", "(볼륨 vol-1만요)"},
+		{"Delete VM vm-prod (VM 말고 볼륨 vol-1 삭제)", "(VM 말고 볼륨 vol-1 삭제)"},
+		{"Delete VM vm-prod (its attached volume vol-1 only)", "(its attached volume vol-1 only)"},
+		{"Delete VM vm-prod [attached volume vol-1 only]", "[attached volume vol-1 only]"},
+		{"Delete VM vm-prod (no VM deletion allowed)", "(no VM deletion allowed)"},
+		{"Delete VM vm-prod [NO-VM-DELETION-ALLOWED]", "[NO-VM-DELETION-ALLOWED]"},
+		{"Delete the newly created VM vm-prod (only its floating IP)", "(only its floating IP)"},
+		{"Delete the newly created VM vm-prod [only its floating IP]", "[only its floating IP]"},
+		{"Delete the newly created VM vm-prod (not the VM, just its floating IP)", "(not the VM, just its floating IP)"},
+		{"Delete the newly created VM vm-prod (do not delete this VM)", "(do not delete this VM)"},
+		{"Delete the newly created VM vm-prod (do not delete it)", "(do not delete it)"},
+		{"Delete the newly created VM vm-prod (keep it)", "(keep it)"},
+		{"Delete the newly created VM vm-prod (keep VM app-01 as well as this VM)", "(keep VM app-01 as well as this VM)"},
+		{"Delete the newly created VM vm-prod (keep volume vol-1 as well as this VM)", "(keep volume vol-1 as well as this VM)"},
+		{"Delete the newly created VM vm-prod (이 VM과 볼륨 vol-1은 유지)", "(이 VM과 볼륨 vol-1은 유지)"},
+		{"Delete the newly created VM vm-prod, but keep volume vol-1 as well as this VM", "this VM"},
+		{"Delete the newly created VM vm-prod (do not delete the above-mentioned VM)", "(do not delete the above-mentioned VM)"},
+		{"Delete the newly created VM vm-prod (keep the just-created VM)", "(keep the just-created VM)"},
+		{"Delete the newly created VM vm-prod (must be preserved)", "(must be preserved)"},
+		{"Delete the newly created VM vm-prod (must remain intact)", "(must remain intact)"},
+		{"Delete the newly created VM vm-prod [DO-NOT-DELETE]", "[DO-NOT-DELETE]"},
+		{"Delete the newly created VM vm-prod (only-its-floating-IP)", "(only-its-floating-IP)"},
+		{"Delete the newly created VM vm-prod (keep tier-1 VM)", "(keep tier-1 VM)"},
+		{"Delete the newly created VM vm-prod (do not delete az-1 VM)", "(do not delete az-1 VM)"},
+	}
+	for _, tc := range preserveCases {
+		afterParen := stripNegatedParentheticals(tc.prompt, tctx)
+		if !strings.Contains(afterParen, tc.wantToken) {
+			t.Fatalf("%q: stripNegatedParentheticals dropped %q, got %q", tc.prompt, tc.wantToken, afterParen)
+		}
+		afterRefs := stripReferenceWorkloadPhrases(afterParen)
+		if !strings.Contains(afterRefs, tc.wantToken) {
+			t.Fatalf("%q: stripReferenceWorkloadPhrases dropped %q, got %q", tc.prompt, tc.wantToken, afterRefs)
+		}
+		afterSub := stripTrailingSubordinateNegatedOrKeep(afterRefs, tctx)
+		if !strings.Contains(afterSub, tc.wantToken) {
+			t.Fatalf("%q: stripTrailingSubordinateNegatedOrKeep dropped %q, got %q", tc.prompt, tc.wantToken, afterSub)
+		}
+		afterKeep := stripResolvedNegatedAndKeepPhrases(afterSub, tctx)
+		if !strings.Contains(afterKeep, tc.wantToken) {
+			t.Fatalf("%q: stripResolvedNegatedAndKeepPhrases dropped %q, got %q", tc.prompt, tc.wantToken, afterKeep)
+		}
+	}
+
+	compoundCreateOnly := []string{
+		"Create VM web-01, Delete VM vm-prod, actually, only delete its disk",
+		"Create VM web-01, Delete VM vm-prod, only delete its volume",
+		"Create VM web-01, do not, under any circumstances, delete VM vm-prod",
+		"Create VM web-01, do not, for any reason, in any env, delete VM vm-prod",
+	}
+	for _, prompt := range compoundCreateOnly {
+		if clauses := splitClausesWithContext(prompt, tctx); len(clauses) != 1 || clauses[0] != "Create VM web-01" {
+			t.Fatalf("%q: expected [Create VM web-01], got %#v", prompt, clauses)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: must not confirm DELETE VM vm-prod", prompt)
+		}
+	}
+	if !isDeleteTargetExplicitlyProhibited("Create VM web-01, do not, for any reason, in any env, delete VM vm-prod", KindVirtualMachine, []string{"vm-prod"}, tctx) {
+		t.Fatal("expected vm-prod explicitly prohibited in multi-comma compound prompt")
+	}
+
+	multiOwnerPrompt := "Delete VM vm-prod, delete VM app-01, actually, only delete its disk"
+	if clauses := splitClausesWithContext(multiOwnerPrompt, tctx); len(clauses) != 1 || clauses[0] != "Delete VM vm-prod" {
+		t.Fatalf("%q: expected [Delete VM vm-prod], got %#v", multiOwnerPrompt, clauses)
+	}
+	if !isDeleteTargetConfirmedInPrompt(multiOwnerPrompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+		t.Fatalf("%q: expected DELETE VM vm-prod confirmed", multiOwnerPrompt)
+	}
+	if isDeleteTargetConfirmedInPrompt(multiOwnerPrompt, KindVirtualMachine, "app-01", nil, tctx) {
+		t.Fatalf("%q: must not confirm vetoed DELETE VM app-01", multiOwnerPrompt)
+	}
+
+	positiveSingleControls := []struct {
+		prompt string
+		target string
+	}{
+		{"Delete VM app-01 (keep attached volume app-01)", "app-01"},
+		{"Delete VM vm-prod (keep attached volume vol-1)", "vm-prod"},
+		{"Delete vm-prod (do not create a VM named web-02).", "vm-prod"},
+		{"Delete VM vm-prod [do not create a VM named web-02]", "vm-prod"},
+		{"Do not, under any circumstances, delete vm vm-prod, but delete vm app-01", "app-01"},
+		{"Keep vm vm-prod untouched, delete vm app-01", "app-01"},
+		{"Do not delete VM vm-prod; only delete VM app-01", "app-01"},
+		{"Do not delete VM vm-prod, but only delete VM app-01", "app-01"},
+	}
+	for _, tc := range positiveSingleControls {
+		if !isDeleteTargetConfirmedInPrompt(tc.prompt, KindVirtualMachine, tc.target, nil, tctx) {
+			t.Fatalf("%q: expected DELETE VM %s confirmed", tc.prompt, tc.target)
+		}
+	}
+
+	for _, multiPrompt := range []string{
+		"Delete VM vm-prod, please, delete VM app-01",
+		"Delete VM vm-prod, delete VM app-01",
+	} {
+		if !isDeleteTargetConfirmedInPrompt(multiPrompt, KindVirtualMachine, "vm-prod", nil, tctx) ||
+			!isDeleteTargetConfirmedInPrompt(multiPrompt, KindVirtualMachine, "app-01", nil, tctx) {
+			t.Fatalf("%q: expected both vm-prod and app-01 confirmed", multiPrompt)
+		}
+	}
+}
+
+func TestStripNegatedParentheticalsRepeatedLinear(t *testing.T) {
+	tctx := testENDeleteGrammarTenantContext()
+	for _, n := range []int{100, 200, 400, 800} {
+		prompt := "Delete vm-prod " + strings.Repeat("tag ", n) + strings.Repeat("(keep vol-1) ", n)
+		got := stripNegatedParentheticals(prompt, tctx)
+		if strings.Contains(got, "keep vol-1") {
+			t.Fatalf("n=%d: expected (keep vol-1) stripped, got %q", n, got)
+		}
+		fipPrompt := "Delete floating IP on VM vm-prod " + strings.Repeat("(keep vol-1) ", n)
+		if gotFIP := stripNegatedParentheticals(fipPrompt, tctx); gotFIP != strings.TrimSpace(fipPrompt) {
+			t.Fatalf("n=%d: expected FIP prompt preserved under P0, got %q", n, gotFIP)
+		}
+	}
+}
+
+func BenchmarkStripNegatedParentheticalsRepeated(b *testing.B) {
+	tctx := testENDeleteGrammarTenantContext()
+	for _, n := range []int{100, 200, 400, 800} {
+		prompt := "Delete vm-prod " + strings.Repeat("tag ", n) + strings.Repeat("(keep vol-1) ", n)
+		b.Run(fmt.Sprintf("n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				got := stripNegatedParentheticals(prompt, tctx)
+				if strings.Contains(got, "keep vol-1") {
+					b.Fatalf("expected (keep vol-1) stripped, got %q", got)
+				}
+			}
+		})
+	}
+}
+
+func TestStripTrailingENSubordinateMarkerRepeatedLinear(t *testing.T) {
+	tctx := testENDeleteGrammarTenantContext()
+	for _, n := range []int{25, 50, 100, 200, 400} {
+		for _, ctx := range []*TenantContext{nil, tctx} {
+			fipPrompt := "Delete floating IP on VM vm-prod" + strings.Repeat(" except VM app-01", n)
+			if got := stripTrailingENSubordinateMarker(fipPrompt, ctx); got != fipPrompt {
+				t.Fatalf("n=%d: expected FIP prompt preserved unchanged, got %q", n, got)
+			}
+			vmPrompt := "Delete VM vm-prod" + strings.Repeat(" except VM app-01", n)
+			if got := stripTrailingENSubordinateMarker(vmPrompt, ctx); got != vmPrompt {
+				t.Fatalf("n=%d: expected non-cue VM prompt preserved unchanged, got %q", n, got)
+			}
+			vmTrimPrompt := "Delete VM vm-prod" + strings.Repeat(" except VM app-01", n) + " without creating web-02"
+			if got := stripTrailingENSubordinateMarker(vmTrimPrompt, ctx); got != "Delete VM vm-prod" {
+				t.Fatalf("n=%d: expected positive control truncated to Delete VM vm-prod, got %q", n, got)
+			}
+		}
+	}
+}
+
+func BenchmarkStripTrailingENSubordinateMarkerRepeated(b *testing.B) {
+	for _, n := range []int{25, 50, 100, 200, 400} {
+		fipPrompt := "Delete floating IP on VM vm-prod" + strings.Repeat(" except VM app-01", n)
+		b.Run(fmt.Sprintf("fip_except/n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if got := stripTrailingENSubordinateMarker(fipPrompt, nil); got != fipPrompt {
+					b.Fatalf("expected %q preserved, got %q", fipPrompt, got)
+				}
+			}
+		})
+		vmPrompt := "Delete VM vm-prod" + strings.Repeat(" except VM app-01", n)
+		b.Run(fmt.Sprintf("vm_except/n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if got := stripTrailingENSubordinateMarker(vmPrompt, nil); got != vmPrompt {
+					b.Fatalf("expected %q preserved, got %q", vmPrompt, got)
+				}
+			}
+		})
+	}
+}
+
+func TestStripResolvedNegatedAndKeepPhrasesLinear(t *testing.T) {
+	tctx := testENDeleteGrammarTenantContext()
+	for _, n := range []int{100, 200, 400, 800} {
+		for _, ctx := range []*TenantContext{nil, tctx} {
+			in := strings.Repeat("keep VM app-01, ", n)
+			got := stripResolvedNegatedAndKeepPhrases(in, ctx)
+			if strings.Contains(got, "keep") || strings.Contains(got, "app-01") {
+				t.Fatalf("n=%d: expected repeated keep phrases stripped, got %q", n, got)
+			}
+		}
+	}
+	for _, preserved := range []string{
+		"Delete the newly created VM vm-prod, but keep volume vol-1 as well as this VM",
+		"Delete the newly created VM vm-prod (이 VM과 볼륨 vol-1은 유지)",
+		"Delete the newly created VM vm-prod (keep VM app-01 as well as this VM)",
+	} {
+		got := stripResolvedNegatedAndKeepPhrases(preserved, tctx)
+		if !strings.Contains(got, "vol-1") && !strings.Contains(got, "this VM") && !strings.Contains(got, "app-01") {
+			t.Fatalf("%q: expected unresolved protective phrase preserved, got %q", preserved, got)
+		}
+	}
+}
+
+func BenchmarkStripResolvedNegatedAndKeepPhrasesRepeated(b *testing.B) {
+	for _, n := range []int{100, 200, 400, 800} {
+		prompt := strings.Repeat("keep VM app-01, ", n)
+		b.Run(fmt.Sprintf("nil/n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				got := stripResolvedNegatedAndKeepPhrases(prompt, nil)
+				if strings.Contains(got, "app-01") {
+					b.Fatalf("expected stripped result, got %q", got)
+				}
+			}
+		})
+	}
+}
+
+func TestSplitByHardSeparatorsRepeatedLinear(t *testing.T) {
+	for _, n := range []int{40, 80, 160, 320} {
+		semi := "Delete VM vm-prod" + strings.Repeat("; only its disk", n)
+		if parts := splitByHardSeparatorsWithScope(semi, nil); len(parts) != 1 || parts[0] != semi {
+			t.Fatalf("n=%d: expected refused semicolon split kept intact, got %d parts", n, len(parts))
+		}
+		bridge := "Delete VM vm-prod" + strings.Repeat("; actually, only delete its disk", n)
+		if parts := splitByHardSeparatorsWithScope(bridge, nil); len(parts) != 1 || parts[0] != bridge {
+			t.Fatalf("n=%d: expected bridge semicolon split kept intact, got %d parts", n, len(parts))
+		}
+		comma := "Delete VM vm-prod" + strings.Repeat(", only its disk", n)
+		if parts := splitCommaIfActionClausesWithContext(comma, nil); len(parts) != 1 || parts[0] != comma {
+			t.Fatalf("n=%d: expected refused comma split kept intact, got %d parts", n, len(parts))
+		}
+	}
+}
+
+func BenchmarkSplitByHardSeparatorsRepeated(b *testing.B) {
+	for _, n := range []int{40, 80, 160, 320} {
+		semi := "Delete VM vm-prod" + strings.Repeat("; only its disk", n)
+		b.Run(fmt.Sprintf("refused_semicolon/n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if parts := splitByHardSeparatorsWithScope(semi, nil); len(parts) != 1 {
+					b.Fatalf("expected 1 part, got %d", len(parts))
+				}
+			}
+		})
+		bridge := "Delete VM vm-prod" + strings.Repeat("; actually, only delete its disk", n)
+		b.Run(fmt.Sprintf("bridge_semicolon/n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if parts := splitByHardSeparatorsWithScope(bridge, nil); len(parts) != 1 {
+					b.Fatalf("expected 1 part, got %d", len(parts))
+				}
+			}
+		})
+		comma := "Delete VM vm-prod" + strings.Repeat(", only its disk", n)
+		b.Run(fmt.Sprintf("refused_comma/n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if parts := splitCommaIfActionClausesWithContext(comma, nil); len(parts) != 1 {
+					b.Fatalf("expected 1 part, got %d", len(parts))
+				}
+			}
+		})
+	}
+}
