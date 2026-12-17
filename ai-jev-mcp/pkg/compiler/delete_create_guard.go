@@ -58,10 +58,11 @@ var (
 	reENCreateBaseOrGerund         = regexp.MustCompile(`(?i)^(?:create|creating|make|making|add|adding|launch|launching|deploy|deploying|provision|provisioning|allocate|allocating|spin\s+up|spinning\s+up|boot(?:\s+up)?|booting(?:\s+up)?|request|requesting|issue|issuing)$`)
 	reENOrderingCue                = regexp.MustCompile(`(?i)\b(?:first|second|then|next|afterward|afterwards|subsequently|beforehand)\b`)
 	reKOConditionalCreateFragment  = regexp.MustCompile(
-		`(?:생성|추가|배포|구축|설치|할당|발급|신설|만들|만든|만듦|만드)\p{Hangul}*(?:` +
-			`(?:\s+(?:주\p{Hangul}*|준|드\p{Hangul}*|두\p{Hangul}*|둔|놓\p{Hangul}*|보\p{Hangul}*|본|내\p{Hangul}*|낸|버\p{Hangul}*|완료\p{Hangul}*|끝\p{Hangul}*|되\p{Hangul}*|된|됐\p{Hangul}*|한|하신|하\p{Hangul}*))?\s+(?:후|뒤|다음|직후|이후|때|시점|김에|마당에|나서)\p{Hangul}*` +
-			`|\s+(?:주|주시|주셨|드리|두|두시|놓|놓으시|보|내|버리|완료하|완료되|끝나|되)\p{Hangul}*(?:면|라면|거든(?:요)?|자마자)(?:\s|$|[.,;!?])` +
-			`|(?:면|라면|거든(?:요)?|자마자)(?:\s|$|[.,;!?])` +
+		`(?:생성|추가|배포|구축|설치|할당|발급|신설|만들|만든|만듦|만드)\p{Hangul}*?(?:` +
+			`(?:\s*(?:주\p{Hangul}*?|준|드\p{Hangul}*?|두\p{Hangul}*?|둔|놓\p{Hangul}*?|보\p{Hangul}*?|본|내\p{Hangul}*?|낸|버\p{Hangul}*?|완료\p{Hangul}*?|끝\p{Hangul}*?|되\p{Hangul}*?|된|됐\p{Hangul}*?|한|하신|하\p{Hangul}*?|난)){0,2}\s*(?:후|뒤|다음|직후|이후|때|시점|김에|마당에)\p{Hangul}*(?:\s|$|[.,;!?])` +
+			`|(?:\s*(?:주|드리|두|놓|보|내|버리|되|하)\p{Hangul}*?)?고\s*(?:나서\p{Hangul}*|난\s*(?:후|뒤|다음|직후|이후)\p{Hangul}*)(?:\s|$|[.,;!?])` +
+			`|(?:\s*(?:주|주시|주셨|드리|두|두시|놓|놓으시|보|내|버리|완료하|완료되|끝나|되)\p{Hangul}*?)?(?:면|라면|거든(?:요)?|자마자)(?:\s|$|[.,;!?])` +
+			`|(?:\s*(?:주|주시|주어|줘|드리|두|놓|보|내|버리|완료하|완료되|끝나|되|돼|해|하)\p{Hangul}*?)?(?:어야|아야|여야|해야|돼야|줘야|야)(?:만|지(?:만)?|만\s*함)?(?:\s|$|[.,;!?])` +
 			`)`,
 	)
 	reInlineKOProhibCreate         = regexp.MustCompile(`(?:(?:생성|추가|배포|구축|설치|할당|발급|신설)(?:하(?:는|기|시\p{Hangul}*)?)?|만들(?:기)?|만듦|만드는)[\s,"”'’\])]*?(?:(?:(?:것|일|행위)(?:은|는|도|만)?\s*)?(?:절대\s*|절대로\s*|결코\s*)?(?:금지|불가|제외))`)

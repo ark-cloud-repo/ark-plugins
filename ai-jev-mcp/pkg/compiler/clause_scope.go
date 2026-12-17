@@ -62,7 +62,7 @@ var (
 	reLeadingENSubordNeg         = regexp.MustCompile(`(?i)^(?:without|instead\s+of|rather\s+than)\s+(?:ever\s+)?[a-z]+ing\b`)
 	reLeadingENImperativeVerb    = regexp.MustCompile(`(?i)^(?:please\s+)?(?:delete|remove|destroy|drop|release|terminate|purge|create|add|launch|deploy|provision|make|update|resize|scale|patch|modify|move|rewire)\b`)
 	reKoreanAdnomOrQuoteFollow   = regexp.MustCompile(`^(?:한|하는|하던|하신|했던|하셨던|된|되는|되었던|됐던|말한|말하는|말하던|알려진|둔|두신|놓은|놓으신|보이\p{Hangul}*|채(?:로)?)(?:\s|$|[.,;])`)
-	reKoreanAuxFollow            = regexp.MustCompile(`^(?:싶(?:지(?:는|도|만|야|가|를|조차|마저)?|진|질)\s*않\p{Hangul}*|있\p{Hangul}*|계(?:시\p{Hangul}+|신\p{Hangul}*|실\p{Hangul}*|셨\p{Hangul}*|십\p{Hangul}*|셔\p{Hangul}*|세\p{Hangul}*)|않\p{Hangul}*|말(?:았|겠)\p{Hangul}*|나(?:서\p{Hangul}*|면))(?:\s|$|[.,;!?])`)
+	reKoreanAuxFollow            = regexp.MustCompile(`^(?:싶(?:지(?:는|도|만|야|가|를|조차|마저)?|진|질)\s*않\p{Hangul}*|있\p{Hangul}*|계(?:시\p{Hangul}+|신\p{Hangul}*|실\p{Hangul}*|셨\p{Hangul}*|십\p{Hangul}*|셔\p{Hangul}*|세\p{Hangul}*)|않\p{Hangul}*|말(?:았|겠)\p{Hangul}*|나(?:서\p{Hangul}*|면)|난\s*(?:후|뒤|다음|직후|이후)\p{Hangul}*)(?:\s|$|[.,;!?])`)
 	reKORefusedDeleteVerb        = regexp.MustCompile(`(?:지우|지워\s*버리|없애|없애\s*버리|날리|날려\s*버리)(?:고\s*싶|지\s*(?:말|마|않)|면\s*안)`)
 	reENRefusedDeleteVerb        = regexp.MustCompile(`(?i)\b(?:deleting|removing|destroying|dropping|releasing|terminating|purging)\b`)
 	reENRefusedUpdateVerb        = regexp.MustCompile(`(?i)\b(?:updating|resizing|scaling|patching|modifying|changing|moving|rewiring)\b`)
