@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -73,15 +74,15 @@ var (
 	reKOSubordinateLead           = regexp.MustCompile(`\s+(?:단,?\s*|대신(?:에)?\s+|다만\s*|단독으로\s*)`)
 	reKOSubordinateExclusionStart = regexp.MustCompile(`(?i)\s+(?:(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume)\s+[a-z0-9][a-z0-9._-]*|[a-z0-9][a-z0-9._-]*(?:\s*(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume))?)(?:\s*(?:은|는|이|가|을|를|도|만))?\s*$`)
 
-	reFloatingIPMention  = regexp.MustCompile(`(?i)\bfloating\s+ip\b|\bfloating_ip\b|공인\s*ip|플로팅`)
-	reSquareBracketSpan  = regexp.MustCompile(`\[[^\[\]]*\]`)
-	reENActionBanNoNoun  = regexp.MustCompile(`(?i)\bno\s+(?:deletions?|removals?|destruction|termination|purg(?:e|es|ing)|erasure|wiping|changes?|modifications?|updates?|creations?)\b`)
-	reENActionBanPred    = regexp.MustCompile(`(?i)\b(?:deletions?|removals?|destruction|termination|purg(?:e|es|ing)|changes?|modifications?|updates?|creations?)\s+(?:(?:is|are)\s+)?(?:not\s+(?:allowed|permitted|authorized)|prohibited|forbidden|disallowed)\b`)
-	reENDryRunOrReadOnly = regexp.MustCompile(`(?i)\b(?:dry[\s-]+run(?:\s+only)?|simulation\s+mode|read[\s-]+only(?:\s+mode)?|preview\s+only|plan\s+only|what[\s-]+if\s+only)\b`)
-	reDelENKindObj       = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+(?:(?:the|this|that|my|attached|existing|old|unused|orphaned|current|target|specified)\s+)*(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:\s*:\s*|\s+)(?:(?:named|called|name)\s+)?([a-z0-9][a-z0-9._-]*)\b`)
-	reDelENKindVrb       = regexp.MustCompile(`(?i)\b(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)\s+(?:delete|remove|destroy|drop|release|terminate|purge)\s+(?:the\s+)?(?:(?:named|called|name)\s+)?([a-z0-9][a-z0-9._-]*)\b`)
-	reDelENObjKind       = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+(?:(?:the|this|that|my)\s+)?([a-z0-9][a-z0-9._-]*)\s+(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:\s|$|[.,;)'"])`)
-	reDelENBare          = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+(?:(?:the|this|that|my|attached|existing|old|unused|orphaned|current|target|specified)\s+)*(?:(?:named|called|name)\s+)?([a-z0-9][a-z0-9._-]*)\b`)
+	reFloatingIPMention     = regexp.MustCompile(`(?i)\bfloating\s+ip\b|\bfloating_ip\b|공인\s*ip|플로팅`)
+	reKOBracketExclusiveMan = regexp.MustCompile(`(?i)(?:[a-z0-9._-]|\p{Hangul})만(?:\s|$|[.,;!?)'"\]}])`)
+	reENActionBanNoNoun     = regexp.MustCompile(`(?i)\bno\s+(?:(?:(?:live|actual|real|prod|production|staging|direct|destructive|permanent|forced?|automatic|auto|manual|immediate|further|additional|accidental|unintended|unexpected|bulk|mass|batch|external|infra|infrastructure|cluster|node|network|server|host|database|db|resource|resources|floating[\s-]+ips?|fips?|virtual[\s-]+machines?|vms?|instances?|pods?|containers?|functions?|workloads?|subnets?|vpcs?|volumes?|disks?|pvcs?|storage)|(?:floating[\s-]+ips?|fips?|virtual[\s-]+machines?|vms?|instances?|pods?|containers?|functions?|workloads?|subnets?|vpcs?|volumes?|disks?|pvcs?|storage)\s+[a-z0-9][a-z0-9._-]*|[a-z0-9]+[-_][a-z0-9._-]*)\s+){0,3}(?:deletions?|removals?|destruction|termination|purg(?:e|es|ing)|erasure|wiping|changes?|modifications?|updates?|creations?|mutations?|writes?|destructive\s+(?:actions?|ops|operations?)|(?:delete|remove|destroy|terminate|drop|release|purge)\s+(?:allowed|permitted|authorized))\b`)
+	reENActionBanPred       = regexp.MustCompile(`(?i)\b(?:deletions?|removals?|destruction|termination|purg(?:e|es|ing)|changes?|modifications?|updates?|creations?|mutations?)(?:\s+of\s+(?:(?:the|this|that|any|all|live|prod|production|staging)\s+){0,2}(?:[a-z0-9][a-z0-9._-]*\s+)?(?:floating[\s-]+ips?|fips?|virtual[\s-]+machines?|vms?|instances?|pods?|containers?|functions?|workloads?|subnets?|vpcs?|volumes?|disks?|pvcs?|storage|resources?|[a-z0-9][a-z0-9._-]*))?\s+(?:(?:is|are)\s+)?(?:(?:strictly|explicitly|currently|completely|absolutely|totally|now|here)\s+)?(?:not\s+(?:allowed|permitted|authorized)|prohibited|forbidden|disallowed)\b`)
+	reENDryRunOrReadOnly    = regexp.MustCompile(`(?i)\b(?:dry[\s-]+run(?:\s+only)?|simulation\s+mode|read[\s-]+only(?:\s+mode)?|preview\s+only|plan\s+only|what[\s-]+if\s+only)\b`)
+	reDelENKindObj          = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+(?:(?:the|this|that|my|attached|existing|old|unused|orphaned|current|target|specified)\s+)*(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:\s*:\s*|\s+)(?:(?:named|called|name)\s+)?([a-z0-9][a-z0-9._-]*)\b`)
+	reDelENKindVrb          = regexp.MustCompile(`(?i)\b(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)\s+(?:delete|remove|destroy|drop|release|terminate|purge)\s+(?:the\s+)?(?:(?:named|called|name)\s+)?([a-z0-9][a-z0-9._-]*)\b`)
+	reDelENObjKind          = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+(?:(?:the|this|that|my)\s+)?([a-z0-9][a-z0-9._-]*)\s+(floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:\s|$|[.,;)'"])`)
+	reDelENBare             = regexp.MustCompile(`(?i)\b(?:delete|remove|destroy|drop|release|terminate|purge)\s+(?:(?:the|this|that|my|attached|existing|old|unused|orphaned|current|target|specified)\s+)*(?:(?:named|called|name)\s+)?([a-z0-9][a-z0-9._-]*)\b`)
 
 	reDelKOObjKind = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9._-]*)(?:의)?\s*(공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:을|를|이|가|만|은|는|도|의)?\s*(?:(?:지금|바로|즉시|완전히|영구|우선|먼저|다시)\s+)*(?:삭제|제거|해제|폐기)`)
 	reDelKOKindObj = regexp.MustCompile(`(?i)(?:^|[\s(])(공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|floating[\s-]+ip|fip|virtual[\s-]+machine|vm|instance|pod|container|function|workload|subnet|vpc|volume|disk|pvc|storage)(?:\s*:\s*|\s+)([a-z0-9][a-z0-9._-]*)(?:을|를|이|가|만|은|는|도|의)?\s*(?:(?:지금|바로|즉시|완전히|영구|우선|먼저|다시)\s+)*(?:삭제|제거|해제|폐기)`)
@@ -211,26 +212,96 @@ func consumeENPossessiveSuffix(s string, wordStart, wordEnd int, wordQuoted bool
 	return 0, false
 }
 
-func hasImmediatePossessiveMark(s string, wordStart, wordEnd int) bool {
-	if wordEnd > len(s) || wordEnd <= wordStart {
+func hasLeadingPossessiveSuffix(s string, pos int, allowBareS bool) bool {
+	if pos < 0 || pos >= len(s) {
 		return false
 	}
-	rest := s[wordEnd:]
-	if len(rest) >= 2 && rest[0] == '\'' && (rest[1] == 's' || rest[1] == 'S') && isENPossessiveFollowByteOK(s, wordEnd+2) {
+	rest := s[pos:]
+	if len(rest) >= 2 && rest[0] == '\'' && (rest[1] == 's' || rest[1] == 'S') && isENPossessiveFollowByteOK(s, pos+2) {
 		return true
 	}
-	if (strings.HasPrefix(rest, "’s") || strings.HasPrefix(rest, "’S")) && isENPossessiveFollowByteOK(s, wordEnd+len("’s")) {
+	if (strings.HasPrefix(rest, "’s") || strings.HasPrefix(rest, "’S")) && isENPossessiveFollowByteOK(s, pos+len("’s")) {
 		return true
 	}
-	if s[wordEnd-1] == 's' || s[wordEnd-1] == 'S' {
-		if len(rest) >= 1 && rest[0] == '\'' && isENPossessiveFollowByteOK(s, wordEnd+1) {
+	if allowBareS {
+		if rest[0] == '\'' && isENPossessiveFollowByteOK(s, pos+1) {
 			return true
 		}
-		if strings.HasPrefix(rest, "’") && isENPossessiveFollowByteOK(s, wordEnd+len("’")) {
+		if strings.HasPrefix(rest, "’") && isENPossessiveFollowByteOK(s, pos+len("’")) {
 			return true
 		}
 	}
 	return false
+}
+
+func hasImmediatePossessiveMark(s string, wordStart, wordEnd int) bool {
+	if wordEnd > len(s) || wordEnd <= wordStart {
+		return false
+	}
+	return hasLeadingPossessiveSuffix(s, wordEnd, s[wordEnd-1] == 's' || s[wordEnd-1] == 'S')
+}
+
+func skipBalancedBracketSpan(s string, pos int) (int, bool, bool) {
+	if pos < 0 || pos >= len(s) {
+		return 0, false, false
+	}
+	openR, openW := utf8.DecodeRuneInString(s[pos:])
+	var firstClose rune
+	switch openR {
+	case '(':
+		firstClose = ')'
+	case '[':
+		firstClose = ']'
+	case '{':
+		firstClose = '}'
+	case '（':
+		firstClose = '）'
+	default:
+		return 0, false, false
+	}
+	var stackBuf [16]rune
+	stack := stackBuf[:0]
+	stack = append(stack, firstClose)
+	var lastNonWSByte byte
+	for i := pos + openW; i < len(s); {
+		r, w := utf8.DecodeRuneInString(s[i:])
+		if w < 1 {
+			w = 1
+		}
+		switch r {
+		case '(':
+			stack = append(stack, ')')
+			lastNonWSByte = 0
+		case '[':
+			stack = append(stack, ']')
+			lastNonWSByte = 0
+		case '{':
+			stack = append(stack, '}')
+			lastNonWSByte = 0
+		case '（':
+			stack = append(stack, '）')
+			lastNonWSByte = 0
+		case ')', ']', '}', '）':
+			if len(stack) == 0 || stack[len(stack)-1] != r {
+				return 0, false, false
+			}
+			stack = stack[:len(stack)-1]
+			if len(stack) == 0 {
+				return i + w, lastNonWSByte == 's' || lastNonWSByte == 'S', true
+			}
+			lastNonWSByte = 0
+		default:
+			if w == 1 {
+				if !isASCIIWhitespace(s[i]) {
+					lastNonWSByte = s[i]
+				}
+			} else if !unicode.IsSpace(r) {
+				lastNonWSByte = 0
+			}
+		}
+		i += w
+	}
+	return 0, false, false
 }
 
 func consumeENWordOrIdent(s string, pos int) (string, string, int, int, bool) {
@@ -568,7 +639,42 @@ func isENDeterminer(tok string) bool {
 	}
 }
 
-func isENActionVerbNounUse(scan string, start, end int) bool {
+type enActionVerbAnalysis struct {
+	hasNegatedActionVerb  bool
+	hasAnyActionableVerb  bool
+	lastActionableVerbEnd int
+	lastTopActionableEnd  int
+	unconsumedNegAtEnd    bool
+}
+
+func isENActionLocalDelim(b byte) bool {
+	switch b {
+	case ',', ';', ':', '(', '[', '{', '"', '`', '\n', '.', '!', '?':
+		return true
+	default:
+		return false
+	}
+}
+
+func advanceENNegFlag(scan string, segStart, scannedTo, target int, curFlag bool, check func(string) bool) (int, bool) {
+	if target <= scannedTo {
+		return scannedTo, curFlag
+	}
+	if curFlag {
+		return target, true
+	}
+	chunkStart := scannedTo - 40
+	if chunkStart < segStart {
+		chunkStart = segStart
+	}
+	for chunkStart > segStart && chunkStart < scannedTo &&
+		(isIdentifierChar(scan[chunkStart-1]) || (scan[chunkStart-1] == '.' && chunkStart >= 2 && isIdentifierChar(scan[chunkStart-2]))) {
+		chunkStart++
+	}
+	return target, check(scan[chunkStart:target])
+}
+
+func isENActionVerbNounUseSinglePass(scan string, start, end, lastDelimPos int, fields *[5]string, nFields int, localPendingNeg, clausePendingNeg bool) bool {
 	word := strings.TrimSpace(scan[start:end])
 	if word == "" || strings.HasSuffix(word, "ing") || strings.Contains(word, " ") {
 		return false
@@ -577,45 +683,38 @@ func isENActionVerbNounUse(scan string, start, end int) bool {
 	if !nounHomonym && !strings.HasSuffix(word, "ed") {
 		return false
 	}
-	cut := strings.LastIndexAny(scan[:start], ",;:([{\"`\n.!?")
-	localBefore := scan[:start]
-	if cut >= 0 {
-		localBefore = scan[cut+1 : start]
-	}
-	localBefore = strings.TrimSpace(localBefore)
-	if hasUnresolvedEnglishNegation(localBefore) {
+	if localPendingNeg {
 		return false
 	}
-	if cut >= 0 && scan[cut] == ',' && hasUnconsumedNegationBeforePos(scan, start) {
+	if lastDelimPos >= 0 && scan[lastDelimPos] == ',' && clausePendingNeg {
 		return false
 	}
-	fields := strings.Fields(localBefore)
-	if len(fields) > 0 {
-		last := strings.Trim(fields[len(fields)-1], "'\"")
+	if nFields > 0 {
+		last := strings.Trim(fields[nFields-1], "'\"")
 		if isENVerbAuxOrBarrier(last) || last == "to" {
 			return false
 		}
 	}
 	if nounHomonym {
-		after := strings.TrimLeft(scan[end:], " \t")
-		if strings.HasPrefix(after, "#") {
+		afterPos := skipHorizWS(scan, end)
+		if afterPos < len(scan) && scan[afterPos] == '#' {
 			return true
 		}
-		if after == "" || strings.ContainsAny(after[:1], ",;:.)]}!?([{\"") {
-			if len(fields) > 0 || isENNonCommandNounHomonym(word) {
+		if afterPos == len(scan) || strings.IndexByte(",;:.)]}!?([{\"", scan[afterPos]) >= 0 {
+			if nFields > 0 || isENNonCommandNounHomonym(word) {
 				return true
 			}
 		}
 	}
-	if len(fields) == 0 {
+	if nFields == 0 {
 		return false
 	}
-	limit := len(fields)
+	limit := nFields
 	if limit > 4 {
 		limit = 4
 	}
 	for step := 1; step <= limit; step++ {
-		idx := len(fields) - step
+		idx := nFields - step
 		rawTok := fields[idx]
 		tok := strings.Trim(rawTok, "'\"")
 		if isENVerbAuxOrBarrier(tok) {
@@ -640,50 +739,164 @@ func isENActionVerbNounUse(scan string, start, end int) bool {
 	return false
 }
 
-func hasNegatedEnglishActionVerb(scan string) bool {
+func analyzeENActionVerbs(scan string) enActionVerbAnalysis {
+	var res enActionVerbAnalysis
+	locs := reENActionOrTouchVerb.FindAllStringIndex(scan, -1)
 	depths := computeDelimiterDepths(scan)
-	segStart := 0
+
+	cursor := 0
+	lastDelimPos := -1
+	clauseNegSegStart := 0
+	clauseNegScannedTo := 0
+	pendingClauseNeg := false
+	localNegSegStart := 0
+	localNegScannedTo := 0
+	pendingLocalUnresolvedNeg := false
+	verbNegSegStart := 0
+	verbNegScannedTo := 0
+	pendingVerbNeg := false
 	seenTopVerb := false
-	for _, loc := range reENActionOrTouchVerb.FindAllStringIndex(scan, -1) {
-		inDelim := loc[0] < len(depths) && depths[loc[0]] > 0
-		if inDelim && seenTopVerb {
-			continue
+
+	var toks [5][2]int
+	tokCount := 0
+	inTok := false
+	tokStart := 0
+
+	pushTok := func(s, e int) {
+		if e <= s {
+			return
 		}
-		if isENActionVerbNounUse(scan, loc[0], loc[1]) {
-			continue
+		if tokCount < 5 {
+			toks[tokCount] = [2]int{s, e}
+			tokCount++
+			return
 		}
-		if hasEnglishNegationPrefix(scan[segStart:loc[0]]) {
-			return true
-		}
-		if !inDelim {
-			if !isENNonCommandAuxVerb(strings.TrimSpace(scan[loc[0]:loc[1]])) {
-				seenTopVerb = true
+		toks[0] = toks[1]
+		toks[1] = toks[2]
+		toks[2] = toks[3]
+		toks[3] = toks[4]
+		toks[4] = [2]int{s, e}
+	}
+
+	advanceCursor := func(to int) {
+		for cursor < to {
+			b := scan[cursor]
+			if b < utf8.RuneSelf {
+				if isENActionLocalDelim(b) {
+					lastDelimPos = cursor
+					localNegSegStart = cursor + 1
+					localNegScannedTo = cursor + 1
+					pendingLocalUnresolvedNeg = false
+					inTok = false
+					tokCount = 0
+					if cursor < len(depths) && depths[cursor] == 0 &&
+						(b == ';' || b == '\n' || ((b == '.' || b == '!' || b == '?') && (cursor+1 >= len(scan) || scan[cursor+1] == ' ' || scan[cursor+1] == '\t'))) {
+						clauseNegSegStart = cursor + 1
+						clauseNegScannedTo = cursor + 1
+						pendingClauseNeg = false
+					}
+				} else if b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f' {
+					if inTok {
+						pushTok(tokStart, cursor)
+						inTok = false
+					}
+				} else if !inTok {
+					inTok = true
+					tokStart = cursor
+				}
+				cursor++
+				continue
 			}
-			segStart = loc[1]
+			r, w := utf8.DecodeRuneInString(scan[cursor:])
+			if w < 1 {
+				w = 1
+			}
+			if unicode.IsSpace(r) {
+				if inTok {
+					pushTok(tokStart, cursor)
+					inTok = false
+				}
+			} else if !inTok {
+				inTok = true
+				tokStart = cursor
+			}
+			cursor += w
 		}
 	}
-	return false
+
+	for _, loc := range locs {
+		advanceCursor(loc[0])
+		localNegScannedTo, pendingLocalUnresolvedNeg = advanceENNegFlag(scan, localNegSegStart, localNegScannedTo, loc[0], pendingLocalUnresolvedNeg, hasUnresolvedEnglishNegation)
+		if lastDelimPos >= 0 && scan[lastDelimPos] == ',' {
+			clauseNegScannedTo, pendingClauseNeg = advanceENNegFlag(scan, clauseNegSegStart, clauseNegScannedTo, loc[0], pendingClauseNeg, hasEnglishNegationPrefix)
+		}
+
+		var fields [5]string
+		nFields := 0
+		if inTok && tokStart < loc[0] {
+			if tokCount == 5 {
+				for i := 0; i < 4; i++ {
+					fields[i] = scan[toks[i+1][0]:toks[i+1][1]]
+				}
+				fields[4] = scan[tokStart:loc[0]]
+				nFields = 5
+			} else {
+				for i := 0; i < tokCount; i++ {
+					fields[i] = scan[toks[i][0]:toks[i][1]]
+				}
+				fields[tokCount] = scan[tokStart:loc[0]]
+				nFields = tokCount + 1
+			}
+		} else {
+			for i := 0; i < tokCount; i++ {
+				fields[i] = scan[toks[i][0]:toks[i][1]]
+			}
+			nFields = tokCount
+		}
+
+		nounUse := isENActionVerbNounUseSinglePass(scan, loc[0], loc[1], lastDelimPos, &fields, nFields, pendingLocalUnresolvedNeg, pendingClauseNeg)
+		if !nounUse {
+			res.hasAnyActionableVerb = true
+			res.lastActionableVerbEnd = loc[1]
+			inDelim := loc[0] < len(depths) && depths[loc[0]] > 0
+			if !(inDelim && seenTopVerb) && !res.hasNegatedActionVerb {
+				verbNegScannedTo, pendingVerbNeg = advanceENNegFlag(scan, verbNegSegStart, verbNegScannedTo, loc[0], pendingVerbNeg, hasEnglishNegationPrefix)
+				if pendingVerbNeg {
+					res.hasNegatedActionVerb = true
+				}
+			}
+			if !inDelim {
+				if !isENNonCommandAuxVerb(strings.TrimSpace(scan[loc[0]:loc[1]])) {
+					seenTopVerb = true
+				}
+				res.lastTopActionableEnd = loc[1]
+				verbNegSegStart = loc[1]
+				verbNegScannedTo = loc[1]
+				pendingVerbNeg = false
+				clauseNegSegStart = loc[1]
+				clauseNegScannedTo = loc[1]
+				pendingClauseNeg = false
+			}
+		}
+		advanceCursor(loc[1])
+	}
+
+	advanceCursor(len(scan))
+	_, res.unconsumedNegAtEnd = advanceENNegFlag(scan, clauseNegSegStart, clauseNegScannedTo, len(scan), pendingClauseNeg, hasEnglishNegationPrefix)
+	return res
+}
+
+func hasNegatedEnglishActionVerb(scan string) bool {
+	return analyzeENActionVerbs(scan).hasNegatedActionVerb
 }
 
 func hasAnyActionableENVerb(scan string) bool {
-	for _, loc := range reENActionOrTouchVerb.FindAllStringIndex(scan, -1) {
-		if !isENActionVerbNounUse(scan, loc[0], loc[1]) {
-			return true
-		}
-	}
-	return false
+	return analyzeENActionVerbs(scan).hasAnyActionableVerb
 }
 
 func hasEnglishActionProhibitionTail(scan string) bool {
-	allLocs := reENActionOrTouchVerb.FindAllStringIndex(scan, -1)
-	for i := len(allLocs) - 1; i >= 0; i-- {
-		loc := allLocs[i]
-		if isENActionVerbNounUse(scan, loc[0], loc[1]) {
-			continue
-		}
-		return hasEnglishProhibitionTail(scan[loc[1]:])
-	}
-	return false
+	a := analyzeENActionVerbs(scan)
+	return a.hasAnyActionableVerb && hasEnglishProhibitionTail(scan[a.lastActionableVerbEnd:])
 }
 
 func hasOpenEnglishNegationLeadWithoutVerb(scan string) bool {
@@ -711,31 +924,7 @@ func hasUnconsumedNegationBeforePos(scan string, verbStart int) bool {
 	if verbStart <= 0 || verbStart > len(scan) {
 		return false
 	}
-	clauseStart := 0
-	depths := computeDelimiterDepths(scan[:verbStart])
-	for i := verbStart - 1; i >= 0; i-- {
-		if i < len(depths) && depths[i] > 0 {
-			continue
-		}
-		if scan[i] == ';' || scan[i] == '\n' ||
-			((scan[i] == '.' || scan[i] == '!' || scan[i] == '?') && (i+1 >= verbStart || scan[i+1] == ' ' || scan[i+1] == '\t')) {
-			clauseStart = i + 1
-			break
-		}
-	}
-	prefix := scan[clauseStart:verbStart]
-	lastVerbEnd := 0
-	for _, loc := range reENActionOrTouchVerb.FindAllStringIndex(prefix, -1) {
-		absStart := clauseStart + loc[0]
-		absEnd := clauseStart + loc[1]
-		if absStart < len(depths) && depths[absStart] > 0 {
-			continue
-		}
-		if !isENActionVerbNounUse(scan, absStart, absEnd) {
-			lastVerbEnd = loc[1]
-		}
-	}
-	return hasEnglishNegationPrefix(strings.TrimSpace(prefix[lastVerbEnd:]))
+	return analyzeENActionVerbs(scan[:verbStart]).unconsumedNegAtEnd
 }
 
 func hasOpenEnglishNegationScope(segment string, tctx *TenantContext) bool {
@@ -818,7 +1007,8 @@ func isClauseNegatedOrProtective(clause string, tctx *TenantContext) bool {
 	if hasExplicitENActionBanOrDryRunCue(scan) {
 		return true
 	}
-	if hasNegatedEnglishActionVerb(scan) || hasEnglishActionProhibitionTail(scan) {
+	enAnalysis := analyzeENActionVerbs(scan)
+	if enAnalysis.hasNegatedActionVerb || (enAnalysis.hasAnyActionableVerb && hasEnglishProhibitionTail(scan[enAnalysis.lastActionableVerbEnd:])) {
 		return true
 	}
 	if !hasExplicitActionKeywordWithContext(normalized, tctx) {
@@ -827,7 +1017,7 @@ func isClauseNegatedOrProtective(clause string, tctx *TenantContext) bool {
 			containsAny(scan, "유지", "보존", "남기", "남겨", "놔두", "그대로", "보호", "제외", "건드리지", "금지", "불가") {
 			return true
 		}
-		if hasUnresolvedEnglishNegation(scan) || hasEnglishProhibitionTail(scan) || (!hasAnyActionableENVerb(scan) && containsAnyWholeWord(scan, "not", "neither", "nor")) {
+		if hasUnresolvedEnglishNegation(scan) || hasEnglishProhibitionTail(scan) || (!enAnalysis.hasAnyActionableVerb && containsAnyWholeWord(scan, "not", "neither", "nor")) {
 			return true
 		}
 	}
@@ -2689,6 +2879,17 @@ func hasBracketedRestrictionOrHyphenatedProhibition(inner string) bool {
 			}
 		}
 	}
+	if containsAnyWholeWord(low, "only", "solely", "merely", "exclusively", "except", "excluding") ||
+		containsAny(low, "instead of", "rather than", "other than") {
+		return true
+	}
+	if reKOBracketExclusiveMan.MatchString(low) {
+		return true
+	}
+	if strings.ContainsAny(low, "-_") &&
+		hasExplicitENActionBanOrDryRunCue(strings.NewReplacer("-", " ", "_", " ").Replace(low)) {
+		return true
+	}
 	for pos := 0; pos < len(low); {
 		if !isASCIIWordByte(low[pos]) {
 			pos++
@@ -2745,30 +2946,131 @@ func hasBracketedRestrictionOrHyphenatedProhibition(inner string) bool {
 	return false
 }
 
+type balancedBracketSpan struct {
+	start    int
+	end      int
+	openW    int
+	closeW   int
+	isSquare bool
+}
+
+func extractMaximalBalancedBracketSpans(clause string) []balancedBracketSpan {
+	type stackEntry struct {
+		start    int
+		openW    int
+		closeR   rune
+		kindIdx  int
+		isSquare bool
+	}
+	var stack []stackEntry
+	var openCounts [3]int
+	var closed []balancedBracketSpan
+	for i := 0; i < len(clause); {
+		r, w := utf8.DecodeRuneInString(clause[i:])
+		if w < 1 {
+			w = 1
+		}
+		switch r {
+		case '(':
+			openCounts[0]++
+			stack = append(stack, stackEntry{start: i, openW: w, closeR: ')', kindIdx: 0, isSquare: false})
+		case '（':
+			openCounts[1]++
+			stack = append(stack, stackEntry{start: i, openW: w, closeR: '）', kindIdx: 1, isSquare: false})
+		case '[':
+			openCounts[2]++
+			stack = append(stack, stackEntry{start: i, openW: w, closeR: ']', kindIdx: 2, isSquare: true})
+		case ')', '）', ']':
+			closeIdx := 0
+			switch r {
+			case '）':
+				closeIdx = 1
+			case ']':
+				closeIdx = 2
+			}
+			if openCounts[closeIdx] == 0 {
+				i += w
+				continue
+			}
+			for len(stack) > 0 {
+				top := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				openCounts[top.kindIdx]--
+				if top.closeR == r {
+					closed = append(closed, balancedBracketSpan{
+						start:    top.start,
+						end:      i + w,
+						openW:    top.openW,
+						closeW:   w,
+						isSquare: top.isSquare,
+					})
+					break
+				}
+			}
+		}
+		i += w
+	}
+	if len(closed) <= 1 {
+		return closed
+	}
+	sort.Slice(closed, func(i, j int) bool {
+		if closed[i].start != closed[j].start {
+			return closed[i].start < closed[j].start
+		}
+		return closed[i].end > closed[j].end
+	})
+	maximal := closed[:0]
+	maxEnd := 0
+	for _, sp := range closed {
+		if sp.start >= maxEnd {
+			maximal = append(maximal, sp)
+			maxEnd = sp.end
+		}
+	}
+	return maximal
+}
+
 func hasPreservedProtectiveParenthetical(clause string, tctx *TenantContext) bool {
-	for _, m := range reParenSpan.FindAllStringIndex(clause, -1) {
-		inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(clause[m[0]:m[1]], "("), ")"))
+	if !strings.ContainsAny(clause, "()[]（）") {
+		return false
+	}
+	spans := extractMaximalBalancedBracketSpans(clause)
+	if len(spans) == 0 {
+		return false
+	}
+	hasSquare := false
+	for _, sp := range spans {
+		if sp.isSquare {
+			hasSquare = true
+			continue
+		}
+		inner := strings.TrimSpace(clause[sp.start+sp.openW : sp.end-sp.closeW])
 		if inner != "" && (isClauseNegatedOrProtective(inner, tctx) || hasBracketedRestrictionOrHyphenatedProhibition(inner)) {
 			return true
 		}
 	}
-	bracketLocs := reSquareBracketSpan.FindAllStringIndex(clause, -1)
-	if len(bracketLocs) > 0 {
+	if hasSquare {
 		var outerB strings.Builder
 		last := 0
-		for _, m := range bracketLocs {
-			if m[0] > last {
-				outerB.WriteString(clause[last:m[0]])
+		for _, sp := range spans {
+			if !sp.isSquare {
+				continue
+			}
+			if sp.start > last {
+				outerB.WriteString(clause[last:sp.start])
 				outerB.WriteByte(' ')
 			}
-			last = m[1]
+			last = sp.end
 		}
 		if last < len(clause) {
 			outerB.WriteString(clause[last:])
 		}
 		outerSummary := summarizeOuterClauseRefs(outerB.String(), tctx)
-		for _, m := range bracketLocs {
-			inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(clause[m[0]:m[1]], "["), "]"))
+		for _, sp := range spans {
+			if !sp.isSquare {
+				continue
+			}
+			inner := strings.TrimSpace(clause[sp.start+sp.openW : sp.end-sp.closeW])
 			if inner == "" {
 				continue
 			}
@@ -2927,10 +3229,40 @@ func hasENPossessiveOnOrRightAfterMatch(s string, targetStart, targetEnd, matchE
 	if hasImmediatePossessiveMark(s, targetStart, targetEnd) {
 		return true
 	}
-	pos := skipHorizWS(s, matchEnd)
-	if _, _, wStart, wEnd, ok := consumeENWordOrIdent(s, pos); ok {
+	if matchEnd > targetEnd && matchEnd <= len(s) && hasImmediatePossessiveMark(s, targetStart, matchEnd) {
+		return true
+	}
+	scanTrailingPossessive := func(startPos int, lastS bool) (int, bool) {
+		p := skipHorizWS(s, startPos)
+		for p < len(s) {
+			if hasLeadingPossessiveSuffix(s, p, lastS) {
+				return p, true
+			}
+			if closeEnd, innerLastS, ok := skipBalancedBracketSpan(s, p); ok {
+				if hasLeadingPossessiveSuffix(s, closeEnd, innerLastS) {
+					return closeEnd, true
+				}
+				p = skipHorizWS(s, closeEnd)
+				lastS = innerLastS
+				continue
+			}
+			break
+		}
+		return p, false
+	}
+	lastS := matchEnd > 0 && matchEnd <= len(s) && (s[matchEnd-1] == 's' || s[matchEnd-1] == 'S')
+	pos, found := scanTrailingPossessive(matchEnd, lastS)
+	if found {
+		return true
+	}
+	if _, wLow, wStart, wEnd, ok := consumeENWordOrIdent(s, pos); ok {
 		if hasImmediatePossessiveMark(s, wStart, wEnd) {
 			return true
+		}
+		if !isENNounIntroPrep(wLow) && !isENVerbAuxOrBarrier(wLow) && wLow != "to" {
+			if _, foundAfterWord := scanTrailingPossessive(wEnd, s[wEnd-1] == 's' || s[wEnd-1] == 'S'); foundAfterWord {
+				return true
+			}
 		}
 	}
 	return false
@@ -2950,8 +3282,15 @@ func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets 
 	if hasUnresolvedProt || detectActionWithContext(cleaned, tctx) != ActionDelete {
 		return nil
 	}
-	isKODelete := reKODelVerb.MatchString(cleaned)
-	if !isKODelete && (clauseMentionsFloatingIPOrLiteralIP(clause) || clauseMentionsFloatingIPOrLiteralIP(cleaned)) {
+	hasFIPOrLiteralIP := clauseMentionsFloatingIPOrLiteralIP(clause) || clauseMentionsFloatingIPOrLiteralIP(cleaned)
+	depths := computeDelimiterDepths(cleaned)
+	var topKODelLocs [][]int
+	for _, loc := range reKODelVerb.FindAllStringIndex(cleaned, -1) {
+		if loc[0] < len(depths) && depths[loc[0]] == 0 {
+			topKODelLocs = append(topKODelLocs, loc)
+		}
+	}
+	if hasFIPOrLiteralIP && len(topKODelLocs) == 0 {
 		return nil
 	}
 
@@ -2970,7 +3309,7 @@ func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets 
 		return false
 	}
 
-	add := func(s, e int, targetRaw, kindRaw string, forceKind string, forceExpKind bool, forceExpWorkload bool) {
+	add := func(s, e int, targetRaw, kindRaw string, forceKind string, forceExpKind bool, forceExpWorkload bool, fromKO bool) {
 		tok := strings.ToLower(strings.TrimSpace(targetRaw))
 		if isDisallowedDeleteTargetToken(tok) {
 			return
@@ -2987,7 +3326,7 @@ func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets 
 			ek = pExp
 			ew = pWork
 		}
-		if !isKODelete && (k == KindFloatingIP || isStandaloneIPOrPrefix(tok)) {
+		if !fromKO && (k == KindFloatingIP || isStandaloneIPOrPrefix(tok)) {
 			blocked = true
 			return
 		}
@@ -3008,75 +3347,86 @@ func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets 
 		})
 	}
 
-	for _, m := range reDelENKindObj.FindAllStringSubmatchIndex(cleaned, -1) {
-		if hasENPossessiveOnOrRightAfterMatch(cleaned, m[4], m[5], m[1]) {
+	if !hasFIPOrLiteralIP {
+		for _, m := range reDelENKindObj.FindAllStringSubmatchIndex(cleaned, -1) {
+			if hasENPossessiveOnOrRightAfterMatch(cleaned, m[4], m[5], m[1]) {
+				return nil
+			}
+			add(m[0], m[1], cleaned[m[4]:m[5]], cleaned[m[2]:m[3]], "", false, false, false)
+		}
+		for _, m := range reDelENKindVrb.FindAllStringSubmatchIndex(cleaned, -1) {
+			if hasENPossessiveOnOrRightAfterMatch(cleaned, m[4], m[5], m[1]) {
+				return nil
+			}
+			add(m[0], m[1], cleaned[m[4]:m[5]], cleaned[m[2]:m[3]], "", false, false, false)
+		}
+		for _, m := range reDelENObjKind.FindAllStringSubmatchIndex(cleaned, -1) {
+			if hasENPossessiveOnOrRightAfterMatch(cleaned, m[2], m[3], m[5]) {
+				return nil
+			}
+			add(m[0], m[1], cleaned[m[2]:m[3]], cleaned[m[4]:m[5]], "", false, false, false)
+		}
+		for _, m := range reDelENBare.FindAllStringSubmatchIndex(cleaned, -1) {
+			if overlaps(m[0], m[1]) {
+				continue
+			}
+			if hasENPossessiveOnOrRightAfterMatch(cleaned, m[2], m[3], m[1]) {
+				return nil
+			}
+			add(m[0], m[1], cleaned[m[2]:m[3]], "", "", false, false, false)
+		}
+		if blocked {
 			return nil
 		}
-		add(m[0], m[1], cleaned[m[4]:m[5]], cleaned[m[2]:m[3]], "", false, false)
-	}
-	for _, m := range reDelENKindVrb.FindAllStringSubmatchIndex(cleaned, -1) {
-		if hasENPossessiveOnOrRightAfterMatch(cleaned, m[4], m[5], m[1]) {
-			return nil
-		}
-		add(m[0], m[1], cleaned[m[4]:m[5]], cleaned[m[2]:m[3]], "", false, false)
-	}
-	for _, m := range reDelENObjKind.FindAllStringSubmatchIndex(cleaned, -1) {
-		if hasENPossessiveOnOrRightAfterMatch(cleaned, m[2], m[3], m[1]) {
-			return nil
-		}
-		add(m[0], m[1], cleaned[m[2]:m[3]], cleaned[m[4]:m[5]], "", false, false)
-	}
-	for _, m := range reDelENBare.FindAllStringSubmatchIndex(cleaned, -1) {
-		if overlaps(m[0], m[1]) {
-			continue
-		}
-		if hasENPossessiveOnOrRightAfterMatch(cleaned, m[2], m[3], m[1]) {
-			return nil
-		}
-		add(m[0], m[1], cleaned[m[2]:m[3]], "", "", false, false)
-	}
-	if blocked {
-		return nil
 	}
 
-	for _, m := range reDelKOObjKind.FindAllStringSubmatchIndex(cleaned, -1) {
-		add(m[0], m[1], cleaned[m[2]:m[3]], cleaned[m[4]:m[5]], "", false, false)
-	}
-	for _, m := range reDelKOKindObj.FindAllStringSubmatchIndex(cleaned, -1) {
-		add(m[0], m[1], cleaned[m[4]:m[5]], cleaned[m[2]:m[3]], "", false, false)
-	}
-	for _, m := range reDelKOBare.FindAllStringSubmatchIndex(cleaned, -1) {
-		if overlaps(m[0], m[1]) {
-			continue
-		}
-		add(m[0], m[1], cleaned[m[2]:m[3]], "", "", false, false)
+	isTopLevelKOMatch := func(start, end int) bool {
+		return start >= 0 && end > start && end <= len(depths) && depths[start] == 0 && depths[end-1] == 0
 	}
 
-	if len(out) == 0 {
-		delLocs := reKODelVerb.FindAllStringIndex(cleaned, -1)
-		if len(delLocs) > 0 {
-			beforeDel := cleaned[:delLocs[len(delLocs)-1][0]]
+	if len(topKODelLocs) > 0 {
+		for _, m := range reDelKOObjKind.FindAllStringSubmatchIndex(cleaned, -1) {
+			if !isTopLevelKOMatch(m[2], m[1]) {
+				continue
+			}
+			add(m[0], m[1], cleaned[m[2]:m[3]], cleaned[m[4]:m[5]], "", false, false, true)
+		}
+		for _, m := range reDelKOKindObj.FindAllStringSubmatchIndex(cleaned, -1) {
+			if !isTopLevelKOMatch(m[2], m[1]) {
+				continue
+			}
+			add(m[0], m[1], cleaned[m[4]:m[5]], cleaned[m[2]:m[3]], "", false, false, true)
+		}
+		for _, m := range reDelKOBare.FindAllStringSubmatchIndex(cleaned, -1) {
+			if !isTopLevelKOMatch(m[2], m[1]) || overlaps(m[0], m[1]) {
+				continue
+			}
+			add(m[0], m[1], cleaned[m[2]:m[3]], "", "", false, false, true)
+		}
+
+		if len(out) == 0 {
+			beforeDel := cleaned[:topKODelLocs[len(topKODelLocs)-1][0]]
 			isRelTail := func(end int) bool {
 				tail := strings.TrimSpace(beforeDel[end:])
 				return reRelVerbSuffix.MatchString(tail)
 			}
 			for _, m := range reKOAccKindObj.FindAllStringSubmatchIndex(beforeDel, -1) {
-				if isRelTail(m[1]) {
+				if !isTopLevelKOMatch(m[2], m[1]) || isRelTail(m[1]) {
 					continue
 				}
-				add(m[0], m[1], beforeDel[m[4]:m[5]], beforeDel[m[2]:m[3]], "", false, false)
+				add(m[0], m[1], beforeDel[m[4]:m[5]], beforeDel[m[2]:m[3]], "", false, false, true)
 			}
 			for _, m := range reKOAccObjKind.FindAllStringSubmatchIndex(beforeDel, -1) {
-				if isRelTail(m[1]) {
+				if !isTopLevelKOMatch(m[2], m[1]) || isRelTail(m[1]) {
 					continue
 				}
-				add(m[0], m[1], beforeDel[m[2]:m[3]], beforeDel[m[4]:m[5]], "", false, false)
+				add(m[0], m[1], beforeDel[m[2]:m[3]], beforeDel[m[4]:m[5]], "", false, false, true)
 			}
 			for _, m := range reKOAccBare.FindAllStringSubmatchIndex(beforeDel, -1) {
-				if overlaps(m[0], m[1]) || isRelTail(m[1]) {
+				if !isTopLevelKOMatch(m[2], m[1]) || overlaps(m[0], m[1]) || isRelTail(m[1]) {
 					continue
 				}
-				add(m[0], m[1], beforeDel[m[2]:m[3]], "", "", false, false)
+				add(m[0], m[1], beforeDel[m[2]:m[3]], "", "", false, false, true)
 			}
 		}
 	}

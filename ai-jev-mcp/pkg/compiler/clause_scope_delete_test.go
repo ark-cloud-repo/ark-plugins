@@ -1058,8 +1058,41 @@ func TestClauseProtectionHardeningB2A1b1a1ClauseScope(t *testing.T) {
 		{"Delete floating  IP (keep the floating IP)", ""},
 		{"Delete floating IP on VM vm-prod (VM vm-prod에서 삭제하지 마세요)", ""},
 		{"Delete VM vm-prod (203.0.113.11/32)'s floating IP", ""},
+		{"Delete VM vm-prod (floating IP만 삭제)", ""},
+		{"Delete VM vm-prod (플로팅 IP만 삭제)", ""},
+		{"Delete VM vm-prod [플로팅 IP만 삭제]", ""},
+		{"Delete VM vm-prod (203.0.113.10만 삭제)", ""},
+		{"Delete VM vm-prod (vm-prod의 플로팅 IP만 삭제)", ""},
+		{"Delete VM vm-prod, 플로팅 IP만 삭제", ""},
+		{"Delete floating IP 203.0.113.10 (삭제 요청)", ""},
+		{"Delete VM vm-prod (primary)'s volume vol-1", "vol-1"},
+		{"Delete VM vm-prod (primary)’s volume vol-1", "vol-1"},
+		{"Delete VM vm-prod 's disk", ""},
+		{"Delete VM vm-prod ’s disk", ""},
+		{"Delete VM vm-prod (primary) 's volume vol-1", "vol-1"},
+		{"Delete VM vm-prod [primary]'s volume vol-1", "vol-1"},
+		{"Delete vm-prod VM's volume vol-1", "vol-1"},
+		{"Delete vm-prod VM (primary)'s volume vol-1", "vol-1"},
+		{"Delete vm-prod 's disk", ""},
+		{"Delete vm-prod (primary) server's disk", ""},
+		{"Delete VM vm-prod (its attached volume vol-1 only)", "vol-1"},
+		{"Delete VM vm-prod [attached volume vol-1 only]", "vol-1"},
+		{"Delete VM vm-prod (attached volume (vol-1) only)", "vol-1"},
+		{"Delete VM vm-prod (attached volume vol-1 solely)", "vol-1"},
+		{"Delete VM vm-prod (볼륨 vol-1만 삭제)", "vol-1"},
+		{"Delete VM vm-prod [볼륨 vol-1만]", "vol-1"},
+		{"Delete VM vm-prod (no VM deletion allowed)", ""},
+		{"Delete VM vm-prod in staging, no VM deletion allowed", ""},
+		{"Delete VM vm-prod (no virtual machine deletion allowed)", ""},
+		{"Delete VM vm-prod in production, no production VM deletions allowed", ""},
+		{"Delete VM vm-prod (no vm-prod deletion allowed)", ""},
+		{"Delete VM vm-prod [NO-VM-DELETION-ALLOWED]", ""},
+		{"Delete VM vm-prod (deletion of VMs is not allowed)", ""},
 	}
 	for _, tc := range r1r2AndPossFIPBlocked {
+		if bound := extractBoundDeleteTargets(tc.prompt, tctx, nil); len(bound) != 0 {
+			t.Fatalf("%q: expected zero bound delete targets, got %+v", tc.prompt, bound)
+		}
 		if isDeleteTargetConfirmedInPrompt(tc.prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
 			t.Fatalf("%q: must not confirm DELETE VM vm-prod", tc.prompt)
 		}
@@ -1069,6 +1102,16 @@ func TestClauseProtectionHardeningB2A1b1a1ClauseScope(t *testing.T) {
 		if tc.checkVol != "" && isDeleteTargetConfirmedInPrompt(tc.prompt, KindVolume, tc.checkVol, nil, tctx) {
 			t.Fatalf("%q: must not confirm DELETE VOLUME %s", tc.prompt, tc.checkVol)
 		}
+	}
+
+	if gotCommaSplit := splitCommaIfActionClausesWithContext("Delete VM vm-prod in staging, no VM deletion allowed", tctx); len(gotCommaSplit) != 1 {
+		t.Fatalf("expected comma-separated nominal ban kept in single clause, got %#v", gotCommaSplit)
+	}
+	if gotAff := splitClausesWithContext("Delete VM vm-prod in staging, no VM deletion allowed", tctx); len(gotAff) != 0 {
+		t.Fatalf("expected 0 affirmative clauses for staging VM deletion ban, got %#v", gotAff)
+	}
+	if gotKOFIP := extractBoundDeleteTargets("vm-prod의 플로팅 IP 삭제해줘", tctx, nil); len(gotKOFIP) != 1 || gotKOFIP[0].Kind != KindFloatingIP || gotKOFIP[0].Target != "vm-prod" {
+		t.Fatalf("expected independently bound KO FIP delete target vm-prod, got %+v", gotKOFIP)
 	}
 
 	preserveCases := []struct {
@@ -1096,6 +1139,12 @@ func TestClauseProtectionHardeningB2A1b1a1ClauseScope(t *testing.T) {
 		{"Delete floating IP on VM vm-prod (do not delete via VM vm-prod)", "(do not delete via VM vm-prod)"},
 		{"Delete VM vm-prod's floating IP (keep behind VM vm-prod)", "(keep behind VM vm-prod)"},
 		{"Delete floating IP on VM vm-prod (do not delete off VM vm-prod)", "(do not delete off VM vm-prod)"},
+		{"Delete VM vm-prod (floating IP만 삭제)", "(floating IP만 삭제)"},
+		{"Delete VM vm-prod (플로팅 IP만 삭제)", "(플로팅 IP만 삭제)"},
+		{"Delete VM vm-prod (its attached volume vol-1 only)", "(its attached volume vol-1 only)"},
+		{"Delete VM vm-prod [attached volume vol-1 only]", "[attached volume vol-1 only]"},
+		{"Delete VM vm-prod (no VM deletion allowed)", "(no VM deletion allowed)"},
+		{"Delete VM vm-prod in staging, no VM deletion allowed", "no VM deletion allowed"},
 	}
 	for _, tc := range preserveCases {
 		afterParen := stripNegatedParentheticals(tc.prompt, tctx)
@@ -1120,6 +1169,9 @@ func TestClauseProtectionHardeningB2A1b1a1ClauseScope(t *testing.T) {
 		prompt string
 		target string
 	}{
+		{"Delete VM vm-prod", "vm-prod"},
+		{"Delete VM vm-prod [do not create a VM named web-02]", "vm-prod"},
+		{"vm-prod VM 삭제해줘", "vm-prod"},
 		{"Delete VM vm-prod (keep attached volume vol-1)", "vm-prod"},
 		{"Delete vm-prod (do not create a VM named web-02).", "vm-prod"},
 		{"Delete VM app-01 (keep attached volume app-01)", "app-01"},
@@ -1327,6 +1379,84 @@ func BenchmarkStripResolvedNegatedAndKeepPhrasesRepeated(b *testing.B) {
 				got := stripResolvedNegatedAndKeepPhrases(prompt, nil)
 				if strings.Contains(got, "app-01") {
 					b.Fatalf("expected stripped result, got %q", got)
+				}
+			}
+		})
+	}
+}
+
+func TestENActionVerbNounHomonymListLinear(t *testing.T) {
+	for _, n := range []int{8, 10, 12, 14, 100, 200, 400, 800} {
+		commaList := "check" + strings.Repeat(", the release", n)
+		if isClauseNegatedOrProtective(commaList, nil) {
+			t.Fatalf("n=%d: comma homonym list must not be flagged protective", n)
+		}
+		if hasNegatedEnglishActionVerb(commaList) {
+			t.Fatalf("n=%d: comma homonym list must not have negated verb", n)
+		}
+	}
+	for _, n := range []int{100, 200, 400, 800} {
+		spaceList := "check" + strings.Repeat(" the release", n)
+		if isClauseNegatedOrProtective(spaceList, nil) {
+			t.Fatalf("n=%d: space homonym list must not be flagged protective", n)
+		}
+		if hasNegatedEnglishActionVerb(spaceList) {
+			t.Fatalf("n=%d: space homonym list must not have negated verb", n)
+		}
+	}
+	negatedControls := []string{
+		"do not" + strings.Repeat(", the release", 20) + ", delete VM vm-prod",
+		"do not, under any circumstances, release VM vm-prod",
+	}
+	for _, prompt := range negatedControls {
+		if !isClauseNegatedOrProtective(prompt, nil) {
+			t.Fatalf("%q: expected protective/negated", prompt)
+		}
+		if !hasNegatedEnglishActionVerb(strings.ToLower(prompt)) {
+			t.Fatalf("%q: expected negated EN verb", prompt)
+		}
+	}
+	if isClauseNegatedOrProtective("delete vm-prod with no issue", nil) {
+		t.Fatal("delete vm-prod with no issue must not be flagged protective")
+	}
+	if hasNegatedEnglishActionVerb("delete vm-prod with no issue") {
+		t.Fatal("delete vm-prod with no issue must not have negated EN verb")
+	}
+}
+
+func BenchmarkENActionVerbNounHomonymList(b *testing.B) {
+	for _, n := range []int{100, 200, 400, 800} {
+		commaList := "check" + strings.Repeat(", the release", n)
+		b.Run(fmt.Sprintf("comma_list/is_clause_protective/n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if isClauseNegatedOrProtective(commaList, nil) {
+					b.Fatal("expected false")
+				}
+			}
+		})
+		b.Run(fmt.Sprintf("comma_list/has_negated_verb/n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if hasNegatedEnglishActionVerb(commaList) {
+					b.Fatal("expected false")
+				}
+			}
+		})
+		spaceList := "check" + strings.Repeat(" the release", n)
+		b.Run(fmt.Sprintf("space_list/is_clause_protective/n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if isClauseNegatedOrProtective(spaceList, nil) {
+					b.Fatal("expected false")
+				}
+			}
+		})
+		b.Run(fmt.Sprintf("space_list/has_negated_verb/n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if hasNegatedEnglishActionVerb(spaceList) {
+					b.Fatal("expected false")
 				}
 			}
 		})

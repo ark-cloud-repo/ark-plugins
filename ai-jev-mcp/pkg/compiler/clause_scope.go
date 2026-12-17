@@ -1393,15 +1393,7 @@ func hasDanglingStrongENNegLeadAfterLastVerb(left string, tctx *TenantContext) b
 	}
 	scan := strings.ToLower(maskNamedAndContextResourceNouns(norm, tctx))
 	depths := computeDelimiterDepths(scan)
-	lastVerbEnd := 0
-	for _, loc := range reENActionOrTouchVerb.FindAllStringIndex(scan, -1) {
-		if loc[0] < len(depths) && depths[loc[0]] > 0 {
-			continue
-		}
-		if !isENActionVerbNounUse(scan, loc[0], loc[1]) {
-			lastVerbEnd = loc[1]
-		}
-	}
+	lastVerbEnd := analyzeENActionVerbs(scan).lastTopActionableEnd
 	if lastVerbEnd == 0 || lastVerbEnd >= len(scan) {
 		return false
 	}
@@ -1489,6 +1481,15 @@ func canSplitActionCoordination(left, right string, tctx *TenantContext) bool {
 	}
 	if isClauseNegatedOrProtective(right, tctx) && (clauseMentionsFloatingIPOrLiteralIP(left) || clauseMentionsFloatingIPOrLiteralIP(right) || !isIndependentResolvedProtectiveSegment(right, summarizeOuterClauseRefs(left, tctx), tctx)) {
 		return false
+	}
+	if !isClauseNegatedOrProtective(left, tctx) && hasDeleteAction(left, tctx) &&
+		clauseMentionsFloatingIPOrLiteralIP(right) && hasDeleteAction(right, tctx) {
+		rightLow := strings.ToLower(right)
+		if reKOBracketExclusiveMan.MatchString(rightLow) ||
+			containsAnyWholeWord(rightLow, "only", "just", "solely", "merely", "exclusively") ||
+			hasENUnresolvedPronounWordInText(right) {
+			return false
+		}
 	}
 	if (isClauseNegatedOrProtective(left, tctx) || isOpenNegationLead(left, tctx)) &&
 		!isCompleteIndependentProtectiveLeftClause(left, right, false, tctx) {
@@ -1692,6 +1693,18 @@ func isActionWordToken(tok string) bool {
 	}
 }
 
+func isActionNounToken(tok string) bool {
+	switch strings.ToLower(strings.TrimSpace(tok)) {
+	case "deletion", "deletions", "removal", "removals", "destruction", "termination",
+		"purges", "purging", "erasure", "wiping", "changes",
+		"modification", "modifications", "updates", "creation", "creations",
+		"mutation", "mutations", "write", "writes":
+		return true
+	default:
+		return false
+	}
+}
+
 func isContextKnownResourceName(tok string, tctx *TenantContext) bool {
 	if tctx == nil || strings.TrimSpace(tok) == "" {
 		return false
@@ -1713,7 +1726,7 @@ func maskResourceNounTargets(text string, tctx *TenantContext) string {
 		capStart := searchFrom + locs[2]
 		capEnd := searchFrom + locs[3]
 		tok := cur[capStart:capEnd]
-		if !isActionWordToken(tok) || isCompoundIdentifier(tok) || isContextKnownResourceName(tok, tctx) {
+		if (!isActionWordToken(tok) && !isActionNounToken(tok)) || isCompoundIdentifier(tok) || isContextKnownResourceName(tok, tctx) {
 			cur = cur[:capStart] + " " + cur[capEnd:]
 			searchFrom = capStart + 1
 			continue
