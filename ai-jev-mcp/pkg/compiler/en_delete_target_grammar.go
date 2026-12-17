@@ -341,16 +341,18 @@ func skipImmediateTrailingPossessiveFast(s string, pos int, lastSingleClose int)
 }
 
 type enClauseScanState struct {
-	s               string
-	low             string
-	depths          []int
-	unclosedQuote   []bool
-	topLevel        []bool
-	lastBalErr      int
-	lastSingleClose int
+	s                 string
+	low               string
+	tctx              *TenantContext
+	hasFIPOrLiteralIP bool
+	depths            []int
+	unclosedQuote     []bool
+	topLevel          []bool
+	lastBalErr        int
+	lastSingleClose   int
 }
 
-func newENClauseScanState(s string) *enClauseScanState {
+func newENClauseScanState(s string, tctx *TenantContext) *enClauseScanState {
 	lastDbl, lastTick, lastCurlyDbl, lastCurlySgl, lastSingleClose := -1, -1, -1, -1, -1
 	for i := 0; i < len(s); {
 		r, w := utf8.DecodeRuneInString(s[i:])
@@ -602,13 +604,15 @@ doneUnclosedMask:
 	}
 
 	return &enClauseScanState{
-		s:               s,
-		low:             strings.ToLower(s),
-		depths:          computeDelimiterDepths(s),
-		unclosedQuote:   mask,
-		topLevel:        topLevel,
-		lastBalErr:      lastBalErr,
-		lastSingleClose: lastSingleClose,
+		s:                 s,
+		low:               strings.ToLower(s),
+		tctx:              tctx,
+		hasFIPOrLiteralIP: clauseMentionsFloatingIPOrLiteralIP(s),
+		depths:            computeDelimiterDepths(s),
+		unclosedQuote:     mask,
+		topLevel:          topLevel,
+		lastBalErr:        lastBalErr,
+		lastSingleClose:   lastSingleClose,
 	}
 }
 
@@ -1196,6 +1200,96 @@ func isStandaloneIPOrPrefix(raw string) bool {
 	return false
 }
 
+func isENUnsafeParenRestrictionOrRefWord(wLow string) bool {
+	switch wLow {
+	case "only", "just", "solely", "merely", "exclusively", "specifically",
+		"except", "excluding", "instead", "rather", "not", "no", "never",
+		"without", "unless", "but", "other", "others", "another", "else",
+		"it", "its", "itself", "them", "their", "theirs", "themselves",
+		"this", "that", "these", "those", "one", "ones", "same",
+		"nic", "nics", "interface", "interfaces", "ip", "ips", "fip", "fips",
+		"floating", "snapshot", "snapshots", "attachment", "attachments",
+		"port", "ports", "rule", "rules", "record", "records", "route", "routes",
+		"owner", "owner_kind", "workload_id", "vm_id", "pod_id", "floating_ip":
+		return true
+	default:
+		return false
+	}
+}
+
+func isSafeENDescriptiveParenthetical(st *enClauseScanState, openPos, closeEnd int) bool {
+	if openPos < 0 || closeEnd > len(st.s) || closeEnd <= openPos {
+		return false
+	}
+	raw := st.s[openPos:closeEnd]
+	stripped := stripDelimitedOuter(raw)
+	if stripped == raw {
+		if strings.HasPrefix(raw, "「") && strings.HasSuffix(raw, "」") {
+			stripped = strings.TrimSuffix(strings.TrimPrefix(raw, "「"), "」")
+		} else if strings.HasPrefix(raw, "『") && strings.HasSuffix(raw, "』") {
+			stripped = strings.TrimSuffix(strings.TrimPrefix(raw, "『"), "』")
+		}
+	}
+	inner := strings.TrimSpace(stripped)
+	if inner == "" ||
+		clauseMentionsFloatingIPOrLiteralIP(inner) ||
+		isClauseNegatedOrProtective(inner, st.tctx) ||
+		hasExplicitActionKeywordWithContext(inner, st.tctx) {
+		return false
+	}
+	normInner := strings.ReplaceAll(inner, "’", "'")
+	if containsAny(normInner, "만", "뿐", "제외", "대신", "말고", "아니", "금지", "유지", "보존", "남기", "남겨", "놔두", "그대로", "보호", "건드리") {
+		return false
+	}
+	for pos := 0; pos < len(normInner); {
+		if !isASCIIWordByte(normInner[pos]) || (pos > 0 && isASCIIWordByte(normInner[pos-1])) {
+			_, rw := utf8.DecodeRuneInString(normInner[pos:])
+			if rw < 1 {
+				rw = 1
+			}
+			pos += rw
+			continue
+		}
+		if _, _, _, _, _, _, _, okKind := consumeENKindNoun(normInner, pos, nil); okKind {
+			return false
+		}
+		_, wLow, wStart, wEnd, ok := consumeENWordOrIdent(normInner, pos)
+		if !ok {
+			pos++
+			continue
+		}
+		if hasImmediatePossessiveMark(normInner, wStart, wEnd) ||
+			isENUnsafeParenRestrictionOrRefWord(wLow) ||
+			(st.tctx != nil && isContextKnownResourceName(wLow, st.tctx)) {
+			return false
+		}
+		pos = wEnd
+	}
+	return true
+}
+
+func areTrailingENBracketsSafe(st *enClauseScanState, startPos int) bool {
+	endPos := advanceToClauseEnd(st.s, startPos, st.depths)
+	for pos := startPos; pos < endPos; {
+		if pos < len(st.depths) && st.depths[pos] == 0 {
+			if bPos, ok := isBracketOpenRuneAt(st.s, pos); ok {
+				closeEnd, balanced := scanBalancedBracketSpan(st.s, bPos, st.lastSingleClose)
+				if !balanced || !isSafeENDescriptiveParenthetical(st, bPos, closeEnd) {
+					return false
+				}
+				pos = closeEnd
+				continue
+			}
+		}
+		_, rw := utf8.DecodeRuneInString(st.s[pos:])
+		if rw < 1 {
+			rw = 1
+		}
+		pos += rw
+	}
+	return true
+}
+
 func resolveENTargetAndTail(
 	st *enClauseScanState,
 	spanStart int,
@@ -1208,12 +1302,23 @@ func resolveENTargetAndTail(
 	expKind bool,
 	expWork bool,
 ) (enBoundDeleteMatch, int, bool) {
+	if st.hasFIPOrLiteralIP {
+		return enBoundDeleteMatch{}, 0, true
+	}
 	allowOf := expKind || expWork || isCompoundIdentifier(id)
-	status, _, phraseEnd, _, _ := classifyENPostTargetTail(st, idStart, idEnd, idQuoted, allowOf)
+	status, _, phraseEnd, _, leadingParens := classifyENPostTargetTail(st, idStart, idEnd, idQuoted, allowOf)
 	if status != enTailConfirmedEnd {
 		return enBoundDeleteMatch{}, 0, true
 	}
 	if kind == KindFloatingIP || isStandaloneIPOrPrefix(id) {
+		return enBoundDeleteMatch{}, 0, true
+	}
+	for _, span := range leadingParens {
+		if !isSafeENDescriptiveParenthetical(st, span[0], span[1]) {
+			return enBoundDeleteMatch{}, 0, true
+		}
+	}
+	if !areTrailingENBracketsSafe(st, phraseEnd) {
 		return enBoundDeleteMatch{}, 0, true
 	}
 	return enBoundDeleteMatch{
@@ -1326,7 +1431,7 @@ func scanENBoundDeleteTargets(cleaned string, tctx *TenantContext) ([]enBoundDel
 	if hasDisjunctiveActionList(cleaned, tctx) {
 		return nil, true
 	}
-	st := newENClauseScanState(cleaned)
+	st := newENClauseScanState(cleaned, tctx)
 	var matches []enBoundDeleteMatch
 	for pos := 0; pos < len(cleaned); {
 		if !isTokenStartBoundary(cleaned, pos) || st.depths[pos] > 0 || st.unclosedQuote[pos] {

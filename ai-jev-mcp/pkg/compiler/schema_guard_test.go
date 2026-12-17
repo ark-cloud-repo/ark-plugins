@@ -4203,6 +4203,25 @@ func TestENDeleteTargetGrammarAndPossessiveSchemaGuard(t *testing.T) {
 		{"Delete the newly created floating\tIP on VM vm-prod (do not create a VM named web-02)", "vm-prod", "vm-prod", "203.0.113.10", "", "web-02", "app-01"},
 		{"Delete the newly created VM vm-prod's floating IP (VM web-02 생성 금지)", "vm-prod", "vm-prod", "203.0.113.10", "", "web-02", "app-01"},
 		{"Delete the newly created floating IP on VM vm-prod (볼륨 vol-1은 유지)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (only its floating IP)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (not the VM, just its floating IP)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (do not delete this VM)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (do not delete it)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (keep it)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (only attached volume vol-1)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (keep this VM untouched)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (leave this VM alone)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (do not delete this VM, keep attached volume vol-1)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod in sub-app (only its floating IP)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod [only its floating IP]", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod, do not delete it", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod, keep it", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod without deleting it", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod keeping only its floating IP", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (not the VM)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (not the VM, do not create a VM)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (do not delete via VM app-01)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (keep behind VM app-01)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
 	}
 	for _, tc := range blockedCases {
 		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
@@ -4333,6 +4352,52 @@ func TestENDeleteTargetGrammarAndPossessiveSchemaGuard(t *testing.T) {
 		"Delete floating IP on VM vm-prod (do not delete from VM vm-prod)",
 		"Delete floating IP on VM vm-prod (keep near VM vm-prod)",
 		"Delete floating IP on VM vm-prod (do not delete under VM vm-prod)",
+		"Delete the newly created VM vm-prod (only its floating IP)",
+		"Delete the newly created VM vm-prod (not the VM, just its floating IP)",
+		"Delete the newly created VM vm-prod (do not delete this VM)",
+		"Delete the newly created VM vm-prod (do not delete it)",
+		"Delete the newly created VM vm-prod (keep it)",
+		"Delete the newly created VM vm-prod (only attached volume vol-1)",
+		"Delete the newly created VM vm-prod (keep this VM untouched)",
+		"Delete the newly created VM vm-prod (leave this VM alone)",
+		"Delete the newly created VM vm-prod (do not delete this VM, keep attached volume vol-1)",
+		"Delete the newly created VM vm-prod in sub-app (only its floating IP)",
+		"Delete the newly created VM vm-prod [only its floating IP]",
+		"Delete the newly created VM vm-prod, do not delete it",
+		"Delete the newly created VM vm-prod, keep it",
+		"Delete the newly created VM vm-prod without deleting it",
+		"Delete the newly created VM vm-prod keeping only its floating IP",
+		"Delete the newly created VM vm-prod (not the VM)",
+		"Delete the newly created VM vm-prod (not the VM, do not create a VM)",
+		"Delete the newly created VM vm-prod (do not delete via VM app-01)",
+		"Delete the newly created VM vm-prod (keep behind VM app-01)",
+	}
+	preserveBeforeBinding := []struct {
+		prompt    string
+		wantParen string
+	}{
+		{"Delete the newly created VM vm-prod (only its floating IP)", "(only its floating IP)"},
+		{"Delete the newly created VM vm-prod (not the VM, just its floating IP)", "(not the VM, just its floating IP)"},
+		{"Delete the newly created VM vm-prod (do not delete this VM)", "(do not delete this VM)"},
+		{"Delete the newly created VM vm-prod (do not delete it)", "(do not delete it)"},
+		{"Delete the newly created VM vm-prod (keep it)", "(keep it)"},
+		{"Delete the newly created VM vm-prod (only attached volume vol-1)", "(only attached volume vol-1)"},
+		{"Delete the newly created VM vm-prod (keep this VM untouched)", "(keep this VM untouched)"},
+		{"Delete the newly created VM vm-prod (leave this VM alone)", "(leave this VM alone)"},
+		{"Delete the newly created VM vm-prod (do not delete this VM, keep attached volume vol-1)", "(do not delete this VM, keep attached volume vol-1)"},
+		{"Delete the newly created VM vm-prod in sub-app (only its floating IP)", "(only its floating IP)"},
+		{"Delete the newly created VM vm-prod [only its floating IP]", "[only its floating IP]"},
+		{"Delete the newly created VM vm-prod (not the VM)", "(not the VM)"},
+		{"Delete the newly created VM vm-prod (not the VM, do not create a VM)", "(not the VM, do not create a VM)"},
+		{"Delete the newly created VM vm-prod (do not delete via VM app-01)", "(do not delete via VM app-01)"},
+		{"Delete the newly created VM vm-prod (keep behind VM app-01)", "(keep behind VM app-01)"},
+	}
+	for _, tc := range preserveBeforeBinding {
+		afterParen := stripNegatedParentheticals(tc.prompt, tctx)
+		cleaned := stripReferenceWorkloadPhrases(afterParen)
+		if !strings.Contains(afterParen, tc.wantParen) || !strings.Contains(cleaned, tc.wantParen) {
+			t.Fatalf("%q: expected %q preserved before binding, afterParen=%q cleaned=%q", tc.prompt, tc.wantParen, afterParen, cleaned)
+		}
 	}
 	for _, p := range r1CleanedPrompts {
 		cleaned := stripReferenceWorkloadPhrases(stripNegatedParentheticals(p, tctx))
@@ -4385,6 +4450,8 @@ func TestENDeleteTargetGrammarAndPossessiveSchemaGuard(t *testing.T) {
 		{"Delete the newly created VM vm-prod that can drop packets.", KindVirtualMachine, "vm-prod", KindFloatingIP},
 		{`Delete the newly created VM vm-prod on "admin"'s request`, KindVirtualMachine, "vm-prod", KindFloatingIP},
 		{"Delete vm-prod (do not create a VM named web-02).", KindVirtualMachine, "vm-prod", KindFloatingIP},
+		{"Delete the newly created VM vm-prod (keep attached volume vol-1)", KindVirtualMachine, "vm-prod", KindFloatingIP},
+		{"Delete the newly created VM vm-prod (do not create a VM named web-02)", KindVirtualMachine, "vm-prod", KindFloatingIP},
 		{"Delete VM app-01 (keep attached volume app-01)", KindVirtualMachine, "app-01", KindFloatingIP},
 	}
 	for _, tc := range okCases {
@@ -4444,5 +4511,26 @@ func TestENDeleteTargetGrammarAndPossessiveSchemaGuard(t *testing.T) {
 		{OperationID: "op-bad-del", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "app-01"},
 	}); err == nil {
 		t.Fatal("expected ValidateDecisionOutput to reject DELETE app-01")
+	}
+
+	ctrlKeepVol := CompileInput{
+		Prompt:        "Delete the newly created VM vm-prod (keep attached volume vol-1)",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}
+	if _, err := ValidateDecisionOutput(ctrlKeepVol, []TransactionOperation{
+		{OperationID: "op-bad-vol", Action: ActionDelete, Kind: KindVolume, TargetName: "vol-1"},
+	}); err == nil {
+		t.Fatal("expected ValidateDecisionOutput to reject DELETE VOLUME vol-1 on keep control")
+	}
+	ctrlNoCreateVM := CompileInput{
+		Prompt:        "Delete the newly created VM vm-prod (do not create a VM named web-02)",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}
+	if _, err := ValidateDecisionOutput(ctrlNoCreateVM, []TransactionOperation{
+		{OperationID: "op-bad-cre", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "web-02", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+	}); err == nil {
+		t.Fatal("expected ValidateDecisionOutput to reject CREATE VM web-02 on negative-create control")
 	}
 }

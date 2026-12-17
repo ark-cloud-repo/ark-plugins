@@ -1282,7 +1282,8 @@ func splitByHardSeparatorsWithScope(segment string, tctx *TenantContext) []strin
 				left := strings.TrimSpace(cur[:m[0]])
 				right := strings.TrimSpace(cur[m[1]:])
 				isContrastive := re == reHardClauseSplit && !strings.Contains(strings.ToLower(cur[m[0]:m[1]]), "then") && !strings.Contains(strings.ToLower(cur[m[0]:m[1]]), "while") && !strings.Contains(cur[m[0]:m[1]], "&&") && !strings.Contains(cur[m[0]:m[1]], "그리고")
-				if isContrastive && clauseMentionsFloatingIPOrLiteralIP(left) && isClauseNegatedOrProtective(right, tctx) {
+				if isContrastive && isClauseNegatedOrProtective(right, tctx) &&
+					(clauseMentionsFloatingIPOrLiteralIP(left) || clauseMentionsFloatingIPOrLiteralIP(right) || !isStrippableNonFIPProtectiveParenthetical(right, tctx)) {
 					isContrastive = false
 				}
 				if isContrastive || canSplitActionCoordination(left, right, tctx) {
@@ -1337,7 +1338,7 @@ func canSplitActionCoordination(left, right string, tctx *TenantContext) bool {
 	if startsWithENRelativeClauseIntroducer(right) {
 		return false
 	}
-	if isClauseNegatedOrProtective(right, tctx) && (clauseMentionsFloatingIPOrLiteralIP(left) || !isStrippableNonFIPProtectiveParenthetical(right, tctx)) {
+	if isClauseNegatedOrProtective(right, tctx) && (clauseMentionsFloatingIPOrLiteralIP(left) || clauseMentionsFloatingIPOrLiteralIP(right) || !isStrippableNonFIPProtectiveParenthetical(right, tctx)) {
 		return false
 	}
 	if !hasActionOrProtectiveCue(left, tctx) || !hasActionOrProtectiveCue(right, tctx) {

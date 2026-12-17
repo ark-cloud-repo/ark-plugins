@@ -1188,11 +1188,45 @@ func TestENDeleteTargetGrammarAndPossessiveFailClosedClauseScope(t *testing.T) {
 		{"Delete the newly created floating\tIP on VM vm-prod (do not create a VM named web-02)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
 		{"Delete the newly created VM vm-prod's floating IP (VM web-02 생성 금지)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
 		{"Delete the newly created floating IP on VM vm-prod (볼륨 vol-1은 유지)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (only its floating IP)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (not the VM, just its floating IP)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (do not delete this VM)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (do not delete it)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (keep it)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (only attached volume vol-1)", "vm-prod", "vm-prod", "", "vol-1", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (keep this VM untouched)", "vm-prod", "vm-prod", "", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (leave this VM alone)", "vm-prod", "vm-prod", "", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (do not delete this VM, keep attached volume vol-1)", "vm-prod", "vm-prod", "", "vol-1", "app-01", false, true},
+		{"Delete the newly created VM vm-prod in sub-app (only its floating IP)", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod [only its floating IP]", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod, do not delete it", "vm-prod", "vm-prod", "", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod, keep it", "vm-prod", "vm-prod", "", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod without deleting it", "vm-prod", "vm-prod", "", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod keeping only its floating IP", "vm-prod", "vm-prod", "203.0.113.10", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (not the VM)", "vm-prod", "vm-prod", "", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (not the VM, do not create a VM)", "vm-prod", "vm-prod", "", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (do not delete via VM app-01)", "vm-prod", "vm-prod", "", "", "app-01", false, true},
+		{"Delete the newly created VM vm-prod (keep behind VM app-01)", "vm-prod", "vm-prod", "", "", "app-01", false, true},
 	}
 	r2PreserveCases := []struct {
 		prompt    string
 		wantParen string
 	}{
+		{"Delete the newly created VM vm-prod (only its floating IP)", "(only its floating IP)"},
+		{"Delete the newly created VM vm-prod (not the VM, just its floating IP)", "(not the VM, just its floating IP)"},
+		{"Delete the newly created VM vm-prod (do not delete this VM)", "(do not delete this VM)"},
+		{"Delete the newly created VM vm-prod (do not delete it)", "(do not delete it)"},
+		{"Delete the newly created VM vm-prod (keep it)", "(keep it)"},
+		{"Delete the newly created VM vm-prod (only attached volume vol-1)", "(only attached volume vol-1)"},
+		{"Delete the newly created VM vm-prod (keep this VM untouched)", "(keep this VM untouched)"},
+		{"Delete the newly created VM vm-prod (leave this VM alone)", "(leave this VM alone)"},
+		{"Delete the newly created VM vm-prod (do not delete this VM, keep attached volume vol-1)", "(do not delete this VM, keep attached volume vol-1)"},
+		{"Delete the newly created VM vm-prod in sub-app (only its floating IP)", "(only its floating IP)"},
+		{"Delete the newly created VM vm-prod [only its floating IP]", "[only its floating IP]"},
+		{"Delete the newly created VM vm-prod (not the VM)", "(not the VM)"},
+		{"Delete the newly created VM vm-prod (not the VM, do not create a VM)", "(not the VM, do not create a VM)"},
+		{"Delete the newly created VM vm-prod (do not delete via VM app-01)", "(do not delete via VM app-01)"},
+		{"Delete the newly created VM vm-prod (keep behind VM app-01)", "(keep behind VM app-01)"},
 		{"Delete VM vm-prod's floating IP (do not delete via VM vm-prod)", "(do not delete via VM vm-prod)"},
 		{"Delete VM vm-prod's floating IP (keep behind VM vm-prod)", "(keep behind VM vm-prod)"},
 		{"Delete VM vm-prod's floating IP (do not delete off VM vm-prod)", "(do not delete off VM vm-prod)"},
@@ -1336,6 +1370,8 @@ func TestENDeleteTargetGrammarAndPossessiveFailClosedClauseScope(t *testing.T) {
 		{"Delete the newly created VM vm-prod that can drop packets.", KindVirtualMachine, "vm-prod", KindFloatingIP},
 		{`Delete the newly created VM vm-prod on "admin"'s request`, KindVirtualMachine, "vm-prod", KindFloatingIP},
 		{"Delete vm-prod (do not create a VM named web-02).", KindVirtualMachine, "vm-prod", KindFloatingIP},
+		{"Delete the newly created VM vm-prod (keep attached volume vol-1)", KindVirtualMachine, "vm-prod", KindFloatingIP},
+		{"Delete the newly created VM vm-prod (do not create a VM named web-02)", KindVirtualMachine, "vm-prod", KindFloatingIP},
 		{"Delete VM app-01 (keep attached volume app-01)", KindVirtualMachine, "app-01", KindFloatingIP},
 	}
 	for _, tc := range okCases {
@@ -1493,6 +1529,69 @@ func BenchmarkScanENBoundDeleteTargetsRepeatedAdjuncts(b *testing.B) {
 				matches, blocked := scanENBoundDeleteTargets(prompt, tctx)
 				if blocked || len(matches) != 1 {
 					b.Fatalf("expected 1 match, got blocked=%v matches=%+v", blocked, matches)
+				}
+			}
+		})
+	}
+}
+
+func TestEarliestFIPOrLiteralIPEndMalformedScaling(t *testing.T) {
+	validCases := []struct {
+		input string
+		want  int
+	}{
+		{"Delete 203.0.113.10", len("Delete 203.0.113.10")},
+		{"Delete 2001:db8::1/128", len("Delete 2001:db8::1/128")},
+		{strings.Repeat(":", 1000) + "203.0.113.10", 1000 + len("203.0.113.10")},
+		{strings.Repeat(":", 1000) + "2001:db8::1", 1000 + len("2001:db8::1")},
+		{"[::1]:80/123", len("[::1")},
+	}
+	for _, tc := range validCases {
+		if got := earliestFIPOrLiteralIPEnd(tc.input); got != tc.want {
+			t.Fatalf("input len=%d: expected earliestFIPOrLiteralIPEnd=%d, got %d", len(tc.input), tc.want, got)
+		}
+	}
+	for _, n := range []int{1000, 2000, 4000, 8000} {
+		for _, mal := range []string{
+			strings.Repeat(":", n) + "z",
+			strings.Repeat("a:", n/2) + "z",
+			strings.Repeat("1.", n/2) + "z",
+			strings.Repeat("203.0.113.", n/10) + "/99999",
+		} {
+			if got := earliestFIPOrLiteralIPEnd(mal); got != -1 {
+				t.Fatalf("n=%d: expected -1 on malformed input len=%d, got %d", n, len(mal), got)
+			}
+		}
+	}
+}
+
+func BenchmarkEarliestFIPOrLiteralIPEndMalformed(b *testing.B) {
+	for _, n := range []int{1000, 2000, 4000, 8000} {
+		colons := strings.Repeat(":", n) + "z"
+		b.Run(fmt.Sprintf("colons/n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if got := earliestFIPOrLiteralIPEnd(colons); got != -1 {
+					b.Fatalf("expected -1, got %d", got)
+				}
+			}
+		})
+		hexColons := strings.Repeat("a:", n/2) + "z"
+		b.Run(fmt.Sprintf("hex_colons/n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if got := earliestFIPOrLiteralIPEnd(hexColons); got != -1 {
+					b.Fatalf("expected -1, got %d", got)
+				}
+			}
+		})
+		validTail := strings.Repeat(":", n) + "203.0.113.10"
+		wantEnd := n + len("203.0.113.10")
+		b.Run(fmt.Sprintf("colons_valid_tail/n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if got := earliestFIPOrLiteralIPEnd(validTail); got != wantEnd {
+					b.Fatalf("expected %d, got %d", wantEnd, got)
 				}
 			}
 		})

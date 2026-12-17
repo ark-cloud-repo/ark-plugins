@@ -2901,6 +2901,25 @@ func TestENDeleteTargetGrammarAndPossessiveGeminiParity(t *testing.T) {
 		{"Delete the newly created floating\tIP on VM vm-prod (do not create a VM named web-02)", "vm-prod", "vm-prod", "203.0.113.10", "", "web-02", "app-01"},
 		{"Delete the newly created VM vm-prod's floating IP (VM web-02 생성 금지)", "vm-prod", "vm-prod", "203.0.113.10", "", "web-02", "app-01"},
 		{"Delete the newly created floating IP on VM vm-prod (볼륨 vol-1은 유지)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (only its floating IP)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (not the VM, just its floating IP)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (do not delete this VM)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (do not delete it)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (keep it)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (only attached volume vol-1)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (keep this VM untouched)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (leave this VM alone)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (do not delete this VM, keep attached volume vol-1)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod in sub-app (only its floating IP)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod [only its floating IP]", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod, do not delete it", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod, keep it", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod without deleting it", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod keeping only its floating IP", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (not the VM)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (not the VM, do not create a VM)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (do not delete via VM app-01)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (keep behind VM app-01)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
 	}
 	for _, tc := range blockedCases {
 		if txEmpty, errEmpty := runMock(tc.prompt, []map[string]any{}); errEmpty == nil || len(txEmpty.Operations) != 0 {
@@ -3033,6 +3052,52 @@ func TestENDeleteTargetGrammarAndPossessiveGeminiParity(t *testing.T) {
 		"Delete floating IP on VM vm-prod (do not delete from VM vm-prod)",
 		"Delete floating IP on VM vm-prod (keep near VM vm-prod)",
 		"Delete floating IP on VM vm-prod (do not delete under VM vm-prod)",
+		"Delete the newly created VM vm-prod (only its floating IP)",
+		"Delete the newly created VM vm-prod (not the VM, just its floating IP)",
+		"Delete the newly created VM vm-prod (do not delete this VM)",
+		"Delete the newly created VM vm-prod (do not delete it)",
+		"Delete the newly created VM vm-prod (keep it)",
+		"Delete the newly created VM vm-prod (only attached volume vol-1)",
+		"Delete the newly created VM vm-prod (keep this VM untouched)",
+		"Delete the newly created VM vm-prod (leave this VM alone)",
+		"Delete the newly created VM vm-prod (do not delete this VM, keep attached volume vol-1)",
+		"Delete the newly created VM vm-prod in sub-app (only its floating IP)",
+		"Delete the newly created VM vm-prod [only its floating IP]",
+		"Delete the newly created VM vm-prod, do not delete it",
+		"Delete the newly created VM vm-prod, keep it",
+		"Delete the newly created VM vm-prod without deleting it",
+		"Delete the newly created VM vm-prod keeping only its floating IP",
+		"Delete the newly created VM vm-prod (not the VM)",
+		"Delete the newly created VM vm-prod (not the VM, do not create a VM)",
+		"Delete the newly created VM vm-prod (do not delete via VM app-01)",
+		"Delete the newly created VM vm-prod (keep behind VM app-01)",
+	}
+	preserveBeforeBinding := []struct {
+		prompt    string
+		wantParen string
+	}{
+		{"Delete the newly created VM vm-prod (only its floating IP)", "(only its floating IP)"},
+		{"Delete the newly created VM vm-prod (not the VM, just its floating IP)", "(not the VM, just its floating IP)"},
+		{"Delete the newly created VM vm-prod (do not delete this VM)", "(do not delete this VM)"},
+		{"Delete the newly created VM vm-prod (do not delete it)", "(do not delete it)"},
+		{"Delete the newly created VM vm-prod (keep it)", "(keep it)"},
+		{"Delete the newly created VM vm-prod (only attached volume vol-1)", "(only attached volume vol-1)"},
+		{"Delete the newly created VM vm-prod (keep this VM untouched)", "(keep this VM untouched)"},
+		{"Delete the newly created VM vm-prod (leave this VM alone)", "(leave this VM alone)"},
+		{"Delete the newly created VM vm-prod (do not delete this VM, keep attached volume vol-1)", "(do not delete this VM, keep attached volume vol-1)"},
+		{"Delete the newly created VM vm-prod in sub-app (only its floating IP)", "(only its floating IP)"},
+		{"Delete the newly created VM vm-prod [only its floating IP]", "[only its floating IP]"},
+		{"Delete the newly created VM vm-prod (not the VM)", "(not the VM)"},
+		{"Delete the newly created VM vm-prod (not the VM, do not create a VM)", "(not the VM, do not create a VM)"},
+		{"Delete the newly created VM vm-prod (do not delete via VM app-01)", "(do not delete via VM app-01)"},
+		{"Delete the newly created VM vm-prod (keep behind VM app-01)", "(keep behind VM app-01)"},
+	}
+	for _, tc := range preserveBeforeBinding {
+		afterParen := stripNegatedParentheticals(tc.prompt, tctx)
+		cleaned := stripReferenceWorkloadPhrases(afterParen)
+		if !strings.Contains(afterParen, tc.wantParen) || !strings.Contains(cleaned, tc.wantParen) {
+			t.Fatalf("%q: expected %q preserved before binding, afterParen=%q cleaned=%q", tc.prompt, tc.wantParen, afterParen, cleaned)
+		}
 	}
 	for _, p := range r1CleanedPrompts {
 		cleaned := stripReferenceWorkloadPhrases(stripNegatedParentheticals(p, tctx))
@@ -3087,6 +3152,8 @@ func TestENDeleteTargetGrammarAndPossessiveGeminiParity(t *testing.T) {
 		{"Delete the newly created VM vm-prod that can drop packets.", KindVirtualMachine, "vm-prod", KindFloatingIP},
 		{`Delete the newly created VM vm-prod on "admin"'s request`, KindVirtualMachine, "vm-prod", KindFloatingIP},
 		{"Delete vm-prod (do not create a VM named web-02).", KindVirtualMachine, "vm-prod", KindFloatingIP},
+		{"Delete the newly created VM vm-prod (keep attached volume vol-1)", KindVirtualMachine, "vm-prod", KindFloatingIP},
+		{"Delete the newly created VM vm-prod (do not create a VM named web-02)", KindVirtualMachine, "vm-prod", KindFloatingIP},
 		{"Delete VM app-01 (keep attached volume app-01)", KindVirtualMachine, "app-01", KindFloatingIP},
 	}
 	for _, tc := range okCases {
@@ -3132,10 +3199,21 @@ func TestENDeleteTargetGrammarAndPossessiveGeminiParity(t *testing.T) {
 			t.Fatalf("%q: expected Gemini CREATE web-02 rejected and 0 fallback ops on gated FIP prompt, got tx=%+v err=%v", p, txBadCre, errBadCre)
 		}
 	}
-	txCtrlCre, errCtrlCre := runMock("Delete vm-prod (do not create a VM named web-02).", []map[string]any{
-		{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "web-02", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+	for _, p := range []string{
+		"Delete vm-prod (do not create a VM named web-02).",
+		"Delete the newly created VM vm-prod (do not create a VM named web-02)",
+	} {
+		txCtrlCre, errCtrlCre := runMock(p, []map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "web-02", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+		})
+		if errCtrlCre != nil || txCtrlCre.EngineSource != EngineSourceDeterministicFallback || txCtrlCre.FallbackReason == "" || len(txCtrlCre.Operations) != 1 || txCtrlCre.Operations[0].Action != ActionDelete || txCtrlCre.Operations[0].Kind != KindVirtualMachine || txCtrlCre.Operations[0].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected Gemini CREATE web-02 rejected and fallback to ONLY DELETE VM vm-prod, got tx=%+v err=%v", p, txCtrlCre, errCtrlCre)
+		}
+	}
+	txCtrlKeepVol, errCtrlKeepVol := runMock("Delete the newly created VM vm-prod (keep attached volume vol-1)", []map[string]any{
+		{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VOLUME", "target_name": "vol-1"},
 	})
-	if errCtrlCre != nil || txCtrlCre.EngineSource != EngineSourceDeterministicFallback || txCtrlCre.FallbackReason == "" || len(txCtrlCre.Operations) != 1 || txCtrlCre.Operations[0].Action != ActionDelete || txCtrlCre.Operations[0].Kind != KindVirtualMachine || txCtrlCre.Operations[0].TargetName != "vm-prod" {
-		t.Fatalf("expected Gemini CREATE web-02 rejected and fallback to ONLY DELETE VM vm-prod, got tx=%+v err=%v", txCtrlCre, errCtrlCre)
+	if errCtrlKeepVol != nil || txCtrlKeepVol.EngineSource != EngineSourceDeterministicFallback || txCtrlKeepVol.FallbackReason == "" || len(txCtrlKeepVol.Operations) != 1 || txCtrlKeepVol.Operations[0].Action != ActionDelete || txCtrlKeepVol.Operations[0].Kind != KindVirtualMachine || txCtrlKeepVol.Operations[0].TargetName != "vm-prod" {
+		t.Fatalf("expected Gemini DELETE VOLUME vol-1 rejected and fallback to ONLY DELETE VM vm-prod, got tx=%+v err=%v", txCtrlKeepVol, errCtrlKeepVol)
 	}
 }
