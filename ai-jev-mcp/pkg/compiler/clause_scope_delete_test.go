@@ -1002,6 +1002,16 @@ func TestFoundationFIPPossessiveVerbsB2A1b1a1aClauseScope(t *testing.T) {
 		{"((Delete VM vm-prod nodes))' disk", ""},
 		{"(Delete VM vm-prod nodes) ' disk", ""},
 		{"Delete VM vm-prod ((nodes))' disk 'ok'", ""},
+		{"(Delete VM vm-prod) server's disk", ""},
+		{"(Delete VM vm-prod) virtual machine's disk", ""},
+		{"[Delete VM vm-prod] server's disk", ""},
+		{`"Delete VM vm-prod" server's disk`, ""},
+		{"'Delete VM vm-prod' server's disk", ""},
+		{"“Delete VM vm-prod” server's disk", ""},
+		{"(Delete VM vm-prod) servers' disk", ""},
+		{"((Delete VM vm-prod)) machines' disk", ""},
+		{`("Delete VM vm-prod") servers' disk`, ""},
+		{`("Delete VM vm-prod nodes") ' disk`, ""},
 	}
 	for _, tc := range possessiveBlocked {
 		if bound := extractBoundDeleteTargets(tc.prompt, tctx, nil); len(bound) != 0 {
@@ -1138,6 +1148,8 @@ func TestFoundationFIPPossessiveVerbsB2A1b1a1aClauseScope(t *testing.T) {
 		{"Delete VM vm-prod (（primary）) on admin's request", "vm-prod"},
 		{"(Delete VM vm-prod)", "vm-prod"},
 		{`"Delete VM vm-prod"`, "vm-prod"},
+		{"(Delete VM vm-prod) on admin's request", "vm-prod"},
+		{"(Delete VM vm-prod), then check the server's disk", "vm-prod"},
 	}
 	for _, tc := range positiveVMControls {
 		if !isDeleteTargetConfirmedInPrompt(tc.prompt, KindVirtualMachine, tc.target, nil, tctx) {
@@ -1180,9 +1192,30 @@ func TestENPossessiveScanLinear(t *testing.T) {
 		if bound := extractBoundDeleteTargets(nestedPoss, nil, nil); len(bound) != 0 {
 			t.Fatalf("nestedPoss n=%d: expected zero bound targets, got %+v", n, bound)
 		}
+		nestedPossNP := nested + " server's disk"
+		if bound := extractBoundDeleteTargets(nestedPossNP, nil, nil); len(bound) != 0 {
+			t.Fatalf("nestedPossNP n=%d: expected zero bound targets, got %+v", n, bound)
+		}
 		nestedReq := nested + " on admin's request"
 		if bound := extractBoundDeleteTargets(nestedReq, nil, nil); len(bound) != 1 || bound[0].Target != "vm-a" {
 			t.Fatalf("nestedReq n=%d: expected bound vm-a, got %+v", n, bound)
+		}
+		siblings := strings.Repeat("(release vm-a) ", n)
+		if bound := extractBoundDeleteTargets(siblings, nil, nil); len(bound) != 1 || bound[0].Target != "vm-a" {
+			t.Fatalf("siblings n=%d: expected bound vm-a, got %+v", n, bound)
+		}
+		siblingsPoss := siblings + "server's disk"
+		if bound := extractBoundDeleteTargets(siblingsPoss, nil, nil); len(bound) != 0 {
+			t.Fatalf("siblingsPoss n=%d: expected zero bound targets, got %+v", n, bound)
+		}
+	}
+	for _, crossScope := range []string{
+		"(Delete VM vm-1) (Delete VM vm-2 server's disk)",
+		"((Delete VM vm-1)) ((Delete VM vm-2 server's disk))",
+		`("Delete VM vm-1" "Delete VM vm-2 server's disk")`,
+	} {
+		if bound := extractBoundDeleteTargets(crossScope, nil, nil); len(bound) != 0 {
+			t.Fatalf("%q: expected zero bound targets (no cross-scope cursor bleed), got %+v", crossScope, bound)
 		}
 	}
 	matchedStraySample := "(primary))]}）"

@@ -340,6 +340,7 @@ type balancedSpanIndex struct {
 	quotes       []balancedSpanEntry
 	bracketDepth []int
 	quoteDepth   []int
+	safeMaxOpen  []int
 }
 
 type enPossessiveCursor struct {
@@ -445,6 +446,19 @@ func (idx *balancedSpanIndex) hasCloserPoss(pos int) bool {
 		}
 	}
 	return false
+}
+
+func (idx *balancedSpanIndex) closerOpenPos(pos int) int {
+	if idx == nil || pos < 0 {
+		return -1
+	}
+	if pos < len(idx.brackets) && idx.brackets[pos].closeEnd < 0 {
+		return -idx.brackets[pos].closeEnd - 1
+	}
+	if pos < len(idx.quotes) && idx.quotes[pos].closeEnd < 0 {
+		return -idx.quotes[pos].closeEnd - 1
+	}
+	return -1
 }
 
 func (idx *balancedSpanIndex) scopeKey(pos int) uint64 {
@@ -1945,53 +1959,68 @@ func scanENPossessiveAfterMatchWithIndex(s string, idx *balancedSpanIndex, targe
 	if matchEnd < noPossBefore {
 		return false, noPossBefore
 	}
-	scanTrailingPossessive := func(startPos int, lastS bool) (int, bool, bool) {
-		p := skipHorizWS(s, startPos)
-		for p < len(s) {
-			if hasLeadingPossessiveSuffix(s, p, lastS) {
-				return p, true, false
-			}
-			if closeEnd, innerLastS, ok := idx.lookupBracket(p); ok {
-				if hasLeadingPossessiveSuffix(s, closeEnd, innerLastS) {
-					return closeEnd, true, false
-				}
-				p = skipHorizWS(s, closeEnd)
-				lastS = innerLastS
-				continue
-			}
-			if closeEnd, innerLastS, ok := idx.lookupQuote(p); ok {
-				if hasLeadingPossessiveSuffix(s, closeEnd, innerLastS) {
-					return closeEnd, true, false
-				}
-				p = skipHorizWS(s, closeEnd)
-				lastS = innerLastS
-				continue
-			}
-			break
-		}
-		return p, false, lastS
+	type trailStep struct {
+		state   int
+		openPos int
 	}
+	var trailBuf [16]trailStep
+	trail := trailBuf[:0]
 	pos := matchEnd
 	lastS := matchEnd > 0 && matchEnd <= len(s) && (s[matchEnd-1] == 's' || s[matchEnd-1] == 'S')
+	scopeEnd := -1
+	tailMaxOpen := -1
 	for pos < len(s) {
-		nextPos, found, nextLastS := scanTrailingPossessive(pos, lastS)
-		if found {
-			return true, nextPos
-		}
-		pos = nextPos
-		lastS = nextLastS
+		pos = skipHorizWS(s, pos)
 		if pos >= len(s) {
 			break
+		}
+		st := pos << 1
+		if lastS {
+			st |= 1
+		}
+		if idx != nil && idx.safeMaxOpen != nil && st < len(idx.safeMaxOpen) {
+			if v := idx.safeMaxOpen[st]; v > 0 {
+				if v-2 < matchEnd {
+					tailMaxOpen = v - 2
+					break
+				}
+				return true, pos
+			}
+		}
+		if hasLeadingPossessiveSuffix(s, pos, lastS) {
+			return true, pos
+		}
+		if closeEnd, innerLastS, ok := idx.lookupBracket(pos); ok {
+			if idx != nil {
+				trail = append(trail, trailStep{state: st, openPos: -1})
+			}
+			pos = closeEnd
+			lastS = innerLastS
+			continue
+		}
+		if closeEnd, innerLastS, ok := idx.lookupQuote(pos); ok {
+			if idx != nil {
+				trail = append(trail, trailStep{state: st, openPos: -1})
+			}
+			pos = closeEnd
+			lastS = innerLastS
+			continue
 		}
 		if _, _, _, _, kEnd, kPoss, _, kOK := consumeENKindNoun(s, pos, nil); kOK {
 			if kPoss {
 				return true, kEnd
+			}
+			if idx != nil {
+				trail = append(trail, trailStep{state: st, openPos: -1})
 			}
 			lastS = kEnd > 0 && kEnd <= len(s) && (s[kEnd-1] == 's' || s[kEnd-1] == 'S')
 			pos = kEnd
 			continue
 		}
 		if s[pos] == '/' && pos+1 < len(s) && isASCIIWordByte(s[pos+1]) {
+			if idx != nil {
+				trail = append(trail, trailStep{state: st, openPos: -1})
+			}
 			pos++
 			lastS = false
 			continue
@@ -2002,8 +2031,18 @@ func scanENPossessiveAfterMatchWithIndex(s string, idx *balancedSpanIndex, targe
 			if !isBoundary {
 				return true, pos
 			}
-			if isEnclosureClose && (idx.hasCloserPoss(pos) || hasLeadingPossessiveSuffix(s, closeAfter, lastS) || hasLeadingPossessiveSuffix(s, skipHorizWS(s, closeAfter), lastS)) {
-				return true, closeAfter
+			if isEnclosureClose {
+				if idx.hasCloserPoss(pos) || hasLeadingPossessiveSuffix(s, closeAfter, lastS) || hasLeadingPossessiveSuffix(s, skipHorizWS(s, closeAfter), lastS) {
+					return true, closeAfter
+				}
+				if scopeEnd < 0 {
+					scopeEnd = pos
+				}
+				if idx != nil {
+					trail = append(trail, trailStep{state: st, openPos: idx.closerOpenPos(pos)})
+				}
+				pos = closeAfter
+				continue
 			}
 			break
 		}
@@ -2013,18 +2052,35 @@ func scanENPossessiveAfterMatchWithIndex(s string, idx *balancedSpanIndex, targe
 		if hasImmediatePossessiveMark(s, wStart, wEnd) {
 			return true, wEnd
 		}
+		if idx != nil {
+			trail = append(trail, trailStep{state: st, openPos: -1})
+		}
 		lastS = s[wEnd-1] == 's' || s[wEnd-1] == 'S'
 		pos = wEnd
 	}
-	if nextPos, found, _ := scanTrailingPossessive(pos, lastS); found {
-		return true, nextPos
-	} else if nextPos > pos {
-		pos = nextPos
+	if idx != nil && len(trail) > 0 {
+		if idx.safeMaxOpen == nil {
+			idx.safeMaxOpen = make([]int, len(s)*2)
+		}
+		maxOpen := tailMaxOpen
+		for i := len(trail) - 1; i >= 0; i-- {
+			step := trail[i]
+			if step.openPos > maxOpen {
+				maxOpen = step.openPos
+			}
+			if step.state < len(idx.safeMaxOpen) {
+				idx.safeMaxOpen[step.state] = maxOpen + 2
+			}
+		}
 	}
-	if pos < noPossBefore {
-		pos = noPossBefore
+	retPos := pos
+	if scopeEnd >= 0 {
+		retPos = scopeEnd
 	}
-	return false, pos
+	if retPos < noPossBefore {
+		retPos = noPossBefore
+	}
+	return false, retPos
 }
 
 func scanENPossessiveAfterMatch(s string, targetStart, targetEnd, matchEnd, noPossBefore int) (bool, int) {
