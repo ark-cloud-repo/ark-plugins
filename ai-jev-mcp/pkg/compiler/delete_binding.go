@@ -330,12 +330,12 @@ func skipBalancedBracketSpan(s string, pos int) (int, bool, bool) {
 type balancedSpanEntry struct {
 	closeEnd   int
 	innerLastS bool
+	closePoss  bool
 }
 
 type balancedSpanIndex struct {
 	brackets     []balancedSpanEntry
 	quotes       []balancedSpanEntry
-	closingQuote []bool
 	bracketDepth []int
 	quoteDepth   []int
 }
@@ -392,8 +392,47 @@ func (idx *balancedSpanIndex) lookupQuote(pos int) (int, bool, bool) {
 	return ent.closeEnd, ent.innerLastS, true
 }
 
+func (idx *balancedSpanIndex) isClosingBracket(pos int) bool {
+	return idx != nil && pos >= 0 && pos < len(idx.brackets) && idx.brackets[pos].closeEnd < 0
+}
+
+func (idx *balancedSpanIndex) isClosingBracketForScope(pos, matchEnd int) bool {
+	if idx == nil || pos < 0 || pos >= len(idx.brackets) {
+		return false
+	}
+	c := idx.brackets[pos].closeEnd
+	return c < 0 && (-c-1) < matchEnd
+}
+
 func (idx *balancedSpanIndex) isClosingQuote(pos int) bool {
-	return idx != nil && pos >= 0 && pos < len(idx.closingQuote) && idx.closingQuote[pos]
+	return idx != nil && pos >= 0 && pos < len(idx.quotes) && idx.quotes[pos].closeEnd < 0
+}
+
+func (idx *balancedSpanIndex) isClosingQuoteForScope(pos, matchEnd int) bool {
+	if idx == nil || pos < 0 || pos >= len(idx.quotes) {
+		return false
+	}
+	c := idx.quotes[pos].closeEnd
+	return c < 0 && (-c-1) < matchEnd
+}
+
+func (idx *balancedSpanIndex) hasCloserPoss(pos int) bool {
+	if idx == nil || pos < 0 {
+		return false
+	}
+	if pos < len(idx.brackets) {
+		ent := idx.brackets[pos]
+		if ent.closeEnd < 0 && ent.closePoss {
+			return true
+		}
+	}
+	if pos < len(idx.quotes) {
+		ent := idx.quotes[pos]
+		if ent.closeEnd < 0 && ent.closePoss {
+			return true
+		}
+	}
+	return false
 }
 
 func (idx *balancedSpanIndex) scopeKey(pos int) uint64 {
@@ -435,6 +474,7 @@ func buildBalancedSpanIndex(s string) *balancedSpanIndex {
 	var curlyDouble []quoteFrame
 	var curlySingle []quoteFrame
 
+	hasApostrophe := false
 	var idx *balancedSpanIndex
 	ensureIdx := func() {
 		if idx == nil {
@@ -451,7 +491,6 @@ func buildBalancedSpanIndex(s string) *balancedSpanIndex {
 		ensureIdx()
 		if idx.quotes == nil {
 			idx.quotes = make([]balancedSpanEntry, n)
-			idx.closingQuote = make([]bool, n)
 		}
 	}
 
@@ -504,6 +543,9 @@ func buildBalancedSpanIndex(s string) *balancedSpanIndex {
 		if w == 1 {
 			b = s[i]
 		}
+		if r == '\'' || r == '’' {
+			hasApostrophe = true
+		}
 		if r == '\n' || r == '\r' || r == '\u0085' || r == '\u2028' || r == '\u2029' {
 			resetQuotes()
 			if len(bStack) > 0 && w == 1 && !isASCIIWhitespace(b) {
@@ -542,6 +584,7 @@ func buildBalancedSpanIndex(s string) *balancedSpanIndex {
 					closeEnd:   i + w,
 					innerLastS: top.lastNonWSByte == 's' || top.lastNonWSByte == 'S',
 				}
+				idx.brackets[i] = balancedSpanEntry{closeEnd: -(top.openPos + 1)}
 				if len(bStack) > 0 {
 					bStack[len(bStack)-1].lastNonWSByte = 0
 				}
@@ -573,7 +616,7 @@ func buildBalancedSpanIndex(s string) *balancedSpanIndex {
 					closeEnd:   i + 1,
 					innerLastS: lastDouble == 's' || lastDouble == 'S',
 				}
-				idx.closingQuote[i] = true
+				idx.quotes[i] = balancedSpanEntry{closeEnd: -(openDouble + 1)}
 				openDouble = -1
 				lastDouble = 0
 				skipDouble = true
@@ -589,7 +632,7 @@ func buildBalancedSpanIndex(s string) *balancedSpanIndex {
 					closeEnd:   i + 1,
 					innerLastS: lastBacktick == 's' || lastBacktick == 'S',
 				}
-				idx.closingQuote[i] = true
+				idx.quotes[i] = balancedSpanEntry{closeEnd: -(openBacktick + 1)}
 				openBacktick = -1
 				lastBacktick = 0
 				skipBacktick = true
@@ -610,7 +653,7 @@ func buildBalancedSpanIndex(s string) *balancedSpanIndex {
 						closeEnd:   i + 1,
 						innerLastS: lastSingle == 's' || lastSingle == 'S',
 					}
-					idx.closingQuote[i] = true
+					idx.quotes[i] = balancedSpanEntry{closeEnd: -(openSingle + 1)}
 					openSingle = -1
 					lastSingle = 0
 					skipSingle = true
@@ -631,7 +674,7 @@ func buildBalancedSpanIndex(s string) *balancedSpanIndex {
 					closeEnd:   i + w,
 					innerLastS: top.lastNonWSByte == 's' || top.lastNonWSByte == 'S',
 				}
-				idx.closingQuote[i] = true
+				idx.quotes[i] = balancedSpanEntry{closeEnd: -(top.openPos + 1)}
 				if len(curlyDouble) > 0 {
 					curlyDouble[len(curlyDouble)-1].lastNonWSByte = 0
 				}
@@ -652,7 +695,7 @@ func buildBalancedSpanIndex(s string) *balancedSpanIndex {
 					closeEnd:   i + w,
 					innerLastS: top.lastNonWSByte == 's' || top.lastNonWSByte == 'S',
 				}
-				idx.closingQuote[i] = true
+				idx.quotes[i] = balancedSpanEntry{closeEnd: -(top.openPos + 1)}
 				if len(curlySingle) > 0 {
 					curlySingle[len(curlySingle)-1].lastNonWSByte = 0
 				}
@@ -670,6 +713,49 @@ func buildBalancedSpanIndex(s string) *balancedSpanIndex {
 
 	if idx == nil {
 		return nil
+	}
+	if hasApostrophe {
+		outerCloserPoss := func(p, innerOpenPos int) bool {
+			if idx.brackets != nil && p < len(idx.brackets) {
+				ent := idx.brackets[p]
+				if ent.closeEnd < 0 && ent.closePoss && (-ent.closeEnd-1) < innerOpenPos {
+					return true
+				}
+			}
+			if idx.quotes != nil && p < len(idx.quotes) {
+				ent := idx.quotes[p]
+				if ent.closeEnd < 0 && ent.closePoss && (-ent.closeEnd-1) < innerOpenPos {
+					return true
+				}
+			}
+			return false
+		}
+		for i := n - 1; i >= 0; i-- {
+			bClose := idx.brackets != nil && idx.brackets[i].closeEnd < 0
+			qClose := idx.quotes != nil && idx.quotes[i].closeEnd < 0
+			if !bClose && !qClose {
+				continue
+			}
+			_, closeW := utf8.DecodeRuneInString(s[i:])
+			if closeW < 1 {
+				closeW = 1
+			}
+			after := i + closeW
+			afterWS := skipHorizWS(s, after)
+			directPoss := hasLeadingPossessiveSuffix(s, after, false) || (afterWS > after && hasLeadingPossessiveSuffix(s, afterWS, false))
+			if bClose {
+				openPos := -idx.brackets[i].closeEnd - 1
+				if directPoss || (afterWS < n && outerCloserPoss(afterWS, openPos)) {
+					idx.brackets[i].closePoss = true
+				}
+			}
+			if qClose {
+				openPos := -idx.quotes[i].closeEnd - 1
+				if directPoss || (afterWS < n && outerCloserPoss(afterWS, openPos)) {
+					idx.quotes[i].closePoss = true
+				}
+			}
+		}
 	}
 	if idx.brackets != nil {
 		bDiff := make([]int, n+1)
@@ -1692,29 +1778,29 @@ func earliestFIPOrLiteralIPEnd(s string) int {
 						return candEnd
 					}
 				}
-				if b >= '0' && b <= '9' && (pos == 0 || s[pos-1] != '.') {
-					ipv4End := pos
-					dots := 0
-					for ipv4End < addrEnd && ipv4End-pos <= 15 {
-						c := s[ipv4End]
-						if c >= '0' && c <= '9' {
-							ipv4End++
-							continue
-						}
-						if c == '.' {
-							dots++
-							if dots > 3 {
-								break
-							}
-							ipv4End++
-							continue
-						}
-						break
+			}
+			if b >= '0' && b <= '9' && (pos == 0 || s[pos-1] != '.') {
+				ipv4End := pos
+				dots := 0
+				for ipv4End < addrEnd && ipv4End-pos <= 15 {
+					c := s[ipv4End]
+					if c >= '0' && c <= '9' {
+						ipv4End++
+						continue
 					}
-					if dots == 3 && ipv4End-pos >= 7 && ipv4End-pos <= 15 && ipv4End < addrEnd && s[ipv4End] == ':' {
-						if addr, err := netip.ParseAddr(s[pos:ipv4End]); err == nil && addr.Is4() {
-							return ipv4End
+					if c == '.' {
+						dots++
+						if dots > 3 {
+							break
 						}
+						ipv4End++
+						continue
+					}
+					break
+				}
+				if dots == 3 && ipv4End-pos >= 7 && ipv4End-pos <= 15 && ipv4End < addrEnd && s[ipv4End] == ':' {
+					if addr, err := netip.ParseAddr(s[pos:ipv4End]); err == nil && addr.Is4() {
+						return ipv4End
 					}
 				}
 			}
@@ -1798,7 +1884,7 @@ func isENPossessiveNPBarrier(wLow string) bool {
 	}
 }
 
-func isENPossessiveGenuineBoundary(s string, pos int, idx *balancedSpanIndex) (bool, int, bool) {
+func isENPossessiveGenuineBoundary(s string, pos, matchEnd int, idx *balancedSpanIndex) (bool, int, bool) {
 	if pos >= len(s) {
 		return true, pos, false
 	}
@@ -1808,9 +1894,12 @@ func isENPossessiveGenuineBoundary(s string, pos int, idx *balancedSpanIndex) (b
 		case ',', ';', '.', '!', '?', '\n', '\r':
 			return true, pos, false
 		case ')', ']', '}':
-			return true, pos + 1, true
+			if idx.isClosingBracketForScope(pos, matchEnd) {
+				return true, pos + 1, true
+			}
+			return false, pos, false
 		case '"', '`', '\'':
-			if idx.isClosingQuote(pos) {
+			if idx.isClosingQuoteForScope(pos, matchEnd) {
 				return true, pos + 1, true
 			}
 			return false, pos, false
@@ -1826,9 +1915,12 @@ func isENPossessiveGenuineBoundary(s string, pos int, idx *balancedSpanIndex) (b
 	case '\u0085', '\u2028', '\u2029':
 		return true, pos, false
 	case '）':
-		return true, pos + w, true
+		if idx.isClosingBracketForScope(pos, matchEnd) {
+			return true, pos + w, true
+		}
+		return false, pos, false
 	case '”', '’':
-		if idx.isClosingQuote(pos) {
+		if idx.isClosingQuoteForScope(pos, matchEnd) {
 			return true, pos + w, true
 		}
 		return false, pos, false
@@ -1900,11 +1992,11 @@ func scanENPossessiveAfterMatchWithIndex(s string, idx *balancedSpanIndex, targe
 		}
 		_, wLow, wStart, wEnd, ok := consumeENWordOrIdent(s, pos)
 		if !ok {
-			isBoundary, closeAfter, isEnclosureClose := isENPossessiveGenuineBoundary(s, pos, idx)
+			isBoundary, closeAfter, isEnclosureClose := isENPossessiveGenuineBoundary(s, pos, matchEnd, idx)
 			if !isBoundary {
 				return true, pos
 			}
-			if isEnclosureClose && hasLeadingPossessiveSuffix(s, closeAfter, lastS) {
+			if isEnclosureClose && (idx.hasCloserPoss(pos) || hasLeadingPossessiveSuffix(s, closeAfter, lastS)) {
 				return true, closeAfter
 			}
 			break

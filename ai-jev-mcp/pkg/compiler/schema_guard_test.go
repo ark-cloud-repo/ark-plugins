@@ -4030,6 +4030,21 @@ func TestValidateDecisionOutputFoundationB2A1b1a1a(t *testing.T) {
 		"Delete VM vm-prod (primary) #1 server’s disk",
 		`Delete VM vm-prod (primary) "unclosed server’s disk`,
 		`Delete VM vm-prod "delete vm app-01 virtual machine's disk" on admin's request`,
+		"Delete VM vm-prod at 203.0.113.10:443-445",
+		"Delete VM vm-prod (only 203.0.113.10:443-445)",
+		"Delete VM vm-prod (only 203.0.113.10:https)",
+		"Delete VM vm-prod at 203.0.113.10:8080_alt",
+		"Delete VM vm-prod at 203.0.113.10:foo",
+		"Delete VM vm-prod (only 203.0.113.10:443-445/tcp)",
+		"Delete VM vm-prod (primary)) virtual machine's disk",
+		"Delete VM vm-prod (primary)] server's disk",
+		"Delete VM vm-prod (primary)） server's disk",
+		"Delete VM vm-prod (primary)} server's disk",
+		"Delete VM vm-prod) server's disk",
+		`Delete VM vm-prod "(primary") server's disk`,
+		`Delete VM vm-prod ("primary)" server's disk`,
+		`Delete VM vm-prod (primary) "a 'b" ' server's disk`,
+		"((Delete VM vm-prod))'s disk",
 	}
 	for _, prompt := range rejectAllPrompts {
 		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
@@ -4084,6 +4099,10 @@ func TestValidateDecisionOutputFoundationB2A1b1a1a(t *testing.T) {
 		{"Delete vm-prod (do not create a VM named web-02).", "vm-prod"},
 		{`Delete VM vm-prod (primary) "blue" on admin's request`, "vm-prod"},
 		{"Delete VM vm-prod (primary) virtual\u00a0machine on admin's request", "vm-prod"},
+		{"(Delete VM vm-prod (primary))", "vm-prod"},
+		{"Delete VM vm-prod ((primary)) on admin's request", "vm-prod"},
+		{"Delete VM vm-prod [(primary)] on admin's request", "vm-prod"},
+		{"Delete VM vm-prod (（primary）) on admin's request", "vm-prod"},
 	}
 	for _, tc := range positiveVMControls {
 		validated, err := ValidateDecisionOutput(CompileInput{

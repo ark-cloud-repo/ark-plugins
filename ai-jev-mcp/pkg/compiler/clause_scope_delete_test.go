@@ -987,6 +987,15 @@ func TestFoundationFIPPossessiveVerbsB2A1b1a1aClauseScope(t *testing.T) {
 		{"Delete VM vm-prod (primary) #1 server’s disk", ""},
 		{`Delete VM vm-prod (primary) "unclosed server’s disk`, ""},
 		{`Delete VM vm-prod "delete vm app-01 virtual machine's disk" on admin's request`, ""},
+		{"Delete VM vm-prod (primary)) virtual machine's disk", ""},
+		{"Delete VM vm-prod (primary)] server's disk", ""},
+		{"Delete VM vm-prod (primary)） server's disk", ""},
+		{"Delete VM vm-prod (primary)} server's disk", ""},
+		{"Delete VM vm-prod) server's disk", ""},
+		{`Delete VM vm-prod "(primary") server's disk`, ""},
+		{`Delete VM vm-prod ("primary)" server's disk`, ""},
+		{`Delete VM vm-prod (primary) "a 'b" ' server's disk`, ""},
+		{"((Delete VM vm-prod))'s disk", ""},
 	}
 	for _, tc := range possessiveBlocked {
 		if bound := extractBoundDeleteTargets(tc.prompt, tctx, nil); len(bound) != 0 {
@@ -1031,6 +1040,12 @@ func TestFoundationFIPPossessiveVerbsB2A1b1a1aClauseScope(t *testing.T) {
 		"Delete VM vm-prod 203.0.113.10: only that",
 		"Delete VM vm-prod only 공인\u00a0IP",
 		"Delete VM vm-prod only floating\u3000IP",
+		"Delete VM vm-prod at 203.0.113.10:443-445",
+		"Delete VM vm-prod (only 203.0.113.10:443-445)",
+		"Delete VM vm-prod (only 203.0.113.10:https)",
+		"Delete VM vm-prod at 203.0.113.10:8080_alt",
+		"Delete VM vm-prod at 203.0.113.10:foo",
+		"Delete VM vm-prod (only 203.0.113.10:443-445/tcp)",
 	}
 	fipEndChecks := []struct {
 		prompt string
@@ -1043,6 +1058,12 @@ func TestFoundationFIPPossessiveVerbsB2A1b1a1aClauseScope(t *testing.T) {
 		{"Delete VM vm-prod 203.0.113.10: only that", len("Delete VM vm-prod 203.0.113.10")},
 		{"Delete VM vm-prod only 공인\u00a0IP", len("Delete VM vm-prod only 공인\u00a0IP")},
 		{"Delete VM vm-prod only floating\u3000IP", len("Delete VM vm-prod only floating\u3000IP")},
+		{"Delete VM vm-prod at 203.0.113.10:443-445", len("Delete VM vm-prod at 203.0.113.10")},
+		{"Delete VM vm-prod (only 203.0.113.10:443-445)", len("Delete VM vm-prod (only 203.0.113.10")},
+		{"Delete VM vm-prod (only 203.0.113.10:https)", len("Delete VM vm-prod (only 203.0.113.10")},
+		{"Delete VM vm-prod at 203.0.113.10:8080_alt", len("Delete VM vm-prod at 203.0.113.10")},
+		{"Delete VM vm-prod at 203.0.113.10:foo", len("Delete VM vm-prod at 203.0.113.10")},
+		{"Delete VM vm-prod at 255.255.255.255:443-445", len("Delete VM vm-prod at 255.255.255.255")},
 	}
 	for _, tc := range fipEndChecks {
 		if got := earliestFIPOrLiteralIPEnd(tc.prompt); got != tc.want {
@@ -1105,6 +1126,10 @@ func TestFoundationFIPPossessiveVerbsB2A1b1a1aClauseScope(t *testing.T) {
 		{"Delete vm-prod (do not create a VM named web-02).", "vm-prod"},
 		{`Delete VM vm-prod (primary) "blue" on admin's request`, "vm-prod"},
 		{"Delete VM vm-prod (primary) virtual\u00a0machine on admin's request", "vm-prod"},
+		{"(Delete VM vm-prod (primary))", "vm-prod"},
+		{"Delete VM vm-prod ((primary)) on admin's request", "vm-prod"},
+		{"Delete VM vm-prod [(primary)] on admin's request", "vm-prod"},
+		{"Delete VM vm-prod (（primary）) on admin's request", "vm-prod"},
 	}
 	for _, tc := range positiveVMControls {
 		if !isDeleteTargetConfirmedInPrompt(tc.prompt, KindVirtualMachine, tc.target, nil, tctx) {
@@ -1147,6 +1172,52 @@ func TestENPossessiveScanLinear(t *testing.T) {
 		if bound := extractBoundDeleteTargets(nestedPoss, nil, nil); len(bound) != 0 {
 			t.Fatalf("nestedPoss n=%d: expected zero bound targets, got %+v", n, bound)
 		}
+		nestedReq := nested + " on admin's request"
+		if bound := extractBoundDeleteTargets(nestedReq, nil, nil); len(bound) != 1 || bound[0].Target != "vm-a" {
+			t.Fatalf("nestedReq n=%d: expected bound vm-a, got %+v", n, bound)
+		}
+	}
+	matchedStraySample := "(primary))]}）"
+	matchedStrayIdx := buildBalancedSpanIndex(matchedStraySample)
+	matchedClosePos := strings.IndexByte(matchedStraySample, ')')
+	if !matchedStrayIdx.isClosingBracket(matchedClosePos) {
+		t.Fatalf("%q: expected matched closer at pos=%d", matchedStraySample, matchedClosePos)
+	}
+	for pos := matchedClosePos + 1; pos < len(matchedStraySample); pos++ {
+		if matchedStrayIdx.isClosingBracket(pos) {
+			t.Fatalf("%q: expected stray closer false at pos=%d", matchedStraySample, pos)
+		}
+	}
+	outerSample := "(Delete VM vm-prod (primary))"
+	outerIdx := buildBalancedSpanIndex(outerSample)
+	outerMatchEnd := len("(Delete VM vm-prod")
+	innerClose := strings.IndexByte(outerSample, ')')
+	outerClose := len(outerSample) - 1
+	if outerIdx.isClosingBracketForScope(innerClose, outerMatchEnd) {
+		t.Fatalf("%q: inner closer at %d must not close outer scope", outerSample, innerClose)
+	}
+	if !outerIdx.isClosingBracketForScope(outerClose, outerMatchEnd) {
+		t.Fatalf("%q: outer closer at %d must close outer scope", outerSample, outerClose)
+	}
+	crossedParenSample := `Delete VM vm-prod "(primary")`
+	crossedParenIdx := buildBalancedSpanIndex(crossedParenSample)
+	crossedMatchEnd := len("Delete VM vm-prod")
+	crossedParenClose := len(crossedParenSample) - 1
+	if !crossedParenIdx.isClosingBracket(crossedParenClose) {
+		t.Fatalf("%q: expected matched closing bracket at %d", crossedParenSample, crossedParenClose)
+	}
+	if crossedParenIdx.isClosingBracketForScope(crossedParenClose, crossedMatchEnd) {
+		t.Fatalf("%q: inner closing bracket at %d must not close outer scope", crossedParenSample, crossedParenClose)
+	}
+	crossedQuoteBracketSample := `Delete VM vm-prod ("primary)"`
+	crossedQBIdx := buildBalancedSpanIndex(crossedQuoteBracketSample)
+	crossedQBMatchEnd := len("Delete VM vm-prod")
+	crossedQBQuotePos := len(crossedQuoteBracketSample) - 1
+	if !crossedQBIdx.isClosingQuote(crossedQBQuotePos) {
+		t.Fatalf("%q: expected matched closing quote at %d", crossedQuoteBracketSample, crossedQBQuotePos)
+	}
+	if crossedQBIdx.isClosingQuoteForScope(crossedQBQuotePos, crossedQBMatchEnd) {
+		t.Fatalf("%q: inner closing quote at %d must not close outer scope", crossedQuoteBracketSample, crossedQBQuotePos)
 	}
 	spanSamples := []string{
 		"(a [b) c]",
@@ -1209,14 +1280,30 @@ func TestEarliestFIPOrLiteralIPEndMalformedScaling(t *testing.T) {
 		{"Delete VM vm-prod (only 203.0.113.10:443)", len("Delete VM vm-prod (only 203.0.113.10")},
 		{"Delete VM vm-prod only floating\u00a0IP", len("Delete VM vm-prod only floating\u00a0IP")},
 		{"Delete VM vm-prod only 공인\u00a0IP", len("Delete VM vm-prod only 공인\u00a0IP")},
+		{strings.Repeat(":", 1000) + "203.0.113.10:443-445", 1000 + len("203.0.113.10")},
+		{strings.Repeat(":", 1000) + "203.0.113.10:https", 1000 + len("203.0.113.10")},
+		{"Delete VM vm-prod at 203.0.113.10:443-445", len("Delete VM vm-prod at 203.0.113.10")},
+		{"Delete VM vm-prod (only 203.0.113.10:443-445)", len("Delete VM vm-prod (only 203.0.113.10")},
+		{"Delete VM vm-prod (only 203.0.113.10:https)", len("Delete VM vm-prod (only 203.0.113.10")},
+		{"Delete VM vm-prod at 203.0.113.10:8080_alt", len("Delete VM vm-prod at 203.0.113.10")},
+		{"Delete VM vm-prod at 203.0.113.10:foo", len("Delete VM vm-prod at 203.0.113.10")},
+		{"Delete VM vm-prod at 255.255.255.255:443-445", len("Delete VM vm-prod at 255.255.255.255")},
 	}
 	for _, tc := range validCases {
 		if got := earliestFIPOrLiteralIPEnd(tc.input); got != tc.want {
 			t.Fatalf("input len=%d: expected earliestFIPOrLiteralIPEnd=%d, got %d", len(tc.input), tc.want, got)
 		}
 	}
-	if got := earliestFIPOrLiteralIPEnd("1.2.3.4.5:443"); got != -1 {
-		t.Fatalf("expected 5-octet IP:port -1, got %d", got)
+	for _, badIP := range []string{
+		"1.2.3.4.5:443",
+		"1.2.3.4.5:443-445",
+		"1.2.3.4.5:https",
+		"255.255.255.2550:443-445",
+		"a.203.0.113.10:443-445",
+	} {
+		if got := earliestFIPOrLiteralIPEnd(badIP); got != -1 {
+			t.Fatalf("%q: expected earliestFIPOrLiteralIPEnd=-1, got %d", badIP, got)
+		}
 	}
 	for _, n := range []int{1000, 2000, 4000, 8000} {
 		for _, mal := range []string{
