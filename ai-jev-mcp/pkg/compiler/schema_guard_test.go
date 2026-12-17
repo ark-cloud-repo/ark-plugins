@@ -4222,6 +4222,34 @@ func TestENDeleteTargetGrammarAndPossessiveSchemaGuard(t *testing.T) {
 		{"Delete the newly created VM vm-prod (not the VM, do not create a VM)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
 		{"Delete the newly created VM vm-prod (do not delete via VM app-01)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
 		{"Delete the newly created VM vm-prod (keep behind VM app-01)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (keep VM app-01 as well as this VM)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (keep volume vol-1 as well as this VM)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (이 VM과 볼륨 vol-1은 유지)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod, but keep volume vol-1 as well as this VM", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (do not delete the above-mentioned VM)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod (keep the just-created VM)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod (must be preserved)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod (must remain intact)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod [DO-NOT-DELETE]", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod (only-its-floating-IP)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod (볼륨 vol-1과 이 VM은 유지)", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod (keep VM app-01 and VM vm-prod)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod, but keep VM app-01 and VM vm-prod", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod while keeping volume vol-1 as well as this VM", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod, 이 VM과 볼륨 vol-1은 유지", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"이 VM과 볼륨 vol-1은 유지하고 VM vm-prod를 삭제해줘", "vm-prod", "vm-prod", "203.0.113.10", "vol-1", "", "app-01"},
+		{"Delete the newly created VM vm-prod that must be preserved", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod which must remain intact", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod[DO-NOT-DELETE]", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"[DO-NOT-DELETE] Delete the newly created VM vm-prod", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod (do-not-delete)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod (only_its_floating_ip)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod (keep tier-1 VM)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod (do not delete az-1 VM)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod, but must be preserved", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod, but must remain intact", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod (keep VM app-01 and delete VM app-02)", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
+		{"Delete the newly created VM vm-prod in staging, can't delete vm-prod", "vm-prod", "vm-prod", "203.0.113.10", "", "", "app-01"},
 	}
 	for _, tc := range blockedCases {
 		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}
@@ -4371,6 +4399,34 @@ func TestENDeleteTargetGrammarAndPossessiveSchemaGuard(t *testing.T) {
 		"Delete the newly created VM vm-prod (not the VM, do not create a VM)",
 		"Delete the newly created VM vm-prod (do not delete via VM app-01)",
 		"Delete the newly created VM vm-prod (keep behind VM app-01)",
+		"Delete the newly created VM vm-prod (keep VM app-01 as well as this VM)",
+		"Delete the newly created VM vm-prod (keep volume vol-1 as well as this VM)",
+		"Delete the newly created VM vm-prod (이 VM과 볼륨 vol-1은 유지)",
+		"Delete the newly created VM vm-prod, but keep volume vol-1 as well as this VM",
+		"Delete the newly created VM vm-prod (do not delete the above-mentioned VM)",
+		"Delete the newly created VM vm-prod (keep the just-created VM)",
+		"Delete the newly created VM vm-prod (must be preserved)",
+		"Delete the newly created VM vm-prod (must remain intact)",
+		"Delete the newly created VM vm-prod [DO-NOT-DELETE]",
+		"Delete the newly created VM vm-prod (only-its-floating-IP)",
+		"Delete the newly created VM vm-prod (볼륨 vol-1과 이 VM은 유지)",
+		"Delete the newly created VM vm-prod (keep VM app-01 and VM vm-prod)",
+		"Delete the newly created VM vm-prod, but keep VM app-01 and VM vm-prod",
+		"Delete the newly created VM vm-prod while keeping volume vol-1 as well as this VM",
+		"Delete the newly created VM vm-prod, 이 VM과 볼륨 vol-1은 유지",
+		"이 VM과 볼륨 vol-1은 유지하고 VM vm-prod를 삭제해줘",
+		"Delete the newly created VM vm-prod that must be preserved",
+		"Delete the newly created VM vm-prod which must remain intact",
+		"Delete the newly created VM vm-prod[DO-NOT-DELETE]",
+		"[DO-NOT-DELETE] Delete the newly created VM vm-prod",
+		"Delete the newly created VM vm-prod (do-not-delete)",
+		"Delete the newly created VM vm-prod (only_its_floating_ip)",
+		"Delete the newly created VM vm-prod (keep tier-1 VM)",
+		"Delete the newly created VM vm-prod (do not delete az-1 VM)",
+		"Delete the newly created VM vm-prod, but must be preserved",
+		"Delete the newly created VM vm-prod, but must remain intact",
+		"Delete the newly created VM vm-prod (keep VM app-01 and delete VM app-02)",
+		"Delete the newly created VM vm-prod in staging, can't delete vm-prod",
 	}
 	preserveBeforeBinding := []struct {
 		prompt    string
@@ -4391,12 +4447,41 @@ func TestENDeleteTargetGrammarAndPossessiveSchemaGuard(t *testing.T) {
 		{"Delete the newly created VM vm-prod (not the VM, do not create a VM)", "(not the VM, do not create a VM)"},
 		{"Delete the newly created VM vm-prod (do not delete via VM app-01)", "(do not delete via VM app-01)"},
 		{"Delete the newly created VM vm-prod (keep behind VM app-01)", "(keep behind VM app-01)"},
+		{"Delete the newly created VM vm-prod (keep VM app-01 as well as this VM)", "(keep VM app-01 as well as this VM)"},
+		{"Delete the newly created VM vm-prod (keep volume vol-1 as well as this VM)", "(keep volume vol-1 as well as this VM)"},
+		{"Delete the newly created VM vm-prod (이 VM과 볼륨 vol-1은 유지)", "(이 VM과 볼륨 vol-1은 유지)"},
+		{"Delete the newly created VM vm-prod, but keep volume vol-1 as well as this VM", "this VM"},
+		{"Delete the newly created VM vm-prod (do not delete the above-mentioned VM)", "(do not delete the above-mentioned VM)"},
+		{"Delete the newly created VM vm-prod (keep the just-created VM)", "(keep the just-created VM)"},
+		{"Delete the newly created VM vm-prod (must be preserved)", "(must be preserved)"},
+		{"Delete the newly created VM vm-prod (must remain intact)", "(must remain intact)"},
+		{"Delete the newly created VM vm-prod [DO-NOT-DELETE]", "[DO-NOT-DELETE]"},
+		{"Delete the newly created VM vm-prod (only-its-floating-IP)", "(only-its-floating-IP)"},
+		{"Delete the newly created VM vm-prod (볼륨 vol-1과 이 VM은 유지)", "(볼륨 vol-1과 이 VM은 유지)"},
+		{"Delete the newly created VM vm-prod (keep VM app-01 and VM vm-prod)", "(keep VM app-01 and VM vm-prod)"},
+		{"Delete the newly created VM vm-prod, but keep VM app-01 and VM vm-prod", "but keep VM app-01 and VM vm-prod"},
+		{"Delete the newly created VM vm-prod while keeping volume vol-1 as well as this VM", "this VM"},
+		{"Delete the newly created VM vm-prod, 이 VM과 볼륨 vol-1은 유지", "이 VM과 볼륨 vol-1은 유지"},
+		{"이 VM과 볼륨 vol-1은 유지하고 VM vm-prod를 삭제해줘", "이 VM과 볼륨 vol-1은 유지"},
+		{"Delete the newly created VM vm-prod that must be preserved", "that must be preserved"},
+		{"Delete the newly created VM vm-prod which must remain intact", "which must remain intact"},
+		{"Delete the newly created VM vm-prod[DO-NOT-DELETE]", "[DO-NOT-DELETE]"},
+		{"[DO-NOT-DELETE] Delete the newly created VM vm-prod", "[DO-NOT-DELETE]"},
+		{"Delete the newly created VM vm-prod (do-not-delete)", "(do-not-delete)"},
+		{"Delete the newly created VM vm-prod (only_its_floating_ip)", "(only_its_floating_ip)"},
+		{"Delete the newly created VM vm-prod (keep tier-1 VM)", "(keep tier-1 VM)"},
+		{"Delete the newly created VM vm-prod (do not delete az-1 VM)", "(do not delete az-1 VM)"},
+		{"Delete the newly created VM vm-prod, but must be preserved", "must be preserved"},
+		{"Delete the newly created VM vm-prod, but must remain intact", "must remain intact"},
+		{"Delete the newly created VM vm-prod (keep VM app-01 and delete VM app-02)", "(keep VM app-01 and delete VM app-02)"},
+		{"Delete the newly created VM vm-prod in staging, can't delete vm-prod", "can't delete vm-prod"},
 	}
 	for _, tc := range preserveBeforeBinding {
 		afterParen := stripNegatedParentheticals(tc.prompt, tctx)
 		cleaned := stripReferenceWorkloadPhrases(afterParen)
-		if !strings.Contains(afterParen, tc.wantParen) || !strings.Contains(cleaned, tc.wantParen) {
-			t.Fatalf("%q: expected %q preserved before binding, afterParen=%q cleaned=%q", tc.prompt, tc.wantParen, afterParen, cleaned)
+		afterKeep := stripResolvedNegatedAndKeepPhrases(stripTrailingSubordinateNegatedOrKeep(cleaned, tctx), tctx)
+		if !strings.Contains(afterParen, tc.wantParen) || !strings.Contains(cleaned, tc.wantParen) || !strings.Contains(afterKeep, tc.wantParen) {
+			t.Fatalf("%q: expected %q preserved before binding, afterParen=%q cleaned=%q afterKeep=%q", tc.prompt, tc.wantParen, afterParen, cleaned, afterKeep)
 		}
 	}
 	for _, p := range r1CleanedPrompts {
@@ -4453,6 +4538,8 @@ func TestENDeleteTargetGrammarAndPossessiveSchemaGuard(t *testing.T) {
 		{"Delete the newly created VM vm-prod (keep attached volume vol-1)", KindVirtualMachine, "vm-prod", KindFloatingIP},
 		{"Delete the newly created VM vm-prod (do not create a VM named web-02)", KindVirtualMachine, "vm-prod", KindFloatingIP},
 		{"Delete VM app-01 (keep attached volume app-01)", KindVirtualMachine, "app-01", KindFloatingIP},
+		{"Delete the newly created VM vm-prod (keep volume vol-1 and VM app-01)", KindVirtualMachine, "vm-prod", KindFloatingIP},
+		{"Delete the newly created VM vm-prod (볼륨 vol-1과 VM app-01은 유지)", KindVirtualMachine, "vm-prod", KindFloatingIP},
 	}
 	for _, tc := range okCases {
 		input := CompileInput{Prompt: tc.prompt, TenantID: "prod-core", TenantContext: tctx}

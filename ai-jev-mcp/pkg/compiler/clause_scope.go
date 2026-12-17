@@ -1209,6 +1209,14 @@ func splitKoreanProtectiveOutsideDelimitersWithContext(cur string, tctx *TenantC
 		if hasSubjectlessSameActionRefusalConflict(cur[last:c.leftEnd], right, tctx) {
 			continue
 		}
+		leftSeg := strings.TrimSpace(cur[last:c.leftEnd])
+		if reFloatingIPMention.MatchString(leftSeg) ||
+			(clauseMentionsFloatingIPOrLiteralIP(leftSeg) && hasDeleteAction(right, tctx)) ||
+			clauseMentionsFloatingIPOrLiteralIP(right) ||
+			hasKODeicticOrPronounProtectiveRef(leftSeg) ||
+			hasENUnresolvedPronounWordInText(leftSeg) {
+			continue
+		}
 		b.WriteString(cur[last:c.leftEnd])
 		b.WriteByte('\n')
 		last = c.rightStart
@@ -1283,7 +1291,18 @@ func splitByHardSeparatorsWithScope(segment string, tctx *TenantContext) []strin
 				right := strings.TrimSpace(cur[m[1]:])
 				isContrastive := re == reHardClauseSplit && !strings.Contains(strings.ToLower(cur[m[0]:m[1]]), "then") && !strings.Contains(strings.ToLower(cur[m[0]:m[1]]), "while") && !strings.Contains(cur[m[0]:m[1]], "&&") && !strings.Contains(cur[m[0]:m[1]], "그리고")
 				if isContrastive && isClauseNegatedOrProtective(right, tctx) &&
-					(clauseMentionsFloatingIPOrLiteralIP(left) || clauseMentionsFloatingIPOrLiteralIP(right) || !isStrippableNonFIPProtectiveParenthetical(right, tctx)) {
+					(clauseMentionsFloatingIPOrLiteralIP(left) || clauseMentionsFloatingIPOrLiteralIP(right) || !isIndependentResolvedProtectiveSegment(right, summarizeOuterClauseRefs(left, tctx), tctx)) {
+					isContrastive = false
+				}
+				if isContrastive && isClauseNegatedOrProtective(left, tctx) &&
+					(reFloatingIPMention.MatchString(left) ||
+						(clauseMentionsFloatingIPOrLiteralIP(left) && hasDeleteAction(right, tctx)) ||
+						clauseMentionsFloatingIPOrLiteralIP(right) ||
+						hasKODeicticOrPronounProtectiveRef(left) ||
+						hasENUnresolvedPronounWordInText(left)) {
+					isContrastive = false
+				}
+				if isContrastive && !isClauseNegatedOrProtective(left, tctx) && !isClauseNegatedOrProtective(right, tctx) && !hasExplicitActionKeywordWithContext(right, tctx) {
 					isContrastive = false
 				}
 				if isContrastive || canSplitActionCoordination(left, right, tctx) {
@@ -1338,7 +1357,15 @@ func canSplitActionCoordination(left, right string, tctx *TenantContext) bool {
 	if startsWithENRelativeClauseIntroducer(right) {
 		return false
 	}
-	if isClauseNegatedOrProtective(right, tctx) && (clauseMentionsFloatingIPOrLiteralIP(left) || clauseMentionsFloatingIPOrLiteralIP(right) || !isStrippableNonFIPProtectiveParenthetical(right, tctx)) {
+	if isClauseNegatedOrProtective(right, tctx) && (clauseMentionsFloatingIPOrLiteralIP(left) || clauseMentionsFloatingIPOrLiteralIP(right) || !isIndependentResolvedProtectiveSegment(right, summarizeOuterClauseRefs(left, tctx), tctx)) {
+		return false
+	}
+	if isClauseNegatedOrProtective(left, tctx) &&
+		(reFloatingIPMention.MatchString(left) ||
+			(clauseMentionsFloatingIPOrLiteralIP(left) && hasDeleteAction(right, tctx)) ||
+			clauseMentionsFloatingIPOrLiteralIP(right) ||
+			hasKODeicticOrPronounProtectiveRef(left) ||
+			hasENUnresolvedPronounWordInText(left)) {
 		return false
 	}
 	if !hasActionOrProtectiveCue(left, tctx) || !hasActionOrProtectiveCue(right, tctx) {
@@ -1973,6 +2000,53 @@ func isContrastiveNotReferenceSpan(s string, start, end int) bool {
 	return isCompoundIdentifier(head) && !isDisallowedDeleteTargetToken(head)
 }
 
+func isValidENReferenceAsSpan(cur string, start, end int) bool {
+	if isNamingAsPrefixBefore(cur, start) {
+		return false
+	}
+	seg := strings.ToLower(strings.TrimSpace(cur[start:end]))
+	if strings.HasPrefix(seg, "same ") || strings.HasPrefix(seg, "the ") {
+		return true
+	}
+	rest := strings.TrimSpace(strings.TrimPrefix(seg, "as"))
+	for _, prep := range []string{"in ", "in\t", "with ", "with\t", "for ", "for\t"} {
+		if strings.HasPrefix(rest, prep) {
+			rest = strings.TrimSpace(rest[len(prep):])
+			break
+		}
+	}
+	if rest == "the" || strings.HasPrefix(rest, "the ") || strings.HasPrefix(rest, "the\t") {
+		rest = strings.TrimSpace(strings.TrimPrefix(rest, "the"))
+	}
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return false
+	}
+	idx := 0
+	if idx+1 < len(fields) && fields[idx] == "virtual" && fields[idx+1] == "machine" {
+		idx += 2
+		if idx >= len(fields) {
+			return false
+		}
+		tok := strings.TrimSuffix(fields[idx], "'s")
+		return !isDisallowedDeleteTargetToken(tok) && !isENUnresolvedPronounWord(tok)
+	}
+	switch fields[idx] {
+	case "vm", "pod", "workload", "instance":
+		idx++
+		if idx >= len(fields) {
+			return false
+		}
+		tok := strings.TrimSuffix(fields[idx], "'s")
+		return !isDisallowedDeleteTargetToken(tok) && !isENUnresolvedPronounWord(tok)
+	}
+	head := strings.TrimSuffix(fields[idx], "'s")
+	if head == "well" || head == "is" || head == "if" || isDisallowedDeleteTargetToken(head) || isENUnresolvedPronounWord(head) {
+		return false
+	}
+	return isCompoundIdentifier(head)
+}
+
 func stripReferenceWorkloadPhrases(clause string) string {
 	cur := clause
 	for _, re := range []*regexp.Regexp{reRefWorkEN3, reRefWorkEN2, reRefWorkEN1, reRefWorkKO5, reRefWorkKO1, reRefWorkKO2, reRefWorkKO3, reRefWorkKO4} {
@@ -1981,7 +2055,7 @@ func stripReferenceWorkloadPhrases(clause string) string {
 			for i := len(locs) - 1; i >= 0; i-- {
 				m := locs[i]
 				seg := strings.ToLower(cur[m[0]:m[1]])
-				if (strings.HasPrefix(seg, "as ") || strings.HasPrefix(seg, "as\t")) && isNamingAsPrefixBefore(cur, m[0]) {
+				if (strings.HasPrefix(seg, "as ") || strings.HasPrefix(seg, "as\t")) && !isValidENReferenceAsSpan(cur, m[0], m[1]) {
 					continue
 				}
 				if (strings.HasPrefix(seg, "not ") || strings.HasPrefix(seg, "not\t")) && !isContrastiveNotReferenceSpan(cur, m[0], m[1]) {
