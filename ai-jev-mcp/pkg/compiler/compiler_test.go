@@ -959,3 +959,179 @@ func TestCompileDeterministicFoundationB2A1b1a1a(t *testing.T) {
 		}
 	}
 }
+
+func TestCompileDeterministicClauseProtectionAndLinearSplitterP2(t *testing.T) {
+	tctx := testENDeleteGrammarTenantContext()
+
+	blockedPrompts := []string{
+		"Delete VM vm-prod (delete its disk instead)",
+		"Delete VM vm-prod [delete its disk instead]",
+		"Delete VM vm-prod {delete its disk instead}",
+		"Delete VM vm-prod （delete its disk instead）",
+		"Delete VM vm-prod (its disk instead)",
+		"Delete VM vm-prod (its disk)",
+		"Delete VM vm-prod (delete volume vol-1)",
+		"Delete VM vm-prod [remove volume vol-1]",
+		"Delete VM vm-prod (볼륨 vol-1에 한정하여 삭제)",
+		"Delete VM vm-prod (볼륨 vol-1에 한정해서 삭제)",
+		"Delete VM vm-prod [볼륨 vol-1에 한정하여 삭제]",
+		"Delete VM vm-prod (볼륨 vol-1에 국한하여 삭제)",
+		"Delete VM vm-prod (볼륨 vol-1에 한하여 삭제)",
+		"Delete VM vm-prod (볼륨 vol-1 삭제)",
+		"Delete VM vm-prod (볼륨 vol-1 지워)",
+		"Delete VM vm-prod (볼륨 vol-1만을 삭제)",
+		"Delete VM vm-prod [볼륨 vol-1만을 삭제]",
+		"Delete VM vm-prod (볼륨만을 삭제)",
+		"Delete VM vm-prod (볼륨 vol-1만요)",
+		"Delete VM vm-prod (VM 말고 볼륨 vol-1 삭제)",
+		"Delete VM vm-prod (its attached volume vol-1 only)",
+		"Delete VM vm-prod [attached volume vol-1 only]",
+		"Delete VM vm-prod (no VM deletion allowed)",
+		"Delete VM vm-prod [NO-VM-DELETION-ALLOWED]",
+		"Delete VM vm-prod [DO-NOT-DELETE]",
+		"Delete VM vm-prod (only-its-floating-IP)",
+		"Delete VM vm-prod (only its floating IP)",
+		"Delete VM vm-prod [only its floating IP]",
+		"Delete VM vm-prod in sub-app (only its floating IP)",
+		"Delete VM vm-prod (only attached volume vol-1)",
+		"Delete VM vm-prod (not the VM, just its floating IP)",
+		"Delete VM vm-prod (do not delete this VM)",
+		"Delete VM vm-prod (do not delete it)",
+		"Delete VM vm-prod (keep it)",
+		"Delete VM vm-prod (keep VM app-01 as well as this VM)",
+		"Delete VM vm-prod (keep volume vol-1 as well as this VM)",
+		"Delete VM vm-prod (이 VM과 볼륨 vol-1은 유지)",
+		"Delete VM vm-prod, but keep volume vol-1 as well as this VM",
+		"Delete VM vm-prod (do not delete the above-mentioned VM)",
+		"Delete VM vm-prod (keep the just-created VM)",
+		"Delete VM vm-prod (must be preserved)",
+		"Delete VM vm-prod (must remain intact)",
+		"Delete VM vm-prod (keep tier-1 VM)",
+		"Delete VM vm-prod (do not delete az-1 VM)",
+		"Delete the newly created VM vm-prod (only its floating IP)",
+		"Delete the newly created VM vm-prod [only its floating IP]",
+		"Delete the newly created VM vm-prod in sub-app (only its floating IP)",
+		"Delete the newly created VM vm-prod (only attached volume vol-1)",
+		"Delete the newly created VM vm-prod (not the VM, just its floating IP)",
+		"Delete the newly created VM vm-prod (do not delete this VM)",
+		"Delete the newly created VM vm-prod (do not delete it)",
+		"Delete the newly created VM vm-prod (keep it)",
+		"Delete the newly created VM vm-prod (keep VM app-01 as well as this VM)",
+		"Delete the newly created VM vm-prod (keep volume vol-1 as well as this VM)",
+		"Delete the newly created VM vm-prod (이 VM과 볼륨 vol-1은 유지)",
+		"Delete the newly created VM vm-prod, but keep volume vol-1 as well as this VM",
+		"Delete the newly created VM vm-prod (do not delete the above-mentioned VM)",
+		"Delete the newly created VM vm-prod (keep the just-created VM)",
+		"Delete the newly created VM vm-prod (must be preserved)",
+		"Delete the newly created VM vm-prod (must remain intact)",
+		"Delete the newly created VM vm-prod [DO-NOT-DELETE]",
+		"Delete the newly created VM vm-prod (only-its-floating-IP)",
+		"Delete VM vm-prod, actually, only delete its disk",
+		"Delete VM vm-prod, please, only delete its disk",
+		"Delete VM vm-prod, wait, sorry, actually, only delete its disk",
+		"Delete VM vm-prod; actually; only delete its disk",
+		"Delete VM vm-prod. Actually, only delete its disk",
+		"Delete VM vm-prod, actually: only its disk",
+		"Delete VM vm-prod, actually — only its disk",
+		"Delete VM vm-prod\nactually\nonly delete its disk",
+		"Delete VM vm-prod.\nActually.\nOnly delete its disk.",
+		"Delete VM vm-prod: only its disk",
+		"Delete VM vm-prod — only its disk",
+		"Delete VM vm-prod – only its disk",
+		"Delete VM vm-prod -- only its disk",
+		"Delete VM vm-prod - only its disk",
+		"Delete VM vm-prod: delete its disk instead",
+		"Delete VM vm-prod — delete its disk instead",
+		"Delete VM vm-prod, 볼륨 vol-1에 한정하여 삭제",
+		"Delete VM vm-prod: 볼륨 vol-1에 한정해서 삭제",
+		"Delete VM vm-prod, 플로팅 IP만을 삭제",
+		"Delete VM vm-prod, only delete its volume",
+		"Delete VM vm-prod, delete only its disk",
+		"Delete VM vm-prod, delete its disk only",
+		"Do not, under any circumstances, delete VM vm-prod",
+		"Never, ever, delete VM vm-prod",
+		"Do not, under any circumstances, delete the newly created VM vm-prod",
+		"Never, ever, delete the newly created VM vm-prod",
+		"Please do not, for now, delete VM vm-prod",
+		"Under no circumstances, delete VM vm-prod",
+		"On no account, ever, delete VM vm-prod",
+		"Do not, however tempting, delete VM vm-prod",
+		"Do not, in production, release VM vm-prod",
+		"Do not, in production release VM vm-prod",
+		"절대, 어떤 경우에도, VM vm-prod 삭제하지 마",
+	}
+	for _, prompt := range blockedPrompts {
+		tx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if err == nil || len(tx.Operations) != 0 {
+			t.Fatalf("%q: expected error and 0 ops, got ops=%+v err=%v", prompt, tx.Operations, err)
+		}
+	}
+
+	compoundCreateOnly := []string{
+		"Create VM web-01, Delete VM vm-prod, actually, only delete its disk",
+		"Create VM web-01, Delete VM vm-prod, only delete its volume",
+		"Create VM web-01, do not, under any circumstances, delete VM vm-prod",
+		"Create VM web-01, do not, for any reason, in any env, delete VM vm-prod",
+	}
+	for _, prompt := range compoundCreateOnly {
+		tx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].Action != ActionCreate || tx.Operations[0].Kind != KindVirtualMachine || tx.Operations[0].TargetName != "web-01" {
+			t.Fatalf("%q: expected ONLY CREATE VM web-01, got ops=%+v err=%v", prompt, tx.Operations, err)
+		}
+	}
+
+	txFirstOwner, errFirstOwner := CompileDeterministicWithContext(CompileInput{
+		Prompt:        "Delete VM vm-prod, delete VM app-01, actually, only delete its disk",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, "test")
+	if errFirstOwner != nil || len(txFirstOwner.Operations) != 1 || txFirstOwner.Operations[0].Action != ActionDelete || txFirstOwner.Operations[0].Kind != KindVirtualMachine || txFirstOwner.Operations[0].TargetName != "vm-prod" {
+		t.Fatalf("expected ONLY DELETE VM vm-prod, got ops=%+v err=%v", txFirstOwner.Operations, errFirstOwner)
+	}
+
+	positiveSingle := []struct {
+		prompt string
+		target string
+	}{
+		{"Delete VM app-01 (keep attached volume app-01)", "app-01"},
+		{"Delete VM vm-prod (keep attached volume vol-1)", "vm-prod"},
+		{"Delete vm-prod (do not create a VM named web-02).", "vm-prod"},
+		{"Delete VM vm-prod [do not create a VM named web-02]", "vm-prod"},
+		{"Do not, under any circumstances, delete vm vm-prod, but delete vm app-01", "app-01"},
+		{"Keep vm vm-prod untouched, delete vm app-01", "app-01"},
+		{"Do not delete VM vm-prod; only delete VM app-01", "app-01"},
+		{"Do not delete VM vm-prod, but only delete VM app-01", "app-01"},
+	}
+	for _, tc := range positiveSingle {
+		tx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        tc.prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].Action != ActionDelete || tx.Operations[0].Kind != KindVirtualMachine || tx.Operations[0].TargetName != tc.target {
+			t.Fatalf("%q: expected ONLY DELETE VM %s, got ops=%+v err=%v", tc.prompt, tc.target, tx.Operations, err)
+		}
+	}
+
+	for _, multiPrompt := range []string{
+		"Delete VM vm-prod, please, delete VM app-01",
+		"Delete VM vm-prod, delete VM app-01",
+	} {
+		tx, err := CompileDeterministicWithContext(CompileInput{
+			Prompt:        multiPrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, "test")
+		if err != nil || len(tx.Operations) != 2 || tx.Operations[0].TargetName != "vm-prod" || tx.Operations[1].TargetName != "app-01" {
+			t.Fatalf("%q: expected DELETE vm-prod and app-01, got ops=%+v err=%v", multiPrompt, tx.Operations, err)
+		}
+	}
+}

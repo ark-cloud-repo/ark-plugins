@@ -4157,3 +4157,203 @@ func TestValidateDecisionOutputFoundationB2A1b1a1a(t *testing.T) {
 		t.Fatalf("%q: expected DELETE FLOATING_IP vm-prod validated, got %+v err=%v", koFIPPrompt, validatedFIP, errFIP)
 	}
 }
+
+func TestValidateDecisionOutputClauseProtectionAndLinearSplitterP2(t *testing.T) {
+	tctx := testENDeleteGrammarTenantContext()
+
+	rejectAllPrompts := []string{
+		"Delete VM vm-prod (delete its disk instead)",
+		"Delete VM vm-prod [delete its disk instead]",
+		"Delete VM vm-prod {delete its disk instead}",
+		"Delete VM vm-prod （delete its disk instead）",
+		"Delete VM vm-prod (its disk instead)",
+		"Delete VM vm-prod (its disk)",
+		"Delete VM vm-prod (delete volume vol-1)",
+		"Delete VM vm-prod [remove volume vol-1]",
+		"Delete VM vm-prod (볼륨 vol-1에 한정하여 삭제)",
+		"Delete VM vm-prod (볼륨 vol-1에 한정해서 삭제)",
+		"Delete VM vm-prod [볼륨 vol-1에 한정하여 삭제]",
+		"Delete VM vm-prod (볼륨 vol-1에 국한하여 삭제)",
+		"Delete VM vm-prod (볼륨 vol-1에 한하여 삭제)",
+		"Delete VM vm-prod (볼륨 vol-1 삭제)",
+		"Delete VM vm-prod (볼륨 vol-1 지워)",
+		"Delete VM vm-prod (볼륨 vol-1만을 삭제)",
+		"Delete VM vm-prod [볼륨 vol-1만을 삭제]",
+		"Delete VM vm-prod (볼륨만을 삭제)",
+		"Delete VM vm-prod (볼륨 vol-1만요)",
+		"Delete VM vm-prod (VM 말고 볼륨 vol-1 삭제)",
+		"Delete VM vm-prod (its attached volume vol-1 only)",
+		"Delete VM vm-prod [attached volume vol-1 only]",
+		"Delete VM vm-prod (no VM deletion allowed)",
+		"Delete VM vm-prod [NO-VM-DELETION-ALLOWED]",
+		"Delete VM vm-prod [DO-NOT-DELETE]",
+		"Delete VM vm-prod (only-its-floating-IP)",
+		"Delete VM vm-prod (only its floating IP)",
+		"Delete VM vm-prod [only its floating IP]",
+		"Delete VM vm-prod in sub-app (only its floating IP)",
+		"Delete VM vm-prod (only attached volume vol-1)",
+		"Delete VM vm-prod (not the VM, just its floating IP)",
+		"Delete VM vm-prod (do not delete this VM)",
+		"Delete VM vm-prod (do not delete it)",
+		"Delete VM vm-prod (keep it)",
+		"Delete VM vm-prod (keep VM app-01 as well as this VM)",
+		"Delete VM vm-prod (keep volume vol-1 as well as this VM)",
+		"Delete VM vm-prod (이 VM과 볼륨 vol-1은 유지)",
+		"Delete VM vm-prod, but keep volume vol-1 as well as this VM",
+		"Delete VM vm-prod (do not delete the above-mentioned VM)",
+		"Delete VM vm-prod (keep the just-created VM)",
+		"Delete VM vm-prod (must be preserved)",
+		"Delete VM vm-prod (must remain intact)",
+		"Delete VM vm-prod (keep tier-1 VM)",
+		"Delete VM vm-prod (do not delete az-1 VM)",
+		"Delete the newly created VM vm-prod (only its floating IP)",
+		"Delete the newly created VM vm-prod [only its floating IP]",
+		"Delete the newly created VM vm-prod in sub-app (only its floating IP)",
+		"Delete the newly created VM vm-prod (only attached volume vol-1)",
+		"Delete the newly created VM vm-prod (not the VM, just its floating IP)",
+		"Delete the newly created VM vm-prod (do not delete this VM)",
+		"Delete the newly created VM vm-prod (do not delete it)",
+		"Delete the newly created VM vm-prod (keep it)",
+		"Delete the newly created VM vm-prod (keep VM app-01 as well as this VM)",
+		"Delete the newly created VM vm-prod (keep volume vol-1 as well as this VM)",
+		"Delete the newly created VM vm-prod (이 VM과 볼륨 vol-1은 유지)",
+		"Delete the newly created VM vm-prod, but keep volume vol-1 as well as this VM",
+		"Delete the newly created VM vm-prod (do not delete the above-mentioned VM)",
+		"Delete the newly created VM vm-prod (keep the just-created VM)",
+		"Delete the newly created VM vm-prod (must be preserved)",
+		"Delete the newly created VM vm-prod (must remain intact)",
+		"Delete the newly created VM vm-prod [DO-NOT-DELETE]",
+		"Delete the newly created VM vm-prod (only-its-floating-IP)",
+		"Delete VM vm-prod, actually, only delete its disk",
+		"Delete VM vm-prod, please, only delete its disk",
+		"Delete VM vm-prod, wait, sorry, actually, only delete its disk",
+		"Delete VM vm-prod; actually; only delete its disk",
+		"Delete VM vm-prod. Actually, only delete its disk",
+		"Delete VM vm-prod, actually: only its disk",
+		"Delete VM vm-prod, actually — only its disk",
+		"Delete VM vm-prod\nactually\nonly delete its disk",
+		"Delete VM vm-prod.\nActually.\nOnly delete its disk.",
+		"Delete VM vm-prod: only its disk",
+		"Delete VM vm-prod — only its disk",
+		"Delete VM vm-prod – only its disk",
+		"Delete VM vm-prod -- only its disk",
+		"Delete VM vm-prod - only its disk",
+		"Delete VM vm-prod: delete its disk instead",
+		"Delete VM vm-prod — delete its disk instead",
+		"Delete VM vm-prod, 볼륨 vol-1에 한정하여 삭제",
+		"Delete VM vm-prod: 볼륨 vol-1에 한정해서 삭제",
+		"Delete VM vm-prod, 플로팅 IP만을 삭제",
+		"Delete VM vm-prod, only delete its volume",
+		"Delete VM vm-prod, delete only its disk",
+		"Delete VM vm-prod, delete its disk only",
+		"Do not, under any circumstances, delete VM vm-prod",
+		"Never, ever, delete VM vm-prod",
+		"Do not, under any circumstances, delete the newly created VM vm-prod",
+		"Never, ever, delete the newly created VM vm-prod",
+		"Please do not, for now, delete VM vm-prod",
+		"Under no circumstances, delete VM vm-prod",
+		"On no account, ever, delete VM vm-prod",
+		"Do not, however tempting, delete VM vm-prod",
+		"Do not, in production, release VM vm-prod",
+		"Do not, in production release VM vm-prod",
+		"절대, 어떤 경우에도, VM vm-prod 삭제하지 마",
+	}
+	for _, prompt := range rejectAllPrompts {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-del-vm", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE VM vm-prod", prompt)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-del-fip", Action: ActionDelete, Kind: KindFloatingIP, TargetName: "vm-prod", Spec: map[string]any{"floating_ip": "203.0.113.10", "workload_id": "vm-prod"}},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE FLOATING_IP", prompt)
+		}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-del-vol", Action: ActionDelete, Kind: KindVolume, TargetName: "vol-1"},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE VOLUME vol-1", prompt)
+		}
+	}
+
+	compoundCreateOnly := []string{
+		"Create VM web-01, Delete VM vm-prod, actually, only delete its disk",
+		"Create VM web-01, Delete VM vm-prod, only delete its volume",
+		"Create VM web-01, do not, under any circumstances, delete VM vm-prod",
+		"Create VM web-01, do not, for any reason, in any env, delete VM vm-prod",
+	}
+	for _, prompt := range compoundCreateOnly {
+		input := CompileInput{Prompt: prompt, TenantID: "prod-core", TenantContext: tctx}
+		if _, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-del-vm", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+		}); err == nil {
+			t.Fatalf("%q: expected ValidateDecisionOutput to reject DELETE VM vm-prod", prompt)
+		}
+		validated, err := ValidateDecisionOutput(input, []TransactionOperation{
+			{OperationID: "op-create-web", Action: ActionCreate, Kind: KindVirtualMachine, TargetName: "web-01", Spec: map[string]any{"vcpu": 2, "memory_mib": 4096}},
+		})
+		if err != nil || len(validated) != 1 || validated[0].Action != ActionCreate || validated[0].TargetName != "web-01" {
+			t.Fatalf("%q: expected CREATE VM web-01 accepted, got %+v err=%v", prompt, validated, err)
+		}
+	}
+
+	multiOwnerInput := CompileInput{
+		Prompt:        "Delete VM vm-prod, delete VM app-01, actually, only delete its disk",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}
+	if _, err := ValidateDecisionOutput(multiOwnerInput, []TransactionOperation{
+		{OperationID: "op-del-app", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "app-01"},
+	}); err == nil {
+		t.Fatal("expected vetoed DELETE VM app-01 rejected")
+	}
+	if validated, err := ValidateDecisionOutput(multiOwnerInput, []TransactionOperation{
+		{OperationID: "op-del-prod", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+	}); err != nil || len(validated) != 1 || validated[0].TargetName != "vm-prod" {
+		t.Fatalf("expected leading DELETE VM vm-prod accepted, got %+v err=%v", validated, err)
+	}
+
+	positiveSingle := []struct {
+		prompt string
+		target string
+	}{
+		{"Delete VM app-01 (keep attached volume app-01)", "app-01"},
+		{"Delete VM vm-prod (keep attached volume vol-1)", "vm-prod"},
+		{"Delete vm-prod (do not create a VM named web-02).", "vm-prod"},
+		{"Delete VM vm-prod [do not create a VM named web-02]", "vm-prod"},
+		{"Do not, under any circumstances, delete vm vm-prod, but delete vm app-01", "app-01"},
+		{"Keep vm vm-prod untouched, delete vm app-01", "app-01"},
+		{"Do not delete VM vm-prod; only delete VM app-01", "app-01"},
+		{"Do not delete VM vm-prod, but only delete VM app-01", "app-01"},
+	}
+	for _, tc := range positiveSingle {
+		validated, err := ValidateDecisionOutput(CompileInput{
+			Prompt:        tc.prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, []TransactionOperation{
+			{OperationID: "op-ok-del", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: tc.target},
+		})
+		if err != nil || len(validated) != 1 || validated[0].Action != ActionDelete || validated[0].Kind != KindVirtualMachine || validated[0].TargetName != tc.target {
+			t.Fatalf("%q: expected ONLY DELETE VM %s validated, got %+v err=%v", tc.prompt, tc.target, validated, err)
+		}
+	}
+
+	for _, multiPrompt := range []string{
+		"Delete VM vm-prod, please, delete VM app-01",
+		"Delete VM vm-prod, delete VM app-01",
+	} {
+		validated, err := ValidateDecisionOutput(CompileInput{
+			Prompt:        multiPrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, []TransactionOperation{
+			{OperationID: "op-1", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "vm-prod"},
+			{OperationID: "op-2", Action: ActionDelete, Kind: KindVirtualMachine, TargetName: "app-01"},
+		})
+		if err != nil || len(validated) != 2 {
+			t.Fatalf("%q: expected both vm-prod and app-01 validated, got %+v err=%v", multiPrompt, validated, err)
+		}
+	}
+}

@@ -73,7 +73,7 @@ var (
 	reKORefusedTargetParticle      = regexp.MustCompile(`(?i)(?:(` + koTargetKindNounPattern + `)\s+)?(["“'‘` + "`" + `])?([a-z0-9][a-z0-9._-]*)(?:["”'’` + "`" + `])?(?:\s*(?:(의)|(?:이)?라는|인)?\s*(` + koTargetKindNounPattern + `))?(?:\s*\(([^()\n]*)\))?(?:을|를|은|는|만|도)`)
 	reKORefusedTargetBare          = regexp.MustCompile(`(?i)(?:(` + koTargetKindNounPattern + `)\s+)?(["“'‘` + "`" + `])?([a-z0-9][a-z0-9._-]*)(?:["”'’` + "`" + `])?(?:\s*(?:(의)|(?:이)?라는|인)?\s*(` + koTargetKindNounPattern + `))?(?:\s*\(([^()\n]*)\))?\s+(?:(?:지금|바로|즉시|완전히|영구|우선|먼저|다시|절대|절대로|결코|따로|새로|아직|당분간|일단|좀)\s+)*(?:(?:안|못)\s*(?:만들|만드|생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|지우|지워|없애|날리|수정|변경|확장|이동|연결|재배치|건드리)|(?:만들|만드|생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|지우|지워|없애|날리|수정|변경|확장|이동|연결|재배치|건드리)(?:하지\s*(?:말|마|않)|지\s*(?:말|마|않)|고\s*싶|면\s*안|(?:은|는|도|만)?\s*안\s*하|\s*(?:금지|불가|제외|배제|대신))|(?:유지|보존|남기|남겨|놔두|그대로|제외|배제)|(?:삭제|제거|생성|추가|배포|수정|변경)\s*(?:목록|대상|후보|리스트))`)
 	reKOWorkloadOwnedRefused       = regexp.MustCompile(`(?i)(["“'‘` + "`" + `])?([a-z0-9][a-z0-9._-]*)(?:["”'’` + "`" + `])?(?:에서는|에서도|에서만|에서|에선)`)
-	reENRefusedActionObj           = regexp.MustCompile(`(?i)\b(?:delete|deleting|remove|removing|destroy|destroying|drop|dropping|release|releasing|terminate|terminating|purge|purging|create|creating|deploy|deploying|add|adding|launch|launching|provision|provisioning|make|making|allocate|allocating|spin\s+up|spinning\s+up|request|requesting|issue|issuing|boot|booting|update|updating|modify|modifying|change|changing|resize|resizing|scale|scaling|move|moving|touch|touching|keep|keeping|preserve|preserving|retain|retaining|leave|leaving|exclude|excluding|skip|skipping|avoid|avoiding)\s+(?:(?:the|this|that|my|a|an|new|existing|attached|old|unused|orphaned|current|target|specified)\s+)*(?:((?:floating[\s-]+ip|fip|volume|disk|nic|interface))\s+(?:on|of|for|from)\s+(?:the\s+)?(?:(?:vm|virtual[\s-]+machine|pod|workload|instance)\s+)?|(` + enRefusedKindPattern + `)\s+)?(?:(?:named|called|name)\s+)?(["“'‘` + "`" + `])?([a-z0-9][a-z0-9._-]*)(?:["”'’` + "`" + `])?(?:'s\s+(?:floating[\s-]+ip|fip|volume|disk|nic|interface))?\b`)
+	reENRefusedActionObj           = regexp.MustCompile(`(?i)\b(?:delete|deleting|remove|removing|destroy|destroying|drop|dropping|release|releasing|terminate|terminating|purge|purging|create|creating|deploy|deploying|add|adding|launch|launching|provision|provisioning|make|making|allocate|allocating|spin\s+up|spinning\s+up|request|requesting|issue|issuing|boot|booting|update|updating|modify|modifying|change|changing|resize|resizing|scale|scaling|move|moving|touch|touching|keep|keeping|preserve|preserving|retain|retaining|leave|leaving|exclude|excluding|skip|skipping|avoid|avoiding)\s+(?:(?:the|this|that|my|a|an|new|newly|recently|previously|already|just|created|deployed|provisioned|added|allocated|launched|booted|made|existing|attached|old|unused|orphaned|current|target|specified)\s+)*(?:((?:floating[\s-]+ip|fip|volume|disk|nic|interface))\s+(?:on|of|for|from)\s+(?:the\s+)?(?:(?:vm|virtual[\s-]+machine|pod|workload|instance)\s+)?|(` + enRefusedKindPattern + `)\s+)?(?:(?:named|called|name)\s+)?(["“'‘` + "`" + `])?([a-z0-9][a-z0-9._-]*)(?:["”'’` + "`" + `])?(?:'s\s+(?:floating[\s-]+ip|fip|volume|disk|nic|interface))?\b`)
 )
 
 func normalizePromptText(prompt string) string {
@@ -501,6 +501,8 @@ func joinListAndScopedLines(src string, tctx *TenantContext) []string {
 	curQuoteDepth := 0
 	listBaseIndent := 0
 	hasListBaseIndent := false
+	vetoCheckedUntil := -1
+	vetoCached := false
 
 	startNewBlock := func(ml markdownLine) {
 		cur = ml.bare
@@ -517,6 +519,8 @@ func joinListAndScopedLines(src string, tctx *TenantContext) []string {
 		curListProhibited = isProhibitionListHeader(cur, tctx)
 		curColonHeader = strings.HasSuffix(strings.TrimSpace(cur), ":")
 		negScopeActive = hasOpenEnglishNegationScope(cur, tctx) || isOpenNegationLead(cur, tctx) || (curColonHeader && isClauseNegatedOrProtective(cur, tctx))
+		vetoCheckedUntil = -1
+		vetoCached = false
 	}
 
 	flush := func() {
@@ -533,6 +537,33 @@ func joinListAndScopedLines(src string, tctx *TenantContext) []string {
 		curQuoteDepth = 0
 		listBaseIndent = 0
 		hasListBaseIndent = false
+		vetoCheckedUntil = -1
+		vetoCached = false
+	}
+
+	hasPendingDeleteVetoAhead := func(startIdx int) bool {
+		if startIdx <= vetoCheckedUntil {
+			return vetoCached
+		}
+		vetoCheckedUntil = startIdx
+		vetoCached = false
+		for k := startIdx; k < len(lines); k++ {
+			nextML := parseMarkdownLine(lines[k])
+			if nextML.text == "" || nextML.isListItem || nextML.quoteDepth != curQuoteDepth {
+				vetoCheckedUntil = k
+				vetoCached = false
+				return false
+			}
+			st := buildClauseAtomStreamFull(nextML.bare, tctx)
+			if len(st.atoms) == 0 || st.nextSigIdx[0] < 0 {
+				vetoCheckedUntil = k
+				continue
+			}
+			vetoCheckedUntil = k
+			vetoCached = st.atoms[st.nextSigIdx[0]].class == atomClassVeto
+			return vetoCached
+		}
+		return false
 	}
 
 	for i, raw := range lines {
@@ -572,6 +603,12 @@ func joinListAndScopedLines(src string, tctx *TenantContext) []string {
 		lowBare := strings.ToLower(ml.bare)
 		isProhibTail := (hasTrailingClauseFinalProhibition(ml.bare, tctx) || reStandaloneProhibTail.MatchString(lowBare)) &&
 			!hasClosedKoreanProtectiveEnding(cur) && !reKOContrastiveTopic.MatchString(ml.bare)
+
+		if !sawBlank && !ml.isListItem && ml.quoteDepth == curQuoteDepth && hasPendingDeleteOwnerAtEnd(cur, tctx) && hasPendingDeleteVetoAhead(i) {
+			cur = strings.TrimSpace(cur) + "; " + strings.TrimSpace(ml.text)
+			prevItemEndedHard = endsWithHardSentenceTerminator(ml.text)
+			continue
+		}
 
 		if startsWithHardContrastive(ml.bare) && !connectorEnd {
 			flush()
@@ -690,24 +727,55 @@ func joinListAndScopedLines(src string, tctx *TenantContext) []string {
 	return blocks
 }
 
-func splitByStandaloneInstead(piece string) []string {
-	depths := computeDelimiterDepths(piece)
-	var out []string
-	start := 0
-	for _, m := range reStandaloneInstead.FindAllStringIndex(piece, -1) {
-		if m[0] < len(depths) && depths[m[0]] > 0 {
-			continue
-		}
-		if reOfPrefix.MatchString(piece[m[1]:]) {
-			continue
-		}
-		sub := strings.TrimSpace(piece[start:m[0]])
-		if sub != "" {
-			out = append(out, sub)
-		}
-		start = m[1]
+func splitByStandaloneInsteadWithScope(piece string, tctx *TenantContext) []string {
+	trimmed := strings.TrimSpace(piece)
+	if trimmed == "" {
+		return nil
 	}
-	if tail := strings.TrimSpace(piece[start:]); tail != "" {
+	if !mayHaveInsteadSeparator(trimmed) {
+		return []string{trimmed}
+	}
+	st := buildClauseAtomStream(trimmed, tctx)
+	if len(st.atoms) == 0 {
+		return nil
+	}
+	if len(st.atoms) == 1 {
+		if st.leadingSep.hasInstead {
+			if rest := strings.TrimSpace(st.src[st.leadingSep.insteadEnd:]); rest != "" {
+				return []string{rest}
+			}
+		}
+		return []string{st.src}
+	}
+	var out []string
+	clauseStartByte := 0
+	if st.leadingSep.hasInstead {
+		clauseStartByte = st.leadingSep.insteadEnd
+	}
+	pendingDeleteOwner := false
+	for j := 0; j < len(st.seps); j++ {
+		a := st.atoms[j]
+		switch a.class {
+		case atomClassProtective:
+			pendingDeleteOwner = false
+		case atomClassIndepAction:
+			pendingDeleteOwner = a.hasDelVerb
+		}
+		sep := st.seps[j]
+		if !sep.hasInstead {
+			continue
+		}
+		k := st.nextSigIdx[j+1]
+		if pendingDeleteOwner && k >= 0 && st.atoms[k].class == atomClassVeto {
+			continue
+		}
+		if left := strings.TrimSpace(st.src[clauseStartByte:sep.insteadStart]); left != "" {
+			out = append(out, left)
+		}
+		clauseStartByte = sep.insteadEnd
+		pendingDeleteOwner = false
+	}
+	if tail := strings.TrimSpace(st.src[clauseStartByte:]); tail != "" {
 		out = append(out, tail)
 	}
 	return out
@@ -734,6 +802,10 @@ func splitByKoreanDaesinWithScope(segment string, tctx *TenantContext) []string 
 		}
 		left := strings.TrimSpace(cur[:loc[0]])
 		right := strings.TrimSpace(cur[loc[1]:])
+		if isRestrictiveOrDependentRightDeletion(left, right, tctx) {
+			out = append(out, cur)
+			break
+		}
 		if left == "" {
 			if right != "" {
 				out = append(out, right)
@@ -770,7 +842,7 @@ func leadingHardClauseSegment(right string, tctx *TenantContext) string {
 		trimmed = strings.TrimSpace(trimmed[:idx])
 	}
 	for _, sub := range splitByKoreanDaesinWithScope(trimmed, tctx) {
-		for _, st := range splitByStandaloneInstead(sub) {
+		for _, st := range splitByStandaloneInsteadWithScope(sub, tctx) {
 			parts := splitByHardSeparatorsWithScope(st, tctx)
 			if len(parts) > 0 && strings.TrimSpace(parts[0]) != "" {
 				return strings.TrimSpace(parts[0])
@@ -1209,6 +1281,13 @@ func splitKoreanProtectiveOutsideDelimitersWithContext(cur string, tctx *TenantC
 		if hasSubjectlessSameActionRefusalConflict(cur[last:c.leftEnd], right, tctx) {
 			continue
 		}
+		leftSeg := strings.TrimSpace(cur[last:c.leftEnd])
+		if reFloatingIPMention.MatchString(leftSeg) ||
+			(clauseMentionsFloatingIPOrLiteralIP(leftSeg) && hasDeleteAction(right, tctx)) ||
+			clauseMentionsFloatingIPOrLiteralIP(right) ||
+			!isCompleteIndependentProtectiveLeftClause(leftSeg, right, true, tctx) {
+			continue
+		}
 		b.WriteString(cur[last:c.leftEnd])
 		b.WriteByte('\n')
 		last = c.rightStart
@@ -1231,7 +1310,7 @@ func splitHardClauses(block string, tctx *TenantContext) []string {
 			continue
 		}
 		for _, sub := range splitByKoreanDaesinWithScope(trimmed, tctx) {
-			for _, st := range splitByStandaloneInstead(sub) {
+			for _, st := range splitByStandaloneInsteadWithScope(sub, tctx) {
 				if strings.TrimSpace(st) != "" {
 					stage1 = append(stage1, strings.TrimSpace(st))
 				}
@@ -1246,62 +1325,105 @@ func splitHardClauses(block string, tctx *TenantContext) []string {
 	return out
 }
 
+func isRestrictiveOrDependentRightDeletion(left, right string, tctx *TenantContext) bool {
+	trimmedLeft := strings.TrimSpace(left)
+	trimmedRight := strings.TrimSpace(right)
+	if trimmedLeft == "" || trimmedRight == "" {
+		return false
+	}
+	if !hasPendingDeleteOwnerAtEnd(trimmedLeft, tctx) {
+		return false
+	}
+	return buildClauseAtomStreamFull(trimmedRight, tctx).firstSigIsVeto
+}
+
+func canAcceptHardConjSplit(left, right string, isContrastive bool, tctx *TenantContext) bool {
+	if isContrastive {
+		if isClauseNegatedOrProtective(right, tctx) &&
+			(clauseMentionsFloatingIPOrLiteralIP(left) || clauseMentionsFloatingIPOrLiteralIP(right) || !isIndependentResolvedProtectiveSegment(right, summarizeOuterClauseRefs(left, tctx), tctx)) {
+			isContrastive = false
+		}
+		if isContrastive && (isClauseNegatedOrProtective(left, tctx) || isOpenNegationLead(left, tctx)) &&
+			!isCompleteIndependentProtectiveLeftClause(left, right, true, tctx) {
+			isContrastive = false
+		}
+		if isContrastive && hasDanglingProtectiveTailSubsegment(left, true, tctx) {
+			isContrastive = false
+		}
+		if isContrastive && !isClauseNegatedOrProtective(left, tctx) && !isClauseNegatedOrProtective(right, tctx) && !hasExplicitActionKeywordWithContext(right, tctx) {
+			isContrastive = false
+		}
+	}
+	return isContrastive || canSplitActionCoordinationAfterVeto(left, right, tctx)
+}
+
 func splitByHardSeparatorsWithScope(segment string, tctx *TenantContext) []string {
-	cur := strings.TrimSpace(segment)
-	if cur == "" {
+	trimmed := strings.TrimSpace(segment)
+	if trimmed == "" {
 		return nil
 	}
+	if !mayHaveHardSeparator(trimmed) {
+		return []string{trimmed}
+	}
+	st := buildClauseAtomStream(trimmed, tctx)
+	if len(st.atoms) == 0 {
+		return nil
+	}
+	if len(st.atoms) == 1 {
+		return []string{st.src}
+	}
 	var out []string
-	for {
-		depths := computeDelimiterDepths(cur)
-		splitStart := -1
-		splitEnd := -1
-		for i := 0; i < len(cur); i++ {
-			if depths[i] > 0 {
-				continue
-			}
-			if cur[i] == ';' {
-				splitStart = i
-				splitEnd = i + 1
-				break
-			}
-			if cur[i] == '.' && i+1 < len(cur) && (cur[i+1] == ' ' || cur[i+1] == '\t') {
-				splitStart = i
-				splitEnd = i + 2
-				break
-			}
+	clauseStartByte := 0
+	pendingDeleteOwner := false
+	prefixHasCue := false
+	for j := 0; j < len(st.seps); j++ {
+		a := st.atoms[j]
+		if a.hasCue {
+			prefixHasCue = true
 		}
-		for _, re := range []*regexp.Regexp{reHardClauseSplit, reAndOrThenWhile} {
-			for _, m := range re.FindAllStringIndex(cur, -1) {
-				if m[0] < len(depths) && depths[m[0]] > 0 {
-					continue
-				}
-				if splitStart >= 0 && m[0] >= splitStart {
-					break
-				}
-				left := strings.TrimSpace(cur[:m[0]])
-				right := strings.TrimSpace(cur[m[1]:])
-				isContrastive := re == reHardClauseSplit && !strings.Contains(strings.ToLower(cur[m[0]:m[1]]), "then") && !strings.Contains(strings.ToLower(cur[m[0]:m[1]]), "while") && !strings.Contains(cur[m[0]:m[1]], "&&") && !strings.Contains(cur[m[0]:m[1]], "그리고")
-				if isContrastive || canSplitActionCoordination(left, right, tctx) {
-					splitStart = m[0]
-					splitEnd = m[1]
-					break
-				}
-			}
+		switch a.class {
+		case atomClassProtective:
+			pendingDeleteOwner = false
+		case atomClassIndepAction:
+			pendingDeleteOwner = a.hasDelVerb
 		}
-		if splitStart < 0 {
-			if strings.TrimSpace(cur) != "" {
-				out = append(out, strings.TrimSpace(cur))
-			}
-			break
+		sep := st.seps[j]
+		if !sep.hasHard {
+			continue
 		}
-		if left := strings.TrimSpace(cur[:splitStart]); left != "" {
+		k := st.nextSigIdx[j+1]
+		if pendingDeleteOwner && k >= 0 && st.atoms[k].class == atomClassVeto {
+			continue
+		}
+		if sep.kind == sepKindSemicolon || sep.kind == sepKindPeriod || sep.kind == sepKindNewline {
+			if left := strings.TrimSpace(st.src[clauseStartByte:sep.hardStart]); left != "" {
+				out = append(out, left)
+			}
+			clauseStartByte = sep.hardEnd
+			pendingDeleteOwner = false
+			prefixHasCue = false
+			continue
+		}
+		if !st.suffixHasCue[j+1] {
+			continue
+		}
+		if !sep.isContrast && (!prefixHasCue || st.atoms[j+1].leadsOrNor) {
+			continue
+		}
+		left := strings.TrimSpace(st.src[clauseStartByte:sep.hardStart])
+		right := strings.TrimSpace(st.src[sep.hardEnd:])
+		if left == "" || right == "" {
+			continue
+		}
+		if canAcceptHardConjSplit(left, right, sep.isContrast, tctx) {
 			out = append(out, left)
+			clauseStartByte = sep.hardEnd
+			pendingDeleteOwner = false
+			prefixHasCue = false
 		}
-		cur = strings.TrimSpace(cur[splitEnd:])
-		if cur == "" {
-			break
-		}
+	}
+	if tail := strings.TrimSpace(st.src[clauseStartByte:]); tail != "" {
+		out = append(out, tail)
 	}
 	return out
 }
@@ -1310,8 +1432,162 @@ func hasKoreanRightTopicShift(right string) bool {
 	return reKOContrastiveTopic.MatchString(strings.TrimSpace(right))
 }
 
-func canSplitActionCoordination(left, right string, tctx *TenantContext) bool {
+func isCompleteEnglishProtectiveLeftClause(left string, allowClosedENNegScope bool, tctx *TenantContext) bool {
+	if !allowClosedENNegScope && hasOpenEnglishNegationScope(left, tctx) {
+		return false
+	}
+	if _, ok := parseResolvedENProtectiveSegment(left, tctx); ok {
+		return true
+	}
+	if isSubjectlessSegment(left, tctx) {
+		return false
+	}
+	norm := strings.ReplaceAll(strings.TrimSpace(left), "’", "'")
+	scan := strings.ToLower(maskNamedAndContextResourceNouns(norm, tctx))
+	return !hasUnconsumedNegationBeforePos(scan, len(scan))
+}
+
+func isCompleteKoreanProtectiveLeftClause(left, right string, tctx *TenantContext) bool {
+	if _, ok := parseResolvedKOProtectiveSegment(left, tctx); ok {
+		return true
+	}
+	if !isSubjectlessSegment(left, tctx) {
+		return true
+	}
+	refused := extractSubjectlessRefusedAction(left, tctx)
+	if refused == "" {
+		return false
+	}
+	return !hasSubjectlessSameActionRefusalConflict(left, right, tctx) &&
+		!hasSubjectlessSameActionMetaConflict(left, right, tctx)
+}
+
+func isCompleteIndependentProtectiveLeftClause(left, right string, allowClosedENNegScope bool, tctx *TenantContext) bool {
+	trimmed := strings.TrimSpace(strings.TrimRight(strings.TrimSpace(left), ","))
+	if trimmed == "" {
+		return false
+	}
+	if reFloatingIPMention.MatchString(trimmed) ||
+		(clauseMentionsFloatingIPOrLiteralIP(trimmed) && hasDeleteAction(right, tctx)) ||
+		clauseMentionsFloatingIPOrLiteralIP(right) ||
+		hasKODeicticOrPronounProtectiveRef(trimmed) ||
+		hasENUnresolvedPronounWordInText(trimmed) {
+		return false
+	}
+	hasHangul := false
+	for _, r := range trimmed {
+		if r >= 0xAC00 && r <= 0xD7A3 {
+			hasHangul = true
+			break
+		}
+	}
+	if hasHangul {
+		return isCompleteKoreanProtectiveLeftClause(trimmed, right, tctx)
+	}
+	return isCompleteEnglishProtectiveLeftClause(trimmed, allowClosedENNegScope, tctx)
+}
+
+func hasDanglingStrongENNegLeadAfterLastVerb(left string, tctx *TenantContext) bool {
+	norm := strings.ReplaceAll(strings.TrimSpace(left), "’", "'")
+	if norm == "" {
+		return false
+	}
+	scan := strings.ToLower(maskNamedAndContextResourceNouns(norm, tctx))
+	depths := computeDelimiterDepths(scan)
+	lastVerbEnd := analyzeENActionVerbs(scan).lastTopActionableEnd
+	if lastVerbEnd == 0 || lastVerbEnd >= len(scan) {
+		return false
+	}
+	tailAfterVerb := scan[lastVerbEnd:]
+	hasTopComma := false
+	for i := lastVerbEnd; i < len(scan); i++ {
+		if i < len(depths) && depths[i] > 0 {
+			continue
+		}
+		if scan[i] == ',' {
+			hasTopComma = true
+			break
+		}
+	}
+	if !hasTopComma {
+		return false
+	}
+	return containsAny(tailAfterVerb,
+		"do not", "does not", "did not", "must not", "should not",
+		"will not", "would not", "could not", "may not", "might not",
+		"under no circumstances", "on no account", "in no case", "by no means", "at no time",
+	) || containsAnyWholeWord(tailAfterVerb,
+		"don't", "doesn't", "didn't", "dont",
+		"cannot", "can't", "cant", "mustn't", "shouldn't", "won't", "wont", "wouldn't", "couldn't",
+		"never", "forbid", "forbidding", "prohibit", "prohibiting", "disallow", "disallowing",
+		"avoid", "avoiding", "refrain", "refraining", "prevent", "preventing",
+	)
+}
+
+func hasDanglingProtectiveTailSubsegment(left string, allowClosedENNegScope bool, tctx *TenantContext) bool {
+	if hasDanglingStrongENNegLeadAfterLastVerb(left, tctx) {
+		return true
+	}
+	depths := computeDelimiterDepths(left)
+	lastCut := -1
+	for i := 0; i < len(left); i++ {
+		if i < len(depths) && depths[i] > 0 {
+			continue
+		}
+		if left[i] == ',' {
+			lastCut = i + 1
+		}
+	}
+	for _, m := range reSoftCoord.FindAllStringIndex(left, -1) {
+		if m[0] < len(depths) && depths[m[0]] == 0 && m[1] > lastCut {
+			lastCut = m[1]
+		}
+	}
+	if lastCut <= 0 || lastCut >= len(left) {
+		return false
+	}
+	tail := strings.TrimSpace(left[lastCut:])
+	if tail == "" {
+		return false
+	}
+	if isClauseNegatedOrProtective(tail, tctx) || isOpenNegationLead(tail, tctx) {
+		return !isCompleteIndependentProtectiveLeftClause(tail, "", allowClosedENNegScope, tctx)
+	}
+	return false
+}
+
+func startsWithENRelativeClauseIntroducer(right string) bool {
+	pos := skipHorizWS(right, 0)
+	if pos >= len(right) {
+		return false
+	}
+	_, wLow, wStart, wEnd, ok := consumeENWordOrIdent(right, pos)
+	if !ok || hasImmediatePossessiveMark(right, wStart, wEnd) || wEnd >= len(right) || skipHorizWS(right, wEnd) == wEnd {
+		return false
+	}
+	switch wLow {
+	case "which", "that", "who", "whom", "whose", "where":
+		return true
+	default:
+		return false
+	}
+}
+
+func canSplitActionCoordinationAfterVeto(left, right string, tctx *TenantContext) bool {
 	if left == "" || right == "" {
+		return false
+	}
+	if startsWithENRelativeClauseIntroducer(right) {
+		return false
+	}
+	if isClauseNegatedOrProtective(right, tctx) && (clauseMentionsFloatingIPOrLiteralIP(left) || clauseMentionsFloatingIPOrLiteralIP(right) || !isIndependentResolvedProtectiveSegment(right, summarizeOuterClauseRefs(left, tctx), tctx)) {
+		return false
+	}
+	if (isClauseNegatedOrProtective(left, tctx) || isOpenNegationLead(left, tctx)) &&
+		!isCompleteIndependentProtectiveLeftClause(left, right, false, tctx) {
+		return false
+	}
+	if hasDanglingProtectiveTailSubsegment(left, false, tctx) {
 		return false
 	}
 	if !hasActionOrProtectiveCue(left, tctx) || !hasActionOrProtectiveCue(right, tctx) {
@@ -1338,73 +1614,74 @@ func canSplitActionCoordination(left, right string, tctx *TenantContext) bool {
 	return true
 }
 
+func canSplitActionCoordination(left, right string, tctx *TenantContext) bool {
+	if left == "" || right == "" {
+		return false
+	}
+	if isRestrictiveOrDependentRightDeletion(left, right, tctx) {
+		return false
+	}
+	return canSplitActionCoordinationAfterVeto(left, right, tctx)
+}
+
 func splitCommaIfActionClausesWithContext(segment string, tctx *TenantContext) []string {
-	cur := strings.TrimSpace(segment)
-	if cur == "" {
+	trimmed := strings.TrimSpace(segment)
+	if trimmed == "" {
 		return nil
 	}
+	if !mayHaveSoftSeparator(trimmed) {
+		return []string{trimmed}
+	}
+	st := buildClauseAtomStream(trimmed, tctx)
+	if len(st.atoms) == 0 {
+		return nil
+	}
+	if len(st.atoms) == 1 {
+		return []string{st.src}
+	}
 	var out []string
-	for {
-		depths := computeDelimiterDepths(cur)
-		splitStart := -1
-		splitEnd := -1
-		for i := 0; i < len(cur); i++ {
-			if depths[i] > 0 {
-				continue
-			}
-			if cur[i] != ',' {
-				continue
-			}
-			left := strings.TrimSpace(cur[:i])
-			right := strings.TrimSpace(cur[i+1:])
-			if canSplitActionCoordination(left, right, tctx) {
-				splitStart = i
-				splitEnd = i + 1
-				break
-			}
+	clauseStartByte := 0
+	pendingDeleteOwner := false
+	prefixHasCue := false
+	for j := 0; j < len(st.seps); j++ {
+		a := st.atoms[j]
+		if a.hasCue {
+			prefixHasCue = true
 		}
-		for _, m := range reSoftCoord.FindAllStringIndex(cur, -1) {
-			if m[0] < len(depths) && depths[m[0]] > 0 {
-				continue
-			}
-			if splitStart >= 0 && m[0] >= splitStart {
-				break
-			}
-			left := strings.TrimSpace(cur[:m[0]])
-			right := strings.TrimSpace(cur[m[1]:])
-			if canSplitActionCoordination(left, right, tctx) {
-				splitStart = m[0]
-				splitEnd = m[1]
-				break
-			}
+		switch a.class {
+		case atomClassProtective:
+			pendingDeleteOwner = false
+		case atomClassIndepAction:
+			pendingDeleteOwner = a.hasDelVerb
 		}
-		for _, m := range reKoreanVerbHago.FindAllStringSubmatchIndex(cur, -1) {
-			if len(m) < 4 {
-				continue
-			}
-			if m[0] < len(depths) && depths[m[0]] > 0 {
-				continue
-			}
-			if splitStart >= 0 && m[3] >= splitStart {
-				break
-			}
-			left := strings.TrimSpace(cur[:m[3]])
-			right := strings.TrimSpace(cur[m[1]:])
-			if reKoreanNegatedDesireAuxFollow.MatchString(right) {
-				continue
-			}
-			if canSplitActionCoordination(left, right, tctx) {
-				splitStart = m[3]
-				splitEnd = m[1]
-				break
-			}
+		sep := st.seps[j]
+		if !sep.hasSoft {
+			continue
 		}
-		if splitStart < 0 {
-			out = append(out, cur)
-			break
+		k := st.nextSigIdx[j+1]
+		if pendingDeleteOwner && k >= 0 && st.atoms[k].class == atomClassVeto {
+			continue
 		}
-		out = append(out, strings.TrimSpace(cur[:splitStart]))
-		cur = strings.TrimSpace(cur[splitEnd:])
+		if !prefixHasCue || !st.suffixHasCue[j+1] || st.atoms[j+1].leadsOrNor {
+			continue
+		}
+		left := strings.TrimSpace(st.src[clauseStartByte:sep.softStart])
+		right := strings.TrimSpace(st.src[sep.softEnd:])
+		if left == "" || right == "" {
+			continue
+		}
+		if sep.isKOHago && reKoreanNegatedDesireAuxFollow.MatchString(right) {
+			continue
+		}
+		if canSplitActionCoordinationAfterVeto(left, right, tctx) {
+			out = append(out, left)
+			clauseStartByte = sep.softEnd
+			pendingDeleteOwner = false
+			prefixHasCue = false
+		}
+	}
+	if tail := strings.TrimSpace(st.src[clauseStartByte:]); tail != "" {
+		out = append(out, tail)
 	}
 	return out
 }
@@ -1880,9 +2157,149 @@ func containsWholeIdentifier(text, ident string) bool {
 	}
 }
 
+func isNamingAsPrefixBefore(s string, idx int) bool {
+	end := idx
+	for end > 0 && (s[end-1] == ' ' || s[end-1] == '\t') {
+		end--
+	}
+	start := end
+	for start > 0 && isASCIIWordByte(s[start-1]) {
+		start--
+	}
+	if start == end {
+		return false
+	}
+	if start > 0 && (s[start-1] == '-' || s[start-1] == '_') {
+		return false
+	}
+	switch strings.ToLower(s[start:end]) {
+	case "named", "called", "name":
+		return true
+	default:
+		return false
+	}
+}
+
+func isENAuxOrCopulaBefore(s string, idx int) bool {
+	end := idx
+	for end > 0 && (s[end-1] == ' ' || s[end-1] == '\t') {
+		end--
+	}
+	start := end
+	for start > 0 && (isASCIIWordByte(s[start-1]) || s[start-1] == '\'') {
+		start--
+	}
+	if start == end {
+		return false
+	}
+	switch strings.ToLower(s[start:end]) {
+	case "is", "are", "was", "were", "be", "been", "being", "am",
+		"do", "does", "did", "have", "has", "had",
+		"can", "could", "will", "would", "shall", "should", "may", "might", "must":
+		return true
+	default:
+		return false
+	}
+}
+
+func isContrastiveNotReferenceSpan(s string, start, end int) bool {
+	if isENAuxOrCopulaBefore(s, start) {
+		return false
+	}
+	seg := strings.TrimSpace(s[start:end])
+	if len(seg) < 4 {
+		return false
+	}
+	rest := strings.TrimSpace(seg[3:])
+	fields := strings.Fields(strings.ToLower(rest))
+	if len(fields) == 0 {
+		return false
+	}
+	idx := 0
+	if fields[idx] == "the" {
+		idx++
+		if idx >= len(fields) {
+			return false
+		}
+	}
+	if idx+1 < len(fields) && fields[idx] == "virtual" && fields[idx+1] == "machine" {
+		idx += 2
+		return idx < len(fields) && !isDisallowedDeleteTargetToken(strings.TrimSuffix(fields[idx], "'s"))
+	}
+	switch fields[idx] {
+	case "vm", "pod", "workload", "instance":
+		idx++
+		return idx < len(fields) && !isDisallowedDeleteTargetToken(strings.TrimSuffix(fields[idx], "'s"))
+	}
+	head := strings.TrimSuffix(fields[idx], "'s")
+	return isCompoundIdentifier(head) && !isDisallowedDeleteTargetToken(head)
+}
+
+func isValidENReferenceAsSpan(cur string, start, end int) bool {
+	if isNamingAsPrefixBefore(cur, start) {
+		return false
+	}
+	seg := strings.ToLower(strings.TrimSpace(cur[start:end]))
+	if strings.HasPrefix(seg, "same ") || strings.HasPrefix(seg, "the ") {
+		return true
+	}
+	rest := strings.TrimSpace(strings.TrimPrefix(seg, "as"))
+	for _, prep := range []string{"in ", "in\t", "with ", "with\t", "for ", "for\t"} {
+		if strings.HasPrefix(rest, prep) {
+			rest = strings.TrimSpace(rest[len(prep):])
+			break
+		}
+	}
+	if rest == "the" || strings.HasPrefix(rest, "the ") || strings.HasPrefix(rest, "the\t") {
+		rest = strings.TrimSpace(strings.TrimPrefix(rest, "the"))
+	}
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return false
+	}
+	idx := 0
+	if idx+1 < len(fields) && fields[idx] == "virtual" && fields[idx+1] == "machine" {
+		idx += 2
+		if idx >= len(fields) {
+			return false
+		}
+		tok := strings.TrimSuffix(fields[idx], "'s")
+		return !isDisallowedDeleteTargetToken(tok) && !isENUnresolvedPronounWord(tok)
+	}
+	switch fields[idx] {
+	case "vm", "pod", "workload", "instance":
+		idx++
+		if idx >= len(fields) {
+			return false
+		}
+		tok := strings.TrimSuffix(fields[idx], "'s")
+		return !isDisallowedDeleteTargetToken(tok) && !isENUnresolvedPronounWord(tok)
+	}
+	head := strings.TrimSuffix(fields[idx], "'s")
+	if head == "well" || head == "is" || head == "if" || isDisallowedDeleteTargetToken(head) || isENUnresolvedPronounWord(head) {
+		return false
+	}
+	return isCompoundIdentifier(head)
+}
+
 func stripReferenceWorkloadPhrases(clause string) string {
 	cur := clause
 	for _, re := range []*regexp.Regexp{reRefWorkEN3, reRefWorkEN2, reRefWorkEN1, reRefWorkKO5, reRefWorkKO1, reRefWorkKO2, reRefWorkKO3, reRefWorkKO4} {
+		if re == reRefWorkEN1 {
+			locs := re.FindAllStringIndex(cur, -1)
+			for i := len(locs) - 1; i >= 0; i-- {
+				m := locs[i]
+				seg := strings.ToLower(cur[m[0]:m[1]])
+				if (strings.HasPrefix(seg, "as ") || strings.HasPrefix(seg, "as\t")) && !isValidENReferenceAsSpan(cur, m[0], m[1]) {
+					continue
+				}
+				if (strings.HasPrefix(seg, "not ") || strings.HasPrefix(seg, "not\t")) && !isContrastiveNotReferenceSpan(cur, m[0], m[1]) {
+					continue
+				}
+				cur = cur[:m[0]] + " " + cur[m[1]:]
+			}
+			continue
+		}
 		cur = re.ReplaceAllString(cur, " ")
 	}
 	return strings.TrimSpace(cur)
