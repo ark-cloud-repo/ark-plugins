@@ -1,6 +1,10 @@
 package compiler
 
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
 
 func testDeleteBindingTenantContext() *TenantContext {
 	return &TenantContext{
@@ -863,5 +867,468 @@ func TestKoreanProtectiveShortNegationAndENNegVerbsMatrixClauseScope(t *testing.
 		if !isDeleteTargetExplicitlyProhibited(prompt, KindVirtualMachine, []string{"app-01"}, tctx) {
 			t.Fatalf("%q: expected app-01 delete explicitly prohibited", prompt)
 		}
+	}
+}
+
+func testENDeleteGrammarTenantContext() *TenantContext {
+	return &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+			{ID: "sub-db", Name: "sub-db", VPCID: "vpc-main", CIDRBlock: "10.20.2.0/24", VLANID: 102},
+		},
+		Volumes: []VolumeContext{
+			{ID: "app-01", Name: "app-01", PoolName: "ceph-nvme", SizeGiB: 20},
+			{ID: "vol-1", Name: "vol-1", PoolName: "ceph-nvme", SizeGiB: 20},
+		},
+		Workloads: []WorkloadContext{
+			{
+				ID:        "vm-prod",
+				Name:      "vm-prod",
+				Kind:      KindVirtualMachine,
+				VCPU:      4,
+				MemoryMiB: 8192,
+				SubnetID:  "sub-app",
+				IPAddress: "10.20.1.10",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "sub-app", IPAddress: "10.20.1.10", FloatingIP: "203.0.113.10"},
+				},
+				Volumes: []VolumeContext{
+					{ID: "vol-1", Name: "vol-1", PoolName: "ceph-nvme", SizeGiB: 20},
+				},
+			},
+			{
+				ID:        "app-01",
+				Name:      "app-01",
+				Kind:      KindVirtualMachine,
+				VCPU:      2,
+				MemoryMiB: 4096,
+				SubnetID:  "sub-app",
+				IPAddress: "10.20.1.11",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "sub-app", IPAddress: "10.20.1.11", FloatingIP: "203.0.113.11"},
+				},
+			},
+			{
+				ID:        "k8s-nodes",
+				Name:      "k8s-nodes",
+				Kind:      KindVirtualMachine,
+				VCPU:      4,
+				MemoryMiB: 8192,
+				SubnetID:  "sub-app",
+				IPAddress: "10.20.1.12",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "sub-app", IPAddress: "10.20.1.12", FloatingIP: "203.0.113.12"},
+				},
+			},
+			{
+				ID:        "pod-edge",
+				Name:      "pod-edge",
+				Kind:      KindPod,
+				VCPU:      1,
+				MemoryMiB: 1024,
+				SubnetID:  "sub-app",
+				IPAddress: "10.20.1.13",
+				NICs: []NICContext{
+					{NICName: "eth0", SubnetID: "sub-app", IPAddress: "10.20.1.13", FloatingIP: "203.0.113.13"},
+				},
+			},
+		},
+	}
+}
+
+func TestClauseProtectionHardeningB2A1b1a1ClauseScope(t *testing.T) {
+	tctx := testENDeleteGrammarTenantContext()
+
+	commaLeadBlocked := []string{
+		"Do not, under any circumstances, delete the newly created VM vm-prod",
+		"Never, ever, delete the newly created VM vm-prod",
+		"Do not, under any circumstances, delete VM vm-prod",
+		"Never, ever, delete VM vm-prod",
+		"Please do not, for now, delete VM vm-prod",
+		"Under no circumstances, delete VM vm-prod",
+		"On no account, ever, delete VM vm-prod",
+		"By no means, delete VM vm-prod",
+		"At no time, delete VM vm-prod",
+		"Do not, however tempting, delete VM vm-prod",
+		"Do not, in production, release VM vm-prod",
+		"Do not, in production release VM vm-prod",
+		"절대, 어떤 경우에도, VM vm-prod 삭제하지 마",
+	}
+	for _, prompt := range commaLeadBlocked {
+		if clauses := splitClausesWithContext(prompt, tctx); len(clauses) != 0 {
+			t.Fatalf("%q: expected 0 affirmative clauses, got %#v", prompt, clauses)
+		}
+		if !isDeleteTargetExplicitlyProhibited(prompt, KindVirtualMachine, []string{"vm-prod"}, tctx) {
+			t.Fatalf("%q: expected vm-prod explicitly prohibited", prompt)
+		}
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: must not confirm DELETE VM vm-prod", prompt)
+		}
+	}
+
+	compoundSplitPrompt := "Create VM web-01, do not, under any circumstances, delete VM vm-prod"
+	if clauses := splitClausesWithContext(compoundSplitPrompt, tctx); len(clauses) != 1 || clauses[0] != "Create VM web-01" {
+		t.Fatalf("%q: expected [Create VM web-01], got %#v", compoundSplitPrompt, clauses)
+	}
+	if isDeleteTargetConfirmedInPrompt(compoundSplitPrompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+		t.Fatalf("%q: must not confirm DELETE VM vm-prod", compoundSplitPrompt)
+	}
+	if !isDeleteTargetExplicitlyProhibited(compoundSplitPrompt, KindVirtualMachine, []string{"vm-prod"}, tctx) {
+		t.Fatalf("%q: expected vm-prod explicitly prohibited", compoundSplitPrompt)
+	}
+
+	unknownMultiCommaCompound := "Create VM web-01, do not, for any reason, in any env, delete VM vm-prod"
+	if isDeleteTargetConfirmedInPrompt(unknownMultiCommaCompound, KindVirtualMachine, "vm-prod", nil, tctx) {
+		t.Fatalf("%q: must not confirm DELETE VM vm-prod across unknown multi-comma parenthetical", unknownMultiCommaCompound)
+	}
+
+	banAndDryRunBlocked := []string{
+		"Delete the newly created VM vm-prod in staging, no deletion allowed",
+		"Delete the newly created VM vm-prod in production, no deletion allowed",
+		"Delete the newly created VM vm-prod in production, dry run only",
+		"Delete the newly created VM vm-prod, no deletion allowed",
+		"Delete the newly created VM vm-prod, dry run only",
+		"Delete the newly created VM vm-prod in production no deletion allowed",
+		"Delete the newly created VM vm-prod in production dry run only",
+		"Delete VM vm-prod in staging, no deletion allowed",
+		"Delete VM vm-prod in production, dry run only",
+		"Delete the newly created VM vm-prod in staging, pending approval",
+		"Delete the newly created VM vm-prod in production, simulation mode",
+		"Delete VM vm-prod in production, simulation mode",
+		"Delete VM vm-prod in staging, read-only mode",
+	}
+	for _, prompt := range banAndDryRunBlocked {
+		if isDeleteTargetConfirmedInPrompt(prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: must not confirm DELETE VM vm-prod", prompt)
+		}
+	}
+
+	r1r2AndPossFIPBlocked := []struct {
+		prompt   string
+		checkVol string
+	}{
+		{"Delete VM vm-prod (only its floating IP)", ""},
+		{"Delete VM vm-prod [only its floating IP]", ""},
+		{"Delete VM vm-prod in sub-app (only its floating IP)", ""},
+		{"Delete VM vm-prod (only attached volume vol-1)", "vol-1"},
+		{"Delete VM vm-prod (not the VM, just its floating IP)", ""},
+		{"Delete VM vm-prod (do not delete this VM)", ""},
+		{"Delete VM vm-prod (do not delete it)", ""},
+		{"Delete VM vm-prod (keep it)", ""},
+		{"Delete VM vm-prod (keep VM app-01 as well as this VM)", ""},
+		{"Delete VM vm-prod (keep volume vol-1 as well as this VM)", "vol-1"},
+		{"Delete VM vm-prod (이 VM과 볼륨 vol-1은 유지)", "vol-1"},
+		{"Delete VM vm-prod, but keep volume vol-1 as well as this VM", "vol-1"},
+		{"Delete VM vm-prod (do not delete the above-mentioned VM)", ""},
+		{"Delete VM vm-prod (keep the just-created VM)", ""},
+		{"Delete VM vm-prod (must be preserved)", ""},
+		{"Delete VM vm-prod (must remain intact)", ""},
+		{"Delete VM vm-prod [DO-NOT-DELETE]", ""},
+		{"Delete VM vm-prod (only-its-floating-IP)", ""},
+		{"Delete VM vm-prod (keep tier-1 VM)", ""},
+		{"Delete VM vm-prod (do not delete az-1 VM)", ""},
+		{"Delete the newly created VM vm-prod (only its floating IP)", ""},
+		{"Delete the newly created VM vm-prod [only its floating IP]", ""},
+		{"Delete the newly created VM vm-prod in sub-app (only its floating IP)", ""},
+		{"Delete the newly created VM vm-prod (only attached volume vol-1)", "vol-1"},
+		{"Delete the newly created VM vm-prod (not the VM, just its floating IP)", ""},
+		{"Delete the newly created VM vm-prod (do not delete this VM)", ""},
+		{"Delete the newly created VM vm-prod (do not delete it)", ""},
+		{"Delete the newly created VM vm-prod (keep it)", ""},
+		{"Delete the newly created VM vm-prod (keep VM app-01 as well as this VM)", ""},
+		{"Delete the newly created VM vm-prod (keep volume vol-1 as well as this VM)", "vol-1"},
+		{"Delete the newly created VM vm-prod (이 VM과 볼륨 vol-1은 유지)", "vol-1"},
+		{"Delete the newly created VM vm-prod, but keep volume vol-1 as well as this VM", "vol-1"},
+		{"Delete the newly created VM vm-prod (do not delete the above-mentioned VM)", ""},
+		{"Delete the newly created VM vm-prod (keep the just-created VM)", ""},
+		{"Delete the newly created VM vm-prod (must be preserved)", ""},
+		{"Delete the newly created VM vm-prod (must remain intact)", ""},
+		{"Delete the newly created VM vm-prod [DO-NOT-DELETE]", ""},
+		{"Delete the newly created VM vm-prod (only-its-floating-IP)", ""},
+		{"Delete the newly created VM vm-prod (keep tier-1 VM)", ""},
+		{"Delete the newly created VM vm-prod (do not delete az-1 VM)", ""},
+		{"Delete VM vm-prod's volume vol-1", "vol-1"},
+		{"Delete vm-prod server's disk", ""},
+		{"Delete VM vm-prod's floating IP", ""},
+		{"Delete floating IP on VM vm-prod (do not delete via VM vm-prod)", ""},
+		{"Delete floating  IP (keep the floating IP)", ""},
+		{"Delete floating IP on VM vm-prod (VM vm-prod에서 삭제하지 마세요)", ""},
+		{"Delete VM vm-prod (203.0.113.11/32)'s floating IP", ""},
+	}
+	for _, tc := range r1r2AndPossFIPBlocked {
+		if isDeleteTargetConfirmedInPrompt(tc.prompt, KindVirtualMachine, "vm-prod", nil, tctx) {
+			t.Fatalf("%q: must not confirm DELETE VM vm-prod", tc.prompt)
+		}
+		if isDeleteTargetConfirmedInPrompt(tc.prompt, KindFloatingIP, "203.0.113.10", map[string]any{"floating_ip": "203.0.113.10", "workload_id": "vm-prod"}, tctx) {
+			t.Fatalf("%q: must not confirm DELETE FLOATING_IP", tc.prompt)
+		}
+		if tc.checkVol != "" && isDeleteTargetConfirmedInPrompt(tc.prompt, KindVolume, tc.checkVol, nil, tctx) {
+			t.Fatalf("%q: must not confirm DELETE VOLUME %s", tc.prompt, tc.checkVol)
+		}
+	}
+
+	preserveCases := []struct {
+		prompt    string
+		wantToken string
+	}{
+		{"Delete the newly created VM vm-prod (only its floating IP)", "(only its floating IP)"},
+		{"Delete the newly created VM vm-prod [only its floating IP]", "[only its floating IP]"},
+		{"Delete the newly created VM vm-prod (not the VM, just its floating IP)", "(not the VM, just its floating IP)"},
+		{"Delete the newly created VM vm-prod (do not delete this VM)", "(do not delete this VM)"},
+		{"Delete the newly created VM vm-prod (do not delete it)", "(do not delete it)"},
+		{"Delete the newly created VM vm-prod (keep it)", "(keep it)"},
+		{"Delete the newly created VM vm-prod (keep VM app-01 as well as this VM)", "(keep VM app-01 as well as this VM)"},
+		{"Delete the newly created VM vm-prod (keep volume vol-1 as well as this VM)", "(keep volume vol-1 as well as this VM)"},
+		{"Delete the newly created VM vm-prod (이 VM과 볼륨 vol-1은 유지)", "(이 VM과 볼륨 vol-1은 유지)"},
+		{"Delete the newly created VM vm-prod, but keep volume vol-1 as well as this VM", "this VM"},
+		{"Delete the newly created VM vm-prod (do not delete the above-mentioned VM)", "(do not delete the above-mentioned VM)"},
+		{"Delete the newly created VM vm-prod (keep the just-created VM)", "(keep the just-created VM)"},
+		{"Delete the newly created VM vm-prod (must be preserved)", "(must be preserved)"},
+		{"Delete the newly created VM vm-prod (must remain intact)", "(must remain intact)"},
+		{"Delete the newly created VM vm-prod [DO-NOT-DELETE]", "[DO-NOT-DELETE]"},
+		{"Delete the newly created VM vm-prod (only-its-floating-IP)", "(only-its-floating-IP)"},
+		{"Delete the newly created VM vm-prod (keep tier-1 VM)", "(keep tier-1 VM)"},
+		{"Delete the newly created VM vm-prod (do not delete az-1 VM)", "(do not delete az-1 VM)"},
+		{"Delete floating IP on VM vm-prod (do not delete via VM vm-prod)", "(do not delete via VM vm-prod)"},
+		{"Delete VM vm-prod's floating IP (keep behind VM vm-prod)", "(keep behind VM vm-prod)"},
+		{"Delete floating IP on VM vm-prod (do not delete off VM vm-prod)", "(do not delete off VM vm-prod)"},
+	}
+	for _, tc := range preserveCases {
+		afterParen := stripNegatedParentheticals(tc.prompt, tctx)
+		if !strings.Contains(afterParen, tc.wantToken) {
+			t.Fatalf("%q: stripNegatedParentheticals dropped %q, got %q", tc.prompt, tc.wantToken, afterParen)
+		}
+		afterRefs := stripReferenceWorkloadPhrases(afterParen)
+		if !strings.Contains(afterRefs, tc.wantToken) {
+			t.Fatalf("%q: stripReferenceWorkloadPhrases dropped %q, got %q", tc.prompt, tc.wantToken, afterRefs)
+		}
+		afterSub := stripTrailingSubordinateNegatedOrKeep(afterRefs, tctx)
+		if !strings.Contains(afterSub, tc.wantToken) {
+			t.Fatalf("%q: stripTrailingSubordinateNegatedOrKeep dropped %q, got %q", tc.prompt, tc.wantToken, afterSub)
+		}
+		afterKeep := stripResolvedNegatedAndKeepPhrases(afterSub, tctx)
+		if !strings.Contains(afterKeep, tc.wantToken) {
+			t.Fatalf("%q: stripResolvedNegatedAndKeepPhrases dropped %q, got %q", tc.prompt, tc.wantToken, afterKeep)
+		}
+	}
+
+	positiveControls := []struct {
+		prompt string
+		target string
+	}{
+		{"Delete VM vm-prod (keep attached volume vol-1)", "vm-prod"},
+		{"Delete vm-prod (do not create a VM named web-02).", "vm-prod"},
+		{"Delete VM app-01 (keep attached volume app-01)", "app-01"},
+		{"Do not, under any circumstances, delete vm vm-prod, but delete vm app-01", "app-01"},
+		{"Keep vm vm-prod untouched, delete vm app-01", "app-01"},
+		{"Delete vm-prod on admin's request", "vm-prod"},
+		{"Delete vm-prod with no issue", "vm-prod"},
+		{"For this issue, delete vm-prod.", "vm-prod"},
+	}
+	for _, tc := range positiveControls {
+		if !isDeleteTargetConfirmedInPrompt(tc.prompt, KindVirtualMachine, tc.target, nil, tctx) {
+			t.Fatalf("%q: expected DELETE VM %s confirmed", tc.prompt, tc.target)
+		}
+	}
+
+	gatedExpandedPrompts := []struct {
+		prompt string
+		kind   string
+		target string
+	}{
+		{"Delete the newly created VM vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM named as vm-prod", KindVirtualMachine, "vm-prod"},
+		{"VM delete the newly created named vm-prod", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM vm-prod (primary database server in availability zone 1)", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM vm-prod in staging", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM vm-prod in production", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created VM vm-prod in sub-app", KindVirtualMachine, "vm-prod"},
+		{"Delete the newly created subnet sub-app", KindSubnet, "sub-app"},
+		{"Delete the newly created VPC vpc-main", KindVPC, "vpc-main"},
+		{"Delete the newly created volume vol-1", KindVolume, "vol-1"},
+	}
+	for _, tc := range gatedExpandedPrompts {
+		if isDeleteTargetConfirmedInPrompt(tc.prompt, tc.kind, tc.target, nil, tctx) {
+			t.Fatalf("%q: expanded EN delete grammar must stay gated in Part 1", tc.prompt)
+		}
+	}
+}
+
+func TestEarliestFIPOrLiteralIPEndMalformedScaling(t *testing.T) {
+	validCases := []struct {
+		input string
+		want  int
+	}{
+		{"Delete 203.0.113.10", len("Delete 203.0.113.10")},
+		{"Delete 2001:db8::1/128", len("Delete 2001:db8::1/128")},
+		{strings.Repeat(":", 1000) + "203.0.113.10", 1000 + len("203.0.113.10")},
+		{strings.Repeat(":", 1000) + "2001:db8::1", 1000 + len("2001:db8::1")},
+		{"[::1]:80/123", len("[::1")},
+	}
+	for _, tc := range validCases {
+		if got := earliestFIPOrLiteralIPEnd(tc.input); got != tc.want {
+			t.Fatalf("input len=%d: expected earliestFIPOrLiteralIPEnd=%d, got %d", len(tc.input), tc.want, got)
+		}
+	}
+	for _, n := range []int{1000, 2000, 4000, 8000} {
+		for _, mal := range []string{
+			strings.Repeat(":", n) + "z",
+			strings.Repeat("a:", n/2) + "z",
+			strings.Repeat("1.", n/2) + "z",
+			strings.Repeat("203.0.113.", n/10) + "/99999",
+		} {
+			if got := earliestFIPOrLiteralIPEnd(mal); got != -1 {
+				t.Fatalf("n=%d: expected -1 on malformed input len=%d, got %d", n, len(mal), got)
+			}
+		}
+	}
+}
+
+func BenchmarkEarliestFIPOrLiteralIPEndMalformed(b *testing.B) {
+	for _, n := range []int{1000, 2000, 4000, 8000} {
+		colons := strings.Repeat(":", n) + "z"
+		b.Run(fmt.Sprintf("colons/n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if got := earliestFIPOrLiteralIPEnd(colons); got != -1 {
+					b.Fatalf("expected -1, got %d", got)
+				}
+			}
+		})
+		hexColons := strings.Repeat("a:", n/2) + "z"
+		b.Run(fmt.Sprintf("hex_colons/n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if got := earliestFIPOrLiteralIPEnd(hexColons); got != -1 {
+					b.Fatalf("expected -1, got %d", got)
+				}
+			}
+		})
+		validTail := strings.Repeat(":", n) + "203.0.113.10"
+		wantEnd := n + len("203.0.113.10")
+		b.Run(fmt.Sprintf("colons_valid_tail/n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if got := earliestFIPOrLiteralIPEnd(validTail); got != wantEnd {
+					b.Fatalf("expected %d, got %d", wantEnd, got)
+				}
+			}
+		})
+	}
+}
+
+func TestStripNegatedParentheticalsRepeatedLinear(t *testing.T) {
+	tctx := testENDeleteGrammarTenantContext()
+	for _, n := range []int{100, 200, 400, 800} {
+		prompt := "Delete vm-prod " + strings.Repeat("tag ", n) + strings.Repeat("(keep vol-1) ", n)
+		got := stripNegatedParentheticals(prompt, tctx)
+		if strings.Contains(got, "keep vol-1") {
+			t.Fatalf("n=%d: expected (keep vol-1) stripped, got %q", n, got)
+		}
+		fipPrompt := "Delete floating IP on VM vm-prod " + strings.Repeat("(keep vol-1) ", n)
+		if gotFIP := stripNegatedParentheticals(fipPrompt, tctx); gotFIP != strings.TrimSpace(fipPrompt) {
+			t.Fatalf("n=%d: expected FIP prompt preserved under P0, got %q", n, gotFIP)
+		}
+	}
+}
+
+func BenchmarkStripNegatedParentheticalsRepeated(b *testing.B) {
+	tctx := testENDeleteGrammarTenantContext()
+	for _, n := range []int{100, 200, 400, 800} {
+		prompt := "Delete vm-prod " + strings.Repeat("tag ", n) + strings.Repeat("(keep vol-1) ", n)
+		b.Run(fmt.Sprintf("n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				got := stripNegatedParentheticals(prompt, tctx)
+				if strings.Contains(got, "keep vol-1") {
+					b.Fatalf("expected (keep vol-1) stripped, got %q", got)
+				}
+			}
+		})
+	}
+}
+
+func TestStripTrailingENSubordinateMarkerRepeatedLinear(t *testing.T) {
+	tctx := testENDeleteGrammarTenantContext()
+	for _, n := range []int{25, 50, 100, 200, 400} {
+		for _, ctx := range []*TenantContext{nil, tctx} {
+			fipPrompt := "Delete floating IP on VM vm-prod" + strings.Repeat(" except VM app-01", n)
+			if got := stripTrailingENSubordinateMarker(fipPrompt, ctx); got != fipPrompt {
+				t.Fatalf("n=%d: expected FIP prompt preserved unchanged, got %q", n, got)
+			}
+			vmPrompt := "Delete VM vm-prod" + strings.Repeat(" except VM app-01", n)
+			if got := stripTrailingENSubordinateMarker(vmPrompt, ctx); got != vmPrompt {
+				t.Fatalf("n=%d: expected non-cue VM prompt preserved unchanged, got %q", n, got)
+			}
+			vmTrimPrompt := "Delete VM vm-prod" + strings.Repeat(" except VM app-01", n) + " without creating web-02"
+			if got := stripTrailingENSubordinateMarker(vmTrimPrompt, ctx); got != "Delete VM vm-prod" {
+				t.Fatalf("n=%d: expected positive control truncated to Delete VM vm-prod, got %q", n, got)
+			}
+		}
+	}
+}
+
+func BenchmarkStripTrailingENSubordinateMarkerRepeated(b *testing.B) {
+	for _, n := range []int{25, 50, 100, 200, 400} {
+		fipPrompt := "Delete floating IP on VM vm-prod" + strings.Repeat(" except VM app-01", n)
+		b.Run(fmt.Sprintf("fip_except/n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if got := stripTrailingENSubordinateMarker(fipPrompt, nil); got != fipPrompt {
+					b.Fatalf("expected %q preserved, got %q", fipPrompt, got)
+				}
+			}
+		})
+		vmPrompt := "Delete VM vm-prod" + strings.Repeat(" except VM app-01", n)
+		b.Run(fmt.Sprintf("vm_except/n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if got := stripTrailingENSubordinateMarker(vmPrompt, nil); got != vmPrompt {
+					b.Fatalf("expected %q preserved, got %q", vmPrompt, got)
+				}
+			}
+		})
+	}
+}
+
+func TestStripResolvedNegatedAndKeepPhrasesLinear(t *testing.T) {
+	tctx := testENDeleteGrammarTenantContext()
+	for _, n := range []int{100, 200, 400, 800} {
+		for _, ctx := range []*TenantContext{nil, tctx} {
+			in := strings.Repeat("keep VM app-01, ", n)
+			got := stripResolvedNegatedAndKeepPhrases(in, ctx)
+			if strings.Contains(got, "keep") || strings.Contains(got, "app-01") {
+				t.Fatalf("n=%d: expected repeated keep phrases stripped, got %q", n, got)
+			}
+		}
+	}
+	for _, preserved := range []string{
+		"Delete the newly created VM vm-prod, but keep volume vol-1 as well as this VM",
+		"Delete the newly created VM vm-prod (이 VM과 볼륨 vol-1은 유지)",
+		"Delete the newly created VM vm-prod (keep VM app-01 as well as this VM)",
+	} {
+		got := stripResolvedNegatedAndKeepPhrases(preserved, tctx)
+		if !strings.Contains(got, "vol-1") && !strings.Contains(got, "this VM") && !strings.Contains(got, "app-01") {
+			t.Fatalf("%q: expected unresolved protective phrase preserved, got %q", preserved, got)
+		}
+	}
+}
+
+func BenchmarkStripResolvedNegatedAndKeepPhrasesRepeated(b *testing.B) {
+	for _, n := range []int{100, 200, 400, 800} {
+		prompt := strings.Repeat("keep VM app-01, ", n)
+		b.Run(fmt.Sprintf("nil/n_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				got := stripResolvedNegatedAndKeepPhrases(prompt, nil)
+				if strings.Contains(got, "app-01") {
+					b.Fatalf("expected stripped result, got %q", got)
+				}
+			}
+		})
 	}
 }
