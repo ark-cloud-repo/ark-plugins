@@ -60,7 +60,7 @@ var (
 	reKOSubordinateLead           = regexp.MustCompile(`\s+(?:단,?\s*|대신(?:에)?\s+|다만\s*|단독으로\s*)`)
 	reKOSubordinateExclusionStart = regexp.MustCompile(`(?i)\s+(?:(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume)\s+[a-z0-9][a-z0-9._-]*|[a-z0-9][a-z0-9._-]*(?:\s*(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume))?)(?:\s*(?:은|는|이|가|을|를|도|만))?\s*$`)
 
-	reFloatingIPMention  = regexp.MustCompile(`(?i)\bfloating\s+ip\b|\bfloating_ip\b|공인\s*ip|플로팅`)
+	reFloatingIPMention  = regexp.MustCompile(`(?i)\bfloating[\s\p{Zs}]+ip\b|\bfloating_ip\b|공인[\s\p{Zs}]*ip|플로팅`)
 	reENActionBanNoNoun  = regexp.MustCompile(`(?i)\bno\s+(?:(?:(?:live|actual|real|prod|production|staging|direct|destructive|permanent|forced?|automatic|auto|manual|immediate|further|additional|accidental|unintended|unexpected|bulk|mass|batch|external|infra|infrastructure|cluster|node|network|server|host|database|db|resource|resources|floating[\s-]+ips?|fips?|virtual[\s-]+machines?|vms?|instances?|pods?|containers?|functions?|workloads?|subnets?|vpcs?|volumes?|disks?|pvcs?|storage)|(?:floating[\s-]+ips?|fips?|virtual[\s-]+machines?|vms?|instances?|pods?|containers?|functions?|workloads?|subnets?|vpcs?|volumes?|disks?|pvcs?|storage)\s+[a-z0-9][a-z0-9._-]*|[a-z0-9]+[-_][a-z0-9._-]*)\s+){0,3}(?:deletions?|removals?|destruction|termination|purg(?:e|es|ing)|erasure|wiping|changes?|modifications?|updates?|creations?|mutations?|writes?|destructive\s+(?:actions?|ops|operations?)|(?:delete|remove|destroy|terminate|drop|release|purge)\s+(?:allowed|permitted|authorized))\b`)
 	reENActionBanPred    = regexp.MustCompile(`(?i)\b(?:deletions?|removals?|destruction|termination|purg(?:e|es|ing)|changes?|modifications?|updates?|creations?|mutations?)(?:\s+of\s+(?:(?:the|this|that|any|all|live|prod|production|staging)\s+){0,2}(?:[a-z0-9][a-z0-9._-]*\s+)?(?:floating[\s-]+ips?|fips?|virtual[\s-]+machines?|vms?|instances?|pods?|containers?|functions?|workloads?|subnets?|vpcs?|volumes?|disks?|pvcs?|storage|resources?|[a-z0-9][a-z0-9._-]*))?\s+(?:(?:is|are)\s+)?(?:(?:strictly|explicitly|currently|completely|absolutely|totally|now|here)\s+)?(?:not\s+(?:allowed|permitted|authorized)|prohibited|forbidden|disallowed)\b`)
 	reENDryRunOrReadOnly = regexp.MustCompile(`(?i)\b(?:dry[\s-]+run(?:\s+only)?|simulation\s+mode|read[\s-]+only(?:\s+mode)?|preview\s+only|plan\s+only|what[\s-]+if\s+only)\b`)
@@ -94,9 +94,47 @@ func isASCIIWhitespace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
 }
 
+func isHorizWSRune(r rune) bool {
+	if r < utf8.RuneSelf {
+		return r == ' ' || r == '\t'
+	}
+	return r != '\u0085' && r != '\u2028' && r != '\u2029' && unicode.IsSpace(r)
+}
+
 func skipHorizWS(s string, pos int) int {
-	for pos < len(s) && isASCIIHorizWS(s[pos]) {
-		pos++
+	for pos < len(s) {
+		b := s[pos]
+		if b < utf8.RuneSelf {
+			if isASCIIHorizWS(b) {
+				pos++
+				continue
+			}
+			break
+		}
+		r, w := utf8.DecodeRuneInString(s[pos:])
+		if w < 1 || !isHorizWSRune(r) {
+			break
+		}
+		pos += w
+	}
+	return pos
+}
+
+func skipUnicodeWS(s string, pos int) int {
+	for pos < len(s) {
+		b := s[pos]
+		if b < utf8.RuneSelf {
+			if unicode.IsSpace(rune(b)) {
+				pos++
+				continue
+			}
+			break
+		}
+		r, w := utf8.DecodeRuneInString(s[pos:])
+		if w < 1 || !unicode.IsSpace(r) {
+			break
+		}
+		pos += w
 	}
 	return pos
 }
@@ -289,6 +327,383 @@ func skipBalancedBracketSpan(s string, pos int) (int, bool, bool) {
 	return 0, false, false
 }
 
+type balancedSpanEntry struct {
+	closeEnd   int
+	innerLastS bool
+}
+
+type balancedSpanIndex struct {
+	brackets     []balancedSpanEntry
+	quotes       []balancedSpanEntry
+	closingQuote []bool
+	bracketDepth []int
+	quoteDepth   []int
+}
+
+type enPossessiveCursor struct {
+	root   int
+	scoped map[uint64]int
+}
+
+func (c *enPossessiveCursor) get(key uint64) int {
+	if key == 0 {
+		return c.root
+	}
+	if c.scoped == nil {
+		return 0
+	}
+	return c.scoped[key]
+}
+
+func (c *enPossessiveCursor) advance(key uint64, pos int) {
+	if key == 0 {
+		if pos > c.root {
+			c.root = pos
+		}
+		return
+	}
+	if c.scoped == nil {
+		c.scoped = make(map[uint64]int)
+	}
+	if pos > c.scoped[key] {
+		c.scoped[key] = pos
+	}
+}
+
+func (idx *balancedSpanIndex) lookupBracket(pos int) (int, bool, bool) {
+	if idx == nil || pos < 0 || pos >= len(idx.brackets) {
+		return 0, false, false
+	}
+	ent := idx.brackets[pos]
+	if ent.closeEnd <= 0 {
+		return 0, false, false
+	}
+	return ent.closeEnd, ent.innerLastS, true
+}
+
+func (idx *balancedSpanIndex) lookupQuote(pos int) (int, bool, bool) {
+	if idx == nil || pos < 0 || pos >= len(idx.quotes) {
+		return 0, false, false
+	}
+	ent := idx.quotes[pos]
+	if ent.closeEnd <= 0 {
+		return 0, false, false
+	}
+	return ent.closeEnd, ent.innerLastS, true
+}
+
+func (idx *balancedSpanIndex) isClosingQuote(pos int) bool {
+	return idx != nil && pos >= 0 && pos < len(idx.closingQuote) && idx.closingQuote[pos]
+}
+
+func (idx *balancedSpanIndex) scopeKey(pos int) uint64 {
+	if idx == nil || pos < 0 {
+		return 0
+	}
+	bd := 0
+	if pos < len(idx.bracketDepth) {
+		bd = idx.bracketDepth[pos]
+	}
+	qd := 0
+	if pos < len(idx.quoteDepth) {
+		qd = idx.quoteDepth[pos]
+	}
+	return (uint64(bd) << 32) | uint64(uint32(qd))
+}
+
+func buildBalancedSpanIndex(s string) *balancedSpanIndex {
+	n := len(s)
+	if n == 0 {
+		return nil
+	}
+	type bracketFrame struct {
+		openPos       int
+		expectedClose rune
+		lastNonWSByte byte
+	}
+	type quoteFrame struct {
+		openPos       int
+		lastNonWSByte byte
+	}
+	var bStack []bracketFrame
+	openDouble := -1
+	var lastDouble byte
+	openBacktick := -1
+	var lastBacktick byte
+	openSingle := -1
+	var lastSingle byte
+	var curlyDouble []quoteFrame
+	var curlySingle []quoteFrame
+
+	var idx *balancedSpanIndex
+	ensureIdx := func() {
+		if idx == nil {
+			idx = &balancedSpanIndex{}
+		}
+	}
+	ensureBrackets := func() {
+		ensureIdx()
+		if idx.brackets == nil {
+			idx.brackets = make([]balancedSpanEntry, n)
+		}
+	}
+	ensureQuotes := func() {
+		ensureIdx()
+		if idx.quotes == nil {
+			idx.quotes = make([]balancedSpanEntry, n)
+			idx.closingQuote = make([]bool, n)
+		}
+	}
+
+	updateOpenQuotes := func(w int, r rune, b byte, skipDouble, skipBacktick, skipSingle, skipCurlyD, skipCurlyS bool) {
+		isWS := unicode.IsSpace(r)
+		if isWS {
+			return
+		}
+		updateByte := func(prev *byte) {
+			if w == 1 {
+				*prev = b
+			} else {
+				*prev = 0
+			}
+		}
+		if openDouble >= 0 && !skipDouble {
+			updateByte(&lastDouble)
+		}
+		if openBacktick >= 0 && !skipBacktick {
+			updateByte(&lastBacktick)
+		}
+		if openSingle >= 0 && !skipSingle {
+			updateByte(&lastSingle)
+		}
+		if len(curlyDouble) > 0 && !skipCurlyD {
+			updateByte(&curlyDouble[len(curlyDouble)-1].lastNonWSByte)
+		}
+		if len(curlySingle) > 0 && !skipCurlyS {
+			updateByte(&curlySingle[len(curlySingle)-1].lastNonWSByte)
+		}
+	}
+
+	resetQuotes := func() {
+		openDouble = -1
+		lastDouble = 0
+		openBacktick = -1
+		lastBacktick = 0
+		openSingle = -1
+		lastSingle = 0
+		curlyDouble = curlyDouble[:0]
+		curlySingle = curlySingle[:0]
+	}
+
+	for i := 0; i < n; {
+		r, w := utf8.DecodeRuneInString(s[i:])
+		if w < 1 {
+			w = 1
+		}
+		var b byte
+		if w == 1 {
+			b = s[i]
+		}
+		if r == '\n' || r == '\r' || r == '\u0085' || r == '\u2028' || r == '\u2029' {
+			resetQuotes()
+			if len(bStack) > 0 && w == 1 && !isASCIIWhitespace(b) {
+				bStack[len(bStack)-1].lastNonWSByte = b
+			}
+			i += w
+			continue
+		}
+
+		isBracket := false
+		switch r {
+		case '(', '[', '{', '（':
+			isBracket = true
+			if len(bStack) > 0 {
+				bStack[len(bStack)-1].lastNonWSByte = 0
+			}
+			var expected rune
+			switch r {
+			case '(':
+				expected = ')'
+			case '[':
+				expected = ']'
+			case '{':
+				expected = '}'
+			case '（':
+				expected = '）'
+			}
+			bStack = append(bStack, bracketFrame{openPos: i, expectedClose: expected})
+		case ')', ']', '}', '）':
+			isBracket = true
+			if len(bStack) > 0 && bStack[len(bStack)-1].expectedClose == r {
+				top := bStack[len(bStack)-1]
+				bStack = bStack[:len(bStack)-1]
+				ensureBrackets()
+				idx.brackets[top.openPos] = balancedSpanEntry{
+					closeEnd:   i + w,
+					innerLastS: top.lastNonWSByte == 's' || top.lastNonWSByte == 'S',
+				}
+				if len(bStack) > 0 {
+					bStack[len(bStack)-1].lastNonWSByte = 0
+				}
+			} else {
+				bStack = bStack[:0]
+			}
+		default:
+			if len(bStack) > 0 {
+				if w == 1 {
+					if !isASCIIWhitespace(b) {
+						bStack[len(bStack)-1].lastNonWSByte = b
+					}
+				} else if !unicode.IsSpace(r) {
+					bStack[len(bStack)-1].lastNonWSByte = 0
+				}
+			}
+		}
+
+		skipDouble, skipBacktick, skipSingle, skipCurlyD, skipCurlyS := false, false, false, false, false
+		switch r {
+		case '"':
+			if openDouble < 0 {
+				openDouble = i
+				lastDouble = 0
+				skipDouble = true
+			} else {
+				ensureQuotes()
+				idx.quotes[openDouble] = balancedSpanEntry{
+					closeEnd:   i + 1,
+					innerLastS: lastDouble == 's' || lastDouble == 'S',
+				}
+				idx.closingQuote[i] = true
+				openDouble = -1
+				lastDouble = 0
+				skipDouble = true
+			}
+		case '`':
+			if openBacktick < 0 {
+				openBacktick = i
+				lastBacktick = 0
+				skipBacktick = true
+			} else {
+				ensureQuotes()
+				idx.quotes[openBacktick] = balancedSpanEntry{
+					closeEnd:   i + 1,
+					innerLastS: lastBacktick == 's' || lastBacktick == 'S',
+				}
+				idx.closingQuote[i] = true
+				openBacktick = -1
+				lastBacktick = 0
+				skipBacktick = true
+			}
+		case '\'':
+			internal := i > 0 && isASCIIWordByte(s[i-1]) && i+1 < n && isASCIIWordByte(s[i+1])
+			if !internal {
+				if openSingle < 0 {
+					pluralPoss := i > 0 && (s[i-1] == 's' || s[i-1] == 'S') && (i+1 >= n || !isASCIIWordByte(s[i+1]))
+					if !pluralPoss && !hasLeadingPossessiveSuffix(s, i, false) {
+						openSingle = i
+						lastSingle = 0
+						skipSingle = true
+					}
+				} else if !(i+1 < n && isASCIIWordByte(s[i+1])) {
+					ensureQuotes()
+					idx.quotes[openSingle] = balancedSpanEntry{
+						closeEnd:   i + 1,
+						innerLastS: lastSingle == 's' || lastSingle == 'S',
+					}
+					idx.closingQuote[i] = true
+					openSingle = -1
+					lastSingle = 0
+					skipSingle = true
+				}
+			}
+		case '“':
+			if len(curlyDouble) > 0 {
+				curlyDouble[len(curlyDouble)-1].lastNonWSByte = 0
+			}
+			curlyDouble = append(curlyDouble, quoteFrame{openPos: i})
+			skipCurlyD = true
+		case '”':
+			if len(curlyDouble) > 0 {
+				top := curlyDouble[len(curlyDouble)-1]
+				curlyDouble = curlyDouble[:len(curlyDouble)-1]
+				ensureQuotes()
+				idx.quotes[top.openPos] = balancedSpanEntry{
+					closeEnd:   i + w,
+					innerLastS: top.lastNonWSByte == 's' || top.lastNonWSByte == 'S',
+				}
+				idx.closingQuote[i] = true
+				if len(curlyDouble) > 0 {
+					curlyDouble[len(curlyDouble)-1].lastNonWSByte = 0
+				}
+				skipCurlyD = true
+			}
+		case '‘':
+			if len(curlySingle) > 0 {
+				curlySingle[len(curlySingle)-1].lastNonWSByte = 0
+			}
+			curlySingle = append(curlySingle, quoteFrame{openPos: i})
+			skipCurlyS = true
+		case '’':
+			if !(i+w < n && isASCIIWordByte(s[i+w])) && len(curlySingle) > 0 {
+				top := curlySingle[len(curlySingle)-1]
+				curlySingle = curlySingle[:len(curlySingle)-1]
+				ensureQuotes()
+				idx.quotes[top.openPos] = balancedSpanEntry{
+					closeEnd:   i + w,
+					innerLastS: top.lastNonWSByte == 's' || top.lastNonWSByte == 'S',
+				}
+				idx.closingQuote[i] = true
+				if len(curlySingle) > 0 {
+					curlySingle[len(curlySingle)-1].lastNonWSByte = 0
+				}
+				skipCurlyS = true
+			}
+		}
+
+		if !isBracket {
+			updateOpenQuotes(w, r, b, skipDouble, skipBacktick, skipSingle, skipCurlyD, skipCurlyS)
+		} else {
+			updateOpenQuotes(w, r, b, false, false, false, false, false)
+		}
+		i += w
+	}
+
+	if idx == nil {
+		return nil
+	}
+	if idx.brackets != nil {
+		bDiff := make([]int, n+1)
+		for openPos, ent := range idx.brackets {
+			if ent.closeEnd > 0 {
+				bDiff[openPos+1]++
+				bDiff[ent.closeEnd]--
+			}
+		}
+		acc := 0
+		for i := 0; i < n+1; i++ {
+			acc += bDiff[i]
+			bDiff[i] = acc
+		}
+		idx.bracketDepth = bDiff
+	}
+	if idx.quotes != nil {
+		qDiff := make([]int, n+1)
+		for openPos, ent := range idx.quotes {
+			if ent.closeEnd > 0 {
+				qDiff[openPos+1]++
+				qDiff[ent.closeEnd]--
+			}
+		}
+		acc := 0
+		for i := 0; i < n+1; i++ {
+			acc += qDiff[i]
+			qDiff[i] = acc
+		}
+		idx.quoteDepth = qDiff
+	}
+	return idx
+}
+
 func consumeENWordOrIdent(s string, pos int) (string, string, int, int, bool) {
 	start := skipHorizWS(s, pos)
 	if start >= len(s) || !isASCIIWordByte(s[start]) {
@@ -474,7 +889,7 @@ func isStandaloneIPOrPrefix(raw string) bool {
 func parseKindNoun(raw string) (string, bool, bool) {
 	trimmed := strings.TrimSpace(raw)
 	norm := strings.ToLower(trimmed)
-	if strings.ContainsAny(norm, " \t\n\r") {
+	if strings.IndexFunc(norm, unicode.IsSpace) >= 0 {
 		norm = strings.Join(strings.Fields(norm), " ")
 	}
 	switch norm {
@@ -1223,10 +1638,7 @@ func earliestFIPOrLiteralIPEnd(s string) int {
 			return pos + len("플로팅")
 		}
 		if strings.HasPrefix(s[pos:], "공인") {
-			j := pos + len("공인")
-			for j < len(s) && isASCIIWhitespace(s[j]) {
-				j++
-			}
+			j := skipUnicodeWS(s, pos+len("공인"))
 			if j+1 < len(s) && (s[j] == 'i' || s[j] == 'I') && (s[j+1] == 'p' || s[j+1] == 'P') {
 				end := j + 2
 				if end == len(s) || (!isASCIIWordByte(s[end]) && s[end] != '-' && s[end] != '_') {
@@ -1280,6 +1692,31 @@ func earliestFIPOrLiteralIPEnd(s string) int {
 						return candEnd
 					}
 				}
+				if b >= '0' && b <= '9' && (pos == 0 || s[pos-1] != '.') {
+					ipv4End := pos
+					dots := 0
+					for ipv4End < addrEnd && ipv4End-pos <= 15 {
+						c := s[ipv4End]
+						if c >= '0' && c <= '9' {
+							ipv4End++
+							continue
+						}
+						if c == '.' {
+							dots++
+							if dots > 3 {
+								break
+							}
+							ipv4End++
+							continue
+						}
+						break
+					}
+					if dots == 3 && ipv4End-pos >= 7 && ipv4End-pos <= 15 && ipv4End < addrEnd && s[ipv4End] == ':' {
+						if addr, err := netip.ParseAddr(s[pos:ipv4End]); err == nil && addr.Is4() {
+							return ipv4End
+						}
+					}
+				}
 			}
 		}
 		if isASCIIWordByte(b) {
@@ -1292,10 +1729,7 @@ func earliestFIPOrLiteralIPEnd(s string) int {
 						return wEnd
 					case "floating":
 						if !hasImmediatePossessiveMark(s, wStart, wEnd) {
-							wsEnd := wEnd
-							for wsEnd < len(s) && isASCIIWhitespace(s[wsEnd]) {
-								wsEnd++
-							}
+							wsEnd := skipUnicodeWS(s, wEnd)
 							if wsEnd > wEnd {
 								_, w2Low, _, w2End, ok2 := consumeENWordOrIdent(s, wsEnd)
 								if ok2 && (w2Low == "ip" || w2Low == "ips") {
@@ -1364,7 +1798,46 @@ func isENPossessiveNPBarrier(wLow string) bool {
 	}
 }
 
-func scanENPossessiveAfterMatch(s string, targetStart, targetEnd, matchEnd, noPossBefore int) (bool, int) {
+func isENPossessiveGenuineBoundary(s string, pos int, idx *balancedSpanIndex) (bool, int, bool) {
+	if pos >= len(s) {
+		return true, pos, false
+	}
+	b := s[pos]
+	if b < utf8.RuneSelf {
+		switch b {
+		case ',', ';', '.', '!', '?', '\n', '\r':
+			return true, pos, false
+		case ')', ']', '}':
+			return true, pos + 1, true
+		case '"', '`', '\'':
+			if idx.isClosingQuote(pos) {
+				return true, pos + 1, true
+			}
+			return false, pos, false
+		default:
+			return false, pos, false
+		}
+	}
+	r, w := utf8.DecodeRuneInString(s[pos:])
+	if w < 1 {
+		return false, pos, false
+	}
+	switch r {
+	case '\u0085', '\u2028', '\u2029':
+		return true, pos, false
+	case '）':
+		return true, pos + w, true
+	case '”', '’':
+		if idx.isClosingQuote(pos) {
+			return true, pos + w, true
+		}
+		return false, pos, false
+	default:
+		return false, pos, false
+	}
+}
+
+func scanENPossessiveAfterMatchWithIndex(s string, idx *balancedSpanIndex, targetStart, targetEnd, matchEnd, noPossBefore int) (bool, int) {
 	if hasImmediatePossessiveMark(s, targetStart, targetEnd) {
 		return true, targetEnd
 	}
@@ -1374,15 +1847,23 @@ func scanENPossessiveAfterMatch(s string, targetStart, targetEnd, matchEnd, noPo
 	if matchEnd < noPossBefore {
 		return false, noPossBefore
 	}
-	scanTrailingPossessive := func(startPos int, lastS bool) (int, bool) {
+	scanTrailingPossessive := func(startPos int, lastS bool) (int, bool, bool) {
 		p := skipHorizWS(s, startPos)
 		for p < len(s) {
 			if hasLeadingPossessiveSuffix(s, p, lastS) {
-				return p, true
+				return p, true, false
 			}
-			if closeEnd, innerLastS, ok := skipBalancedBracketSpan(s, p); ok {
+			if closeEnd, innerLastS, ok := idx.lookupBracket(p); ok {
 				if hasLeadingPossessiveSuffix(s, closeEnd, innerLastS) {
-					return closeEnd, true
+					return closeEnd, true, false
+				}
+				p = skipHorizWS(s, closeEnd)
+				lastS = innerLastS
+				continue
+			}
+			if closeEnd, innerLastS, ok := idx.lookupQuote(p); ok {
+				if hasLeadingPossessiveSuffix(s, closeEnd, innerLastS) {
+					return closeEnd, true, false
 				}
 				p = skipHorizWS(s, closeEnd)
 				lastS = innerLastS
@@ -1390,16 +1871,17 @@ func scanENPossessiveAfterMatch(s string, targetStart, targetEnd, matchEnd, noPo
 			}
 			break
 		}
-		return p, false
+		return p, false, lastS
 	}
 	pos := matchEnd
 	lastS := matchEnd > 0 && matchEnd <= len(s) && (s[matchEnd-1] == 's' || s[matchEnd-1] == 'S')
 	for pos < len(s) {
-		nextPos, found := scanTrailingPossessive(pos, lastS)
+		nextPos, found, nextLastS := scanTrailingPossessive(pos, lastS)
 		if found {
 			return true, nextPos
 		}
 		pos = nextPos
+		lastS = nextLastS
 		if pos >= len(s) {
 			break
 		}
@@ -1417,7 +1899,17 @@ func scanENPossessiveAfterMatch(s string, targetStart, targetEnd, matchEnd, noPo
 			continue
 		}
 		_, wLow, wStart, wEnd, ok := consumeENWordOrIdent(s, pos)
-		if !ok || isENPossessiveNPBarrier(wLow) {
+		if !ok {
+			isBoundary, closeAfter, isEnclosureClose := isENPossessiveGenuineBoundary(s, pos, idx)
+			if !isBoundary {
+				return true, pos
+			}
+			if isEnclosureClose && hasLeadingPossessiveSuffix(s, closeAfter, lastS) {
+				return true, closeAfter
+			}
+			break
+		}
+		if isENPossessiveNPBarrier(wLow) {
 			break
 		}
 		if hasImmediatePossessiveMark(s, wStart, wEnd) {
@@ -1426,7 +1918,7 @@ func scanENPossessiveAfterMatch(s string, targetStart, targetEnd, matchEnd, noPo
 		lastS = s[wEnd-1] == 's' || s[wEnd-1] == 'S'
 		pos = wEnd
 	}
-	if nextPos, found := scanTrailingPossessive(pos, lastS); found {
+	if nextPos, found, _ := scanTrailingPossessive(pos, lastS); found {
 		return true, nextPos
 	} else if nextPos > pos {
 		pos = nextPos
@@ -1435,6 +1927,10 @@ func scanENPossessiveAfterMatch(s string, targetStart, targetEnd, matchEnd, noPo
 		pos = noPossBefore
 	}
 	return false, pos
+}
+
+func scanENPossessiveAfterMatch(s string, targetStart, targetEnd, matchEnd, noPossBefore int) (bool, int) {
+	return scanENPossessiveAfterMatchWithIndex(s, buildBalancedSpanIndex(s), targetStart, targetEnd, matchEnd, noPossBefore)
 }
 
 func hasENPossessiveOnOrRightAfterMatch(s string, targetStart, targetEnd, matchEnd int) bool {
@@ -1521,26 +2017,18 @@ func extractBoundDeleteTargets(clause string, tctx *TenantContext, extraSubnets 
 		})
 	}
 
-	checkPossessive := func(noPossByDepth *[]int, targetStart, targetEnd, matchEnd int) bool {
-		depth := 0
-		if matchEnd >= 0 && matchEnd < len(depths) {
-			depth = depths[matchEnd]
-		}
-		for len(*noPossByDepth) <= depth {
-			*noPossByDepth = append(*noPossByDepth, 0)
-		}
-		found, nextNoPoss := scanENPossessiveAfterMatch(cleaned, targetStart, targetEnd, matchEnd, (*noPossByDepth)[depth])
-		if found {
-			return true
-		}
-		if nextNoPoss > (*noPossByDepth)[depth] {
-			(*noPossByDepth)[depth] = nextNoPoss
-		}
-		return false
-	}
-
 	if !hasFIPOrLiteralIP {
-		var noPossKindObj, noPossKindVrb, noPossObjKind, noPossBare []int
+		spanIdx := buildBalancedSpanIndex(cleaned)
+		checkPossessive := func(cursor *enPossessiveCursor, targetStart, targetEnd, matchEnd int) bool {
+			key := spanIdx.scopeKey(matchEnd)
+			found, nextNoPoss := scanENPossessiveAfterMatchWithIndex(cleaned, spanIdx, targetStart, targetEnd, matchEnd, cursor.get(key))
+			if found {
+				return true
+			}
+			cursor.advance(key, nextNoPoss)
+			return false
+		}
+		var noPossKindObj, noPossKindVrb, noPossObjKind, noPossBare enPossessiveCursor
 		for _, m := range reDelENKindObj.FindAllStringSubmatchIndex(cleaned, -1) {
 			if checkPossessive(&noPossKindObj, m[4], m[5], m[1]) {
 				return nil
