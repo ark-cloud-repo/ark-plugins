@@ -31,6 +31,9 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 	if hasAmbiguousPromptDisjunction(prompt, input.TenantContext) {
 		return TransactionRequest{}, fmt.Errorf("prompt contains ambiguous disjunctive choices; specify exact target operations")
 	}
+	if hasProgressiveActionAmbiguity(prompt, input.TenantContext) {
+		return TransactionRequest{}, fmt.Errorf("ambiguous progressive reference scope in create clause")
+	}
 	tenant := normalizeTenant(input.TenantID)
 	clauses, imgTable, err := splitBoundClausesMaskedWithContext(prompt, input.TenantContext)
 	if err != nil {
@@ -38,6 +41,22 @@ func CompileDeterministicWithContext(input CompileInput, fallbackReason string) 
 	}
 	if len(clauses) == 0 {
 		return TransactionRequest{}, fmt.Errorf("prompt contains no affirmative infrastructure operation")
+	}
+	hasDeleteClause := false
+	for _, c := range clauses {
+		if hasProgressiveActionAmbiguity(c, input.TenantContext) {
+			return TransactionRequest{}, fmt.Errorf("ambiguous progressive reference scope in create clause")
+		}
+		if detectActionWithContext(c, input.TenantContext) == ActionDelete {
+			hasDeleteClause = true
+		}
+	}
+	if hasDeleteClause {
+		for _, c := range clauses {
+			if hasUnresolvedCreateConditionClause(c, input.TenantContext, nil) {
+				return TransactionRequest{}, fmt.Errorf("ambiguous unresolved create condition before delete action; separate or resolve the creation step first")
+			}
+		}
 	}
 
 	usedIPs := make(map[string]bool)

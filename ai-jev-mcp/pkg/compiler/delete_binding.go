@@ -144,7 +144,7 @@ var (
 	reLeadingOrNor                = regexp.MustCompile(`(?i)^(?:or|nor)\b|^(?:또는|혹은)(?:\s|$)`)
 	reSoftDisjAction              = regexp.MustCompile(`(?i)(?:,\s*|\s+)(?:or|nor)\s+|(?:,\s*|\s+)(?:또는|혹은)\s+`)
 	reENActionOrTouchVerb         = regexp.MustCompile(`(?i)\b(?:delete|deleting|deleted|remove|removing|removed|destroy|destroying|destroyed|drop|dropping|dropped|release|releasing|released|terminate|terminating|terminated|purge|purging|purged|erase|erasing|erased|wipe|wiping|wiped|update|updating|updated|resize|resizing|resized|scale|scaling|scaled|patch|patching|patched|modify|modifying|modified|change|changing|changed|move|moving|moved|rewire|rewiring|rewired|migrate|migrating|migrated|create|creating|created|deploy|deploying|deployed|add|adding|added|launch|launching|launched|provision|provisioning|provisioned|make|making|made|allocate|allocating|allocated|spin\s+up|spins\s+up|spinning\s+up|spun\s+up|request|requests|requesting|requested|issue|issues|issuing|issued|boot|boots|booting|booted|touch|touching|touched)\b`)
-	reKONegatedOrProhib           = regexp.MustCompile(`(?:(?:삭제|제거|해제|폐기|수정|변경|확장|이동|생성|만들기?|추가|배포|구축|설치|할당|발급|건드리)[\s,"”'’` + "`" + `\])]*?(?:하지\s*(?:말|마|않)|하(?:지|면)\s*안|(?:는|은|도|만)?\s*(?:절대\s*|절대로\s*|결코\s*)?(?:금지|불가|제외|안)|(?:하는\s*(?:것|일|행위)(?:은|는|도|만)?\s*)?(?:절대\s*|절대로\s*|결코\s*)?(?:금지|불가)|안\s*(?:해|함|하|됨|돼)|금지|불가)|(?:만들지|생성하지|추가하지|배포하지|구축하지|설치하지|지우지|없애지|건드리지)\s*(?:말|마|않)|` + koShortNegLeftBoundaryPattern + `(?:(?:절대|결코|따로|새로)\s+)?(?:안|못)\s*(?:만들|만드|생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|수정|변경|확장|이동|건드리)|만들면\s*안\s*(?:돼|됨)|` + koNegatedDesireStemPattern + `|(?:절대|절대로|결코)?\s*(?:금지|불가|하지\s*(?:마(?:세요)?|말아(?:줘)?|말고))\s*(?::|[(\[（"“'‘` + "`" + `]))`)
+	reKONegatedOrProhib           = regexp.MustCompile(`(?:(?:삭제|제거|해제|폐기|수정|변경|확장|이동|생성|만들기?|추가|배포|구축|설치|할당|발급|건드리)[\s,"”'’` + "`" + `\])]*?(?:하지\s*(?:말|마|않)|하(?:지|면)\s*안|(?:는|은|도|만)?\s*(?:절대\s*|절대로\s*|결코\s*)?(?:금지|불가|제외|안)|(?:하는\s*(?:것|일|행위)(?:은|는|도|만)?\s*)?(?:절대\s*|절대로\s*|결코\s*)?(?:금지|불가)|안\s*(?:해|함|하|됨|돼)|금지|불가)|(?:만들지|생성하지|추가하지|배포하지|구축하지|설치하지|지우지|없애지|건드리지)\s*(?:말|마|않)|` + koShortNegLeftBoundaryPattern + `(?:(?:절대|결코|따로|새로)\s+)?(?:안|못)\s*(?:만들|만드|생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|수정|변경|확장|이동|건드리)|만들면\s*안\s*(?:돼|됨)|\p{Hangul}+고\s*(?:있|계시)지(?:는|도|만)?\s*(?:않|말|마)|` + koNegatedDesireStemPattern + `|(?:절대|절대로|결코)?\s*(?:금지|불가|하지\s*(?:마(?:세요)?|말아(?:줘)?|말고))\s*(?::|[(\[（"“'‘` + "`" + `]))`)
 	reStandaloneProhibTail        = regexp.MustCompile(`(?i)^(?:is\s+prohibited|are\s+prohibited|is\s+forbidden|are\s+forbidden|is\s+disallowed|are\s+disallowed|not\s+allowed|not\s+permitted|hands\s+off|prohibited|forbidden|disallowed)(?:[.!?])?$|^(?:(?:절대|절대로|결코)\s*)?(?:금지|불가|하지\s*(?:마(?:세요)?|말아(?:줘)?)|하면\s*안\s*(?:돼|됨)|안\s*(?:됨|돼))(?:[.!?])?$`)
 	reColonProhibitionIntro       = regexp.MustCompile(`(?i)(?:금지|불가|하지\s*(?:마(?:세요)?|말아(?:줘)?|말고)|never|avoid|do\s+not|don'?t|not\s+permitted|not\s+allowed|forbid\w*|prohibit\w*|disallow\w*)\s*(?::|[(\[（"“'‘` + "`" + `])`)
 	reSubordinateENMarker         = regexp.MustCompile(`(?i)\s+(?:without|except|excluding|instead\s+of|rather\s+than|leaving|keeping|preserving|retaining)\b`)
@@ -3069,7 +3069,7 @@ func stripNegatedParentheticals(clause string, tctx *TenantContext) string {
 				outerSummary := summarizeOuterClauseRefs(outerStr, tctx)
 				for k := gStart; k < gEnd; k++ {
 					inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(clause[negSpans[k].start:negSpans[k].end], "("), ")"))
-					if isIndependentResolvedProtectiveSegment(inner, outerSummary, tctx) {
+					if _, hasUnneg := extractUnnegatedCreateRemainder(inner, tctx); !hasUnneg && isIndependentResolvedProtectiveSegment(inner, outerSummary, tctx) {
 						stripMask[k] = true
 					}
 				}
@@ -3185,7 +3185,7 @@ func stripTrailingENSubordinateMarker(cur string, tctx *TenantContext) string {
 		}
 		tail := strings.TrimSpace(cur[splitPos:])
 		if hasActionOrProtectiveCue(tail, tctx) {
-			if !isIndependentResolvedProtectiveSegment(tail, summarizeOuterClauseRefs(head, tctx), tctx) {
+			if _, hasUnneg := extractUnnegatedCreateRemainder(tail, tctx); hasUnneg || !isIndependentResolvedProtectiveSegment(tail, summarizeOuterClauseRefs(head, tctx), tctx) {
 				return cur
 			}
 			return head
@@ -4162,7 +4162,7 @@ func tokenizeTopLevelClauseAtoms(s string) ([]clauseAtomInfo, []clauseSepSpan, c
 				if len(m) < 4 || (m[0] < len(depths) && depths[m[0]] > 0) {
 					continue
 				}
-				if reKoreanNegatedDesireAuxFollow.MatchString(strings.TrimSpace(s[m[1]:])) {
+				if reKoreanAuxFollow.MatchString(strings.TrimSpace(s[m[1]:])) {
 					continue
 				}
 				streams[4] = append(streams[4], clauseSepSpan{
@@ -5270,6 +5270,11 @@ func resolveDeleteTargetName(obj boundCommandObject, kind string, tctx *TenantCo
 					}
 				}
 			}
+		}
+	}
+	if (kind == KindVirtualMachine || kind == KindPod) && tctx != nil && !reDNS1123Name.MatchString(obj.Target) {
+		if wl := findWorkloadContext(tctx, obj.Target); wl != nil && strings.TrimSpace(wl.Name) != "" {
+			return strings.ToLower(strings.TrimSpace(wl.Name))
 		}
 	}
 	return obj.Target

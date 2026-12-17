@@ -18,62 +18,76 @@ const (
 )
 
 var (
-	reIP                           = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3})\b`)
-	reVLAN                         = regexp.MustCompile(`(?i)\bvlan\s*(\d{1,4})\b`)
-	reMTU                          = regexp.MustCompile(`(?i)\bmtu\s*(\d{3,5})\b`)
-	reNICName                      = regexp.MustCompile(`(?i)\b(eth\d+|net\d+|ens\d+)\b`)
-	reNICKeyword                   = regexp.MustCompile(`(?i)\b(?:nic|interface)\s+([a-z0-9][a-z0-9._-]*)\b`)
-	reKorTarget                    = regexp.MustCompile(`([a-z0-9][a-z0-9-]{1,62})`)
-	reSubnetRefEN                  = regexp.MustCompile(`(?i)\b(?:in|on|under|into|to|within|using)\s+(?:the\s+)?subnet\s+([a-z0-9][a-z0-9-]{0,62})\b`)
-	reSubnetRefKO                  = regexp.MustCompile(`(?i)서브넷\s+([a-z0-9][a-z0-9-]{0,62})\s*(?:에|에서|으로|로)|([a-z0-9][a-z0-9-]{0,62})\s*서브넷\s*(?:에|에서|으로|로)`)
-	reVPCRefEN                     = regexp.MustCompile(`(?i)\b(?:in|on|under|into|to|within)\s+(?:the\s+)?vpc\s+([a-z0-9][a-z0-9-]{0,62})\b`)
-	reVPCRefKO                     = regexp.MustCompile(`(?i)vpc\s+([a-z0-9][a-z0-9-]{0,62})\s*(?:에|에서|으로|로)|([a-z0-9][a-z0-9-]{0,62})\s*vpc\s*(?:에|에서|으로|로)`)
-	reSubnetKV                     = regexp.MustCompile(`(?i)\b(?:subnet|vpc)\s*=\s*([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)\b`)
-	reDestEN                       = regexp.MustCompile(`(?i)\b(?:from|to|into|onto|in|on|under|within|using|toward|towards)\s+(?:the\s+)?(?:(?:subnet|vpc)\s+)?([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)\b`)
-	reDestKO                       = regexp.MustCompile(`(?i)([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)(?:으로|로|에|에서)(?:\s|$|[.,;])`)
-	reRefWorkEN1                   = regexp.MustCompile(`(?i)\b(?:(?:the\s+)?same\s+(?:subnet|vpc|network)\s+)?(?:as(?:\s+(?:in|with|for))?|like|matching|match|similar\s+to|referencing|referring\s+to|referenced(?:\s+to)?|based\s+on|following|beside|alongside|next\s+to|compared?\s+(?:to|with)|comparing|copying|mirroring|unlike|other\s+than|instead\s+of|not)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?[a-z0-9][a-z0-9_-]*(?:'s)?(?:\s+(?:subnet|vpc|network))?\b`)
-	reRefWorkEN2                   = regexp.MustCompile(`(?i)\b(?:to|into|onto|in|on|from|using|with|matching|like|per|for)\s+(?:the\s+)?(?:same\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?[a-z0-9][a-z0-9_-]*'s\s+(?:subnet|vpc|network|nic|interface)\b`)
-	reRefWorkEN3                   = regexp.MustCompile(`(?i)\b(?:using|with)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?[a-z0-9][a-z0-9_-]*\s+as\s+(?:a\s+)?(?:reference|baseline|template|example)\b`)
-	reRefWorkKO1                   = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:과|와|랑|이랑)\s*(?:같은|동일한|같이|함께)`)
-	reRefWorkKO2                   = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:처럼|기준으로|기준|참고(?:해|해서|하여|용)?|비교(?:해|해서|하여)?|대신|말고|제외(?:하고)?)`)
-	reRefWorkKO3                   = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:이|가)\s*(?:있는|속한|사용하는|쓰는|연결된)\s*(?:서브넷|네트워크|vpc)`)
-	reRefWorkKO4                   = regexp.MustCompile(`(?i)(?:[a-z0-9][a-z0-9._-]*(?:의)?\s*(?:서브넷|네트워크|vpc)|(?:서브넷|네트워크|vpc)\s+[a-z0-9][a-z0-9._-]*)(?:\s*(?:안쪽|내부|내|안|쪽|영역|범위|구간|상))?(?:으로|로|에서는|에서도|에서만|에서|에선|에는|에도|에만|엔|에|과|와)`)
-	reRefWorkKO5                   = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:을|를)\s*(?:참고|기준|비교|따라|복제|미러링)\S*`)
-	reSameSubWLEN                  = regexp.MustCompile(`(?i)(?:same\s+(?:subnet|network)\s+(?:as|like)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)|(?:using|to|into)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)'s\s+(?:subnet|network))\b`)
-	reSameSubWLKO                  = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:과|와|랑|이랑)\s*(?:같은|동일한)\s*(?:서브넷|네트워크)|([a-z0-9][a-z0-9_-]*)(?:이|가)\s*(?:있는|속한|사용하는|쓰는|연결된)\s*(?:서브넷|네트워크)|([a-z0-9][a-z0-9_-]*)(?:의)?\s*(?:서브넷|네트워크)`)
-	reMutENVerb                    = regexp.MustCompile(`(?i)\b(?:move|rewire|update|patch|modify|change|attach|migrate|switch|reconnect|rebind|assign|set|resize|scale(?:\s+(?:up|down))?|expand|extend|grow|shrink|edit|configure)\s+(?:(?:the|this|that|my|existing|current)\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)(?:'s)?\b`)
-	reMutENOf                      = regexp.MustCompile(`(?i)\b(?:nic|interface|eth\d+|net\d+|ens\d+)\s+(?:[a-z0-9][a-z0-9._-]*\s+)?(?:of|on|for)\s+(?:(?:the\s+)?(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)\b`)
-	reMutKONICObj                  = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:의\s*(?:(?:nic|interface|인터페이스|vcpu|cpu|ram|memory|메모리)\s+)?[a-z0-9][a-z0-9._-]*|[ \t]+(?:(?:nic|interface|인터페이스|vcpu|cpu|ram|memory|메모리)\s+)?[a-z0-9][a-z0-9._-]*)\s*(?:을|를)(?:\s|$|[.,;])`)
-	reMutKOSpec                    = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:의|[ \t]+)\s*(?:vcpu|cpu|ram|memory|메모리|스펙|nic|인터페이스|eth\d+|net\d+|ens\d+)\b`)
-	reMutKOObj                     = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:을|를)(?:\s|$|[.,;])`)
-	reResourceNounID               = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|container|function|workload|instance|vpc|subnet|volume|disk|pvc|storage|floating[\s-]+ip|fip)\s+([a-z0-9][a-z0-9._-]*)\b`)
-	reHardClauseSplit              = regexp.MustCompile(`(?i)\s*(?:;|&&|\bthen\b|\bbut\b|\bhowever\b|\bwhereas\b|\bwhile\b|\.\s+|\s+그리고\s+|\s+하지만\s+|\s+그러나\s+)\s*`)
-	reKoreanProtectiveConj         = regexp.MustCompile(`(\p{Hangul}+지\s*(?:말고|마시고|않고|말며|않으며|않으면서|않은\s*채(?:로)?)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|(?:제외|배제)(?:하고|하며|하면서|해\s*(?:두고|놓고|주고|주시고)|한\s*채(?:로)?|해서|하시고|시키고)|그대로\s+두고|` + koShortNegLeftBoundaryPattern + `(?:(?:절대|결코|따로|새로)\s+)?(?:안|못)\s*(?:만들|만드|생성하|추가하|배포하|구축하|설치하|할당하|발급하|삭제하|제거하|해제하|폐기하|수정하|변경하|건드리)(?:고|시(?:고|며|면서)|며|면서)|(?:생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|수정|변경)(?:은|는|도|만)?\s*안\s*하(?:고|시(?:고|며|면서)|며|면서)|` + koNegatedDesireStemPattern + koNegatedDesireClauseEndingPattern + `)\s+`)
-	reKoreanAdnomOrQuoteFollow     = regexp.MustCompile(`^(?:한|하는|하던|하신|했던|하셨던|된|되는|되었던|됐던|말한|말하는|말하던|알려진|둔|두신|놓은|놓으신|보이\p{Hangul}*|채(?:로)?)(?:\s|$|[.,;])`)
-	reKoreanNegatedDesireAuxFollow = regexp.MustCompile(`^싶(?:지(?:는|도|만|야|가|를|조차|마저)?|진|질)\s*않`)
-	reKORefusedDeleteVerb          = regexp.MustCompile(`(?:지우|지워\s*버리|없애|없애\s*버리|날리|날려\s*버리)(?:고\s*싶|지\s*(?:말|마|않)|면\s*안)`)
-	reSoftCoord                    = regexp.MustCompile(`(?i)(?:,\s*|\s+\band\b\s+|\s+및\s+|\s+하고\s+)`)
-	reKoreanVerbHago               = regexp.MustCompile(`(?i)(\p{Hangul}+하고)\s+`)
-	reStandaloneInstead            = regexp.MustCompile(`(?i)\binstead\b(?:\s*,)?`)
-	reOfPrefix                     = regexp.MustCompile(`(?i)^\s+of\b`)
-	reKoreanDaesin                 = regexp.MustCompile(`\s+대신(?:에)?(?:\s+|$)`)
-	reListBulletPrefix             = regexp.MustCompile(`^(?:[-*+•·])\s+`)
-	reListNumberPrefix             = regexp.MustCompile(`^\d+[.)]\s+`)
-	reHardContrastStart            = regexp.MustCompile(`(?i)^(?:but|however|whereas)\b|^instead\b(?:\s*,|\s+[^o]|\s+o[^f]|\s*$)|^(?:하지만|그러나)(?:\s|$)`)
-	reTrailingCoordWord            = regexp.MustCompile(`(?i)(?:^|[\s,])(?:and|or|nor|instead\s+of|rather\s+than|without|except|excluding|및|그리고|또는|혹은|이거나|거나|대신(?:에)?)$`)
-	reStartCoordOrSubord           = regexp.MustCompile(`(?i)^(?:,|and\b|or\b|nor\b|instead\s+of\b|rather\s+than\b|without\b|except\b|excluding\b|leaving\b|keeping\b|preserving\b|retaining\b|및\b|또는\b|혹은\b)|^(?:및|또는|혹은|대신)\s+`)
-	reKOSentenceEnding             = regexp.MustCompile(`(?:해\s*줘|해줘|해\s*주세요|해주세요|하세요|하십시오|해라|하라|줘|주세요)[.!?]?$`)
-	reKOClosedProtEnding           = regexp.MustCompile(`(?:금지|불가|말고|마시고|않고|마세요|말아줘|말아|하지\s*마|안\s*돼|안\s*됨|안됨|유지|보존|제외)[.!?]?$`)
-	reKOContrastiveTopic           = regexp.MustCompile(`(?i)^(?:(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume)\s+)?[a-z0-9][a-z0-9._-]*(?:\s+(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume))?(?:은|는)\s+`)
-	reKOHanunDaesin                = regexp.MustCompile(`하는$`)
-	reKOConnectiveGo               = regexp.MustCompile(`\p{Hangul}+고$`)
-	reAndOrThenWhile               = regexp.MustCompile(`(?i)\s+(?:then|while)\s+|\s+&&\s+|\s+그리고\s+`)
-	reKOLocativeScopeCore          = regexp.MustCompile(`(?i)(?:(` + koScopeKindNounPattern + `)\s+)?["“'‘` + "`" + `]?([a-z0-9][a-z0-9._-]*)["”'’` + "`" + `]?(?:\s*(` + koScopeKindNounPattern + `))?(?:\s*(?:의\s*)?(` + koScopeLocMarkerPattern + `))?(?:(` + koScopeLocParticlePattern + `)|(` + koScopeEParticlePattern + `))`)
-	reKOOwnedResourceKind          = regexp.MustCompile(`(?i)(?:공인\s*ip|플로팅\s*ip|플로팅|floating[\s-]+ip|fip|볼륨|디스크|volume|disk|pvc|storage|nic|인터페이스|interface)`)
-	reKORefusedTargetParticle      = regexp.MustCompile(`(?i)(?:(` + koTargetKindNounPattern + `)\s+)?(["“'‘` + "`" + `])?([a-z0-9][a-z0-9._-]*)(?:["”'’` + "`" + `])?(?:\s*(?:(의)|(?:이)?라는|인)?\s*(` + koTargetKindNounPattern + `))?(?:\s*\(([^()\n]*)\))?(?:을|를|은|는|만|도)`)
-	reKORefusedTargetBare          = regexp.MustCompile(`(?i)(?:(` + koTargetKindNounPattern + `)\s+)?(["“'‘` + "`" + `])?([a-z0-9][a-z0-9._-]*)(?:["”'’` + "`" + `])?(?:\s*(?:(의)|(?:이)?라는|인)?\s*(` + koTargetKindNounPattern + `))?(?:\s*\(([^()\n]*)\))?\s+(?:(?:지금|바로|즉시|완전히|영구|우선|먼저|다시|절대|절대로|결코|따로|새로|아직|당분간|일단|좀)\s+)*(?:(?:안|못)\s*(?:만들|만드|생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|지우|지워|없애|날리|수정|변경|확장|이동|연결|재배치|건드리)|(?:만들|만드|생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|지우|지워|없애|날리|수정|변경|확장|이동|연결|재배치|건드리)(?:하지\s*(?:말|마|않)|지\s*(?:말|마|않)|고\s*싶|면\s*안|(?:은|는|도|만)?\s*안\s*하|\s*(?:금지|불가|제외|배제|대신))|(?:유지|보존|남기|남겨|놔두|그대로|제외|배제)|(?:삭제|제거|생성|추가|배포|수정|변경)\s*(?:목록|대상|후보|리스트))`)
-	reKOWorkloadOwnedRefused       = regexp.MustCompile(`(?i)(["“'‘` + "`" + `])?([a-z0-9][a-z0-9._-]*)(?:["”'’` + "`" + `])?(?:에서는|에서도|에서만|에서|에선)`)
-	reENRefusedActionObj           = regexp.MustCompile(`(?i)\b(?:delete|deleting|remove|removing|destroy|destroying|drop|dropping|release|releasing|terminate|terminating|purge|purging|create|creating|deploy|deploying|add|adding|launch|launching|provision|provisioning|make|making|allocate|allocating|spin\s+up|spinning\s+up|request|requesting|issue|issuing|boot|booting|update|updating|modify|modifying|change|changing|resize|resizing|scale|scaling|move|moving|touch|touching|keep|keeping|preserve|preserving|retain|retaining|leave|leaving|exclude|excluding|skip|skipping|avoid|avoiding)\s+(?:(?:the|this|that|my|a|an|new|newly|recently|previously|already|just|created|deployed|provisioned|added|allocated|launched|booted|made|existing|attached|old|unused|orphaned|current|target|specified)\s+)*(?:((?:floating[\s-]+ip|fip|volume|disk|nic|interface))\s+(?:on|of|for|from)\s+(?:the\s+)?(?:(?:vm|virtual[\s-]+machine|pod|workload|instance)\s+)?|(` + enRefusedKindPattern + `)\s+)?(?:(?:named|called|name)\s+)?(["“'‘` + "`" + `])?([a-z0-9][a-z0-9._-]*)(?:["”'’` + "`" + `])?(?:'s\s+(?:floating[\s-]+ip|fip|volume|disk|nic|interface))?\b`)
+	reIP                         = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3})\b`)
+	reVLAN                       = regexp.MustCompile(`(?i)\bvlan\s*(\d{1,4})\b`)
+	reMTU                        = regexp.MustCompile(`(?i)\bmtu\s*(\d{3,5})\b`)
+	reNICName                    = regexp.MustCompile(`(?i)\b(eth\d+|net\d+|ens\d+)\b`)
+	reNICKeyword                 = regexp.MustCompile(`(?i)\b(?:nic|interface)\s+([a-z0-9][a-z0-9._-]*)\b`)
+	reKorTarget                  = regexp.MustCompile(`([a-z0-9][a-z0-9-]{1,62})`)
+	reSubnetRefEN                = regexp.MustCompile(`(?i)\b(?:in|on|under|into|to|within|using)\s+(?:the\s+)?subnet\s+([a-z0-9][a-z0-9-]{0,62})\b`)
+	reSubnetRefKO                = regexp.MustCompile(`(?i)서브넷\s+([a-z0-9][a-z0-9-]{0,62})\s*(?:에|에서|으로|로)|([a-z0-9][a-z0-9-]{0,62})\s*서브넷\s*(?:에|에서|으로|로)`)
+	reVPCRefEN                   = regexp.MustCompile(`(?i)\b(?:in|on|under|into|to|within)\s+(?:the\s+)?vpc\s+([a-z0-9][a-z0-9-]{0,62})\b`)
+	reVPCRefKO                   = regexp.MustCompile(`(?i)vpc\s+([a-z0-9][a-z0-9-]{0,62})\s*(?:에|에서|으로|로)|([a-z0-9][a-z0-9-]{0,62})\s*vpc\s*(?:에|에서|으로|로)`)
+	reSubnetKV                   = regexp.MustCompile(`(?i)\b(?:subnet|vpc)\s*=\s*([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)\b`)
+	reDestEN                     = regexp.MustCompile(`(?i)\b(?:from|to|into|onto|in|on|under|within|using|toward|towards)\s+(?:the\s+)?(?:(?:subnet|vpc)\s+)?([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)\b`)
+	reDestKO                     = regexp.MustCompile(`(?i)([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)(?:으로|로|에|에서)(?:\s|$|[.,;])`)
+	reRefWorkEN1                 = regexp.MustCompile(`(?i)\b(?:(?:the\s+)?same\s+(?:subnet|vpc|network)\s+)?(?:as(?:\s+(?:in|with|for))?|like|matching|match|similar\s+to|referencing|referring\s+to|referenced(?:\s+to)?|based\s+on|following|beside|alongside|next\s+to|compared?\s+(?:to|with)|comparing|copying|mirroring|unlike|other\s+than|instead\s+of|not)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?[a-z0-9][a-z0-9_-]*(?:'s)?(?:\s+(?:subnet|vpc|network))?\b`)
+	reRefWorkEN2                 = regexp.MustCompile(`(?i)\b(?:to|into|onto|in|on|from|using|with|matching|like|per|for)\s+(?:the\s+)?(?:same\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?[a-z0-9][a-z0-9_-]*'s\s+(?:subnet|vpc|network|nic|interface)\b`)
+	reRefWorkEN3                 = regexp.MustCompile(`(?i)\b(?:using|with)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?[a-z0-9][a-z0-9_-]*\s+as\s+(?:a\s+)?(?:reference|baseline|template|example)\b`)
+	reRefWorkKO1                 = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:과|와|랑|이랑)\s*(?:같은|동일한|같이|함께)`)
+	reRefWorkKO2                 = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:처럼|기준으로|기준|참고(?:해|해서|하여|용)?|비교(?:해|해서|하여)?|대신|말고|제외(?:하고)?)`)
+	reRefWorkKO3                 = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:이|가)\s*(?:있는|속한|사용하는|쓰는|연결된)\s*(?:서브넷|네트워크|vpc)`)
+	reRefWorkKO4                 = regexp.MustCompile(`(?i)(?:[a-z0-9][a-z0-9._-]*(?:의)?\s*(?:서브넷|네트워크|vpc)|(?:서브넷|네트워크|vpc)\s+[a-z0-9][a-z0-9._-]*)(?:\s*(?:안쪽|내부|내|안|쪽|영역|범위|구간|상))?(?:으로|로|에서는|에서도|에서만|에서|에선|에는|에도|에만|엔|에|과|와)`)
+	reRefWorkKO5                 = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:을|를)\s*(?:참고|기준|비교|따라|복제|미러링)\S*`)
+	reRefWorkKO6                 = regexp.MustCompile(`(?i)[a-z0-9][a-z0-9_-]*(?:\([^)]*\))?(?:\s*(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume))?(?:\([^)]*\))?(?:은|는|이|가|을|를|만|도)?\s*(?:(?:지금|현재|이미|새로|먼저|계속|따로|함께|직접)\s+)*(?:만들|생성하|추가하|배포하|구축하|설정하|쓰|사용하)고(?:는|도|만)?\s*(?:(?:지금|현재|계속|아직|이미|열심히)\s+)*(?:있\p{Hangul}*|계(?:시\p{Hangul}+|신\p{Hangul}*|실\p{Hangul}*|셨\p{Hangul}*|십\p{Hangul}*|셔\p{Hangul}*|세\p{Hangul}*))\s+(?:예시|예제|샘플|템플릿|구성|설정|초안|버전|기존|안|것|문서|자료|가이드|코드|명세|스펙)(?:을|를)?\s*(?:참고|참조|비교|기준|따라|복제|모방|활용|기반)\S*`)
+	reKOProgressiveVerbAux       = regexp.MustCompile(`((?:만들|만드시|쓰|쓰시|띄우|띄우시|올리|올리시|돌리|돌리시|(?:생성|추가|배포|구축|설치|할당|발급|신설|수정|변경|확장|이동|연결|재배치|삭제|제거|해제|폐기|설정|사용|운영|가동|진행|작업|준비|구성)하시?)고)(는|도|만)?(\s*(?:\p{Hangul}+\s+){0,2}|\s*(?:이미|지금|현재|계속|아직|직접|벌써|먼저|열심히|따로|함께|한창|방금|막))(있\p{Hangul}*|계(?:시\p{Hangul}+|신\p{Hangul}*|실\p{Hangul}*|셨\p{Hangul}*|십\p{Hangul}*|셔\p{Hangul}*|세\p{Hangul}*))(?:\s|[.,;!?]|$)`)
+	reKOExistingModifierGap      = regexp.MustCompile(`^(?:이미|기존|원래|현재|내부|안|안쪽|하위|아래|외부)$|(?:에|에서)$|\p{Hangul}+(?:이|가)$`)
+	reKOProgressiveGapStop       = regexp.MustCompile(`(?:중|도중|과정|상태|상황)에?$`)
+	reKONegatedProgressiveFollow = regexp.MustCompile(`^(?:는|도|만)?\s*(?:않|말|마)`)
+	reKOLeftProgressiveAdverb    = regexp.MustCompile(`(?:^|[\s,(])(?:이미|벌써|아직|계속|한창)\s+`)
+	reKOAdnominalTargetLead      = regexp.MustCompile(`(?i)^(?:(?:(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)(?:\([^)]*\))?\s*(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume|disk|pvc|storage|fip|floating[\s-]+ip)(?:\([^)]*\))?|(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume|disk|pvc|storage|fip|floating[\s-]+ip)\s+(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)(?:\([^)]*\))?)(을|를|에|에서|으로|로|의|이|가|은|는|도|만)?|(` + quotedTokenPattern + `|[a-z0-9][a-z0-9_-]*-[a-z0-9._-]*)(?:\([^)]*\))?(을|를|에|에서|으로|로))(?:\s|$|[.,;!?])`)
+	reKOAdnominalBareTarget      = regexp.MustCompile(`(?i)^([a-z0-9][a-z0-9._-]*)(?:\([^)]*\))?(을|를|에|에서|으로|로)(?:\s|$|[.,;!?])`)
+	reKOAfterTargetRef           = regexp.MustCompile(`(?i)^(?:참고|참조|비교|기준|따라|복제|모방|미러링|활용|기반|처럼|대신|말고|제외)`)
+	reKOLeftTargetID             = regexp.MustCompile(`(?i)(?:(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)(?:\([^)]*\))?\s*(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume|disk|pvc|storage|fip|floating[\s-]+ip)|(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume|disk|pvc|storage|fip|floating[\s-]+ip)\s+(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)|(` + quotedTokenPattern + `|[a-z0-9][a-z0-9._-]*)(?:\([^)]*\))?(?:을|를))`)
+	reSameSubWLEN                = regexp.MustCompile(`(?i)(?:same\s+(?:subnet|network)\s+(?:as|like)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)|(?:using|to|into)\s+(?:the\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)'s\s+(?:subnet|network))\b`)
+	reSameSubWLKO                = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:과|와|랑|이랑)\s*(?:같은|동일한)\s*(?:서브넷|네트워크)|([a-z0-9][a-z0-9_-]*)(?:이|가)\s*(?:있는|속한|사용하는|쓰는|연결된)\s*(?:서브넷|네트워크)|([a-z0-9][a-z0-9_-]*)(?:의)?\s*(?:서브넷|네트워크)`)
+	reMutENVerb                  = regexp.MustCompile(`(?i)\b(?:move|rewire|update|patch|modify|change|attach|migrate|switch|reconnect|rebind|assign|set|resize|scale(?:\s+(?:up|down))?|expand|extend|grow|shrink|edit|configure)\s+(?:(?:the|this|that|my|existing|current)\s+)?(?:(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)(?:'s)?\b`)
+	reMutENOf                    = regexp.MustCompile(`(?i)\b(?:nic|interface|eth\d+|net\d+|ens\d+)\s+(?:[a-z0-9][a-z0-9._-]*\s+)?(?:of|on|for)\s+(?:(?:the\s+)?(?:vm|virtual\s*machine|pod|workload|instance)\s+)?([a-z0-9][a-z0-9_-]*)\b`)
+	reMutKONICObj                = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:의\s*(?:(?:nic|interface|인터페이스|vcpu|cpu|ram|memory|메모리)\s+)?[a-z0-9][a-z0-9._-]*|[ \t]+(?:(?:nic|interface|인터페이스|vcpu|cpu|ram|memory|메모리)\s+)?[a-z0-9][a-z0-9._-]*)\s*(?:을|를)(?:\s|$|[.,;])`)
+	reMutKOSpec                  = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:의|[ \t]+)\s*(?:vcpu|cpu|ram|memory|메모리|스펙|nic|인터페이스|eth\d+|net\d+|ens\d+)\b`)
+	reMutKOObj                   = regexp.MustCompile(`(?i)([a-z0-9][a-z0-9_-]*)(?:을|를)(?:\s|$|[.,;])`)
+	reResourceNounID             = regexp.MustCompile(`(?i)\b(?:vm|virtual\s*machine|pod|container|function|workload|instance|vpc|subnet|volume|disk|pvc|storage|floating[\s-]+ip|fip)\s+([a-z0-9][a-z0-9._-]*)\b`)
+	reHardClauseSplit            = regexp.MustCompile(`(?i)\s*(?:;|&&|\bthen\b|\bbut\b|\bhowever\b|\bwhereas\b|\bwhile\b|\.\s+|\s+그리고\s+|\s+하지만\s+|\s+그러나\s+)\s*`)
+	reKoreanProtectiveConj       = regexp.MustCompile(`(\p{Hangul}+지\s*(?:말고|마시고|않고|말며|않으며|않으면서|않은\s*채(?:로)?)|(?:유지|보존|남기|남겨|놔두)(?:하고|하며|하면서|해두고|두고)|(?:제외|배제)(?:하고|하며|하면서|해\s*(?:두고|놓고|주고|주시고)|한\s*채(?:로)?|해서|하시고|시키고)|그대로\s+두고|` + koShortNegLeftBoundaryPattern + `(?:(?:절대|결코|따로|새로)\s+)?(?:안|못)\s*(?:만들|만드|생성하|추가하|배포하|구축하|설치하|할당하|발급하|삭제하|제거하|해제하|폐기하|수정하|변경하|건드리)(?:고|시(?:고|며|면서)|며|면서)|(?:생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|수정|변경)(?:은|는|도|만)?\s*안\s*하(?:고|시(?:고|며|면서)|며|면서)|` + koNegatedDesireStemPattern + koNegatedDesireClauseEndingPattern + `)\s+`)
+	reLeadingENSubordNeg         = regexp.MustCompile(`(?i)^(?:without|instead\s+of|rather\s+than)\s+(?:ever\s+)?[a-z]+ing\b`)
+	reLeadingENImperativeVerb    = regexp.MustCompile(`(?i)^(?:please\s+)?(?:delete|remove|destroy|drop|release|terminate|purge|create|add|launch|deploy|provision|make|update|resize|scale|patch|modify|move|rewire)\b`)
+	reKoreanAdnomOrQuoteFollow   = regexp.MustCompile(`^(?:한|하는|하던|하신|했던|하셨던|된|되는|되었던|됐던|말한|말하는|말하던|알려진|둔|두신|놓은|놓으신|보이\p{Hangul}*|채(?:로)?)(?:\s|$|[.,;])`)
+	reKoreanAuxFollow            = regexp.MustCompile(`^(?:싶(?:지(?:는|도|만|야|가|를|조차|마저)?|진|질)\s*않\p{Hangul}*|있\p{Hangul}*|계(?:시\p{Hangul}+|신\p{Hangul}*|실\p{Hangul}*|셨\p{Hangul}*|십\p{Hangul}*|셔\p{Hangul}*|세\p{Hangul}*)|않\p{Hangul}*|말(?:았|겠)\p{Hangul}*|나(?:서\p{Hangul}*|면))(?:\s|$|[.,;!?])`)
+	reKORefusedDeleteVerb        = regexp.MustCompile(`(?:지우|지워\s*버리|없애|없애\s*버리|날리|날려\s*버리)(?:고\s*싶|지\s*(?:말|마|않)|면\s*안)`)
+	reENRefusedDeleteVerb        = regexp.MustCompile(`(?i)\b(?:deleting|removing|destroying|dropping|releasing|terminating|purging)\b`)
+	reENRefusedUpdateVerb        = regexp.MustCompile(`(?i)\b(?:updating|resizing|scaling|patching|modifying|changing|moving|rewiring)\b`)
+	reSoftCoord                  = regexp.MustCompile(`(?i)(?:,\s*|\s+\band\b\s+|\s+및\s+|\s+하고\s+)`)
+	reKoreanVerbHago             = regexp.MustCompile(`(?i)(\p{Hangul}+하고)\s+`)
+	reStandaloneInstead          = regexp.MustCompile(`(?i)\binstead\b(?:\s*,)?`)
+	reOfPrefix                   = regexp.MustCompile(`(?i)^\s+of\b`)
+	reKoreanDaesin               = regexp.MustCompile(`\s+대신(?:에)?(?:\s+|$)`)
+	reListBulletPrefix           = regexp.MustCompile(`^(?:[-*+•·])\s+`)
+	reListNumberPrefix           = regexp.MustCompile(`^\d+[.)]\s+`)
+	reHardContrastStart          = regexp.MustCompile(`(?i)^(?:but|however|whereas)\b|^instead\b(?:\s*,|\s+[^o]|\s+o[^f]|\s*$)|^(?:하지만|그러나)(?:\s|$)`)
+	reTrailingCoordWord          = regexp.MustCompile(`(?i)(?:^|[\s,])(?:and|or|nor|instead\s+of|rather\s+than|without|except|excluding|및|그리고|또는|혹은|이거나|거나|대신(?:에)?)$`)
+	reStartCoordOrSubord         = regexp.MustCompile(`(?i)^(?:,|and\b|or\b|nor\b|instead\s+of\b|rather\s+than\b|without\b|except\b|excluding\b|leaving\b|keeping\b|preserving\b|retaining\b|및\b|또는\b|혹은\b)|^(?:및|또는|혹은|대신)\s+`)
+	reKOSentenceEnding           = regexp.MustCompile(`(?:해\s*줘|해줘|해\s*주세요|해주세요|하세요|하십시오|해라|하라|줘|주세요)[.!?]?$`)
+	reKOClosedProtEnding         = regexp.MustCompile(`(?:금지|불가|말고|마시고|않고|마세요|말아줘|말아|하지\s*마|안\s*돼|안\s*됨|안됨|유지|보존|제외)[.!?]?$`)
+	reKOContrastiveTopic         = regexp.MustCompile(`(?i)^(?:(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume)\s+)?[a-z0-9][a-z0-9._-]*(?:\s+(?:공인\s*ip|플로팅\s*ip|플로팅|가상머신|인스턴스|파드|컨테이너|워크로드|서브넷|볼륨|디스크|vpc|vm|pod|subnet|volume))?(?:은|는)\s+`)
+	reKOHanunDaesin              = regexp.MustCompile(`하는$`)
+	reKOConnectiveGo             = regexp.MustCompile(`\p{Hangul}+고$`)
+	reAndOrThenWhile             = regexp.MustCompile(`(?i)\s+(?:then|while)\s+|\s+&&\s+|\s+그리고\s+`)
+	reKOLocativeScopeCore        = regexp.MustCompile(`(?i)(?:(` + koScopeKindNounPattern + `)\s+)?["“'‘` + "`" + `]?([a-z0-9][a-z0-9._-]*)["”'’` + "`" + `]?(?:\s*(` + koScopeKindNounPattern + `))?(?:\s*(?:의\s*)?(` + koScopeLocMarkerPattern + `))?(?:(` + koScopeLocParticlePattern + `)|(` + koScopeEParticlePattern + `))`)
+	reKOOwnedResourceKind        = regexp.MustCompile(`(?i)(?:공인\s*ip|플로팅\s*ip|플로팅|floating[\s-]+ip|fip|볼륨|디스크|volume|disk|pvc|storage|nic|인터페이스|interface)`)
+	reKORefusedTargetParticle    = regexp.MustCompile(`(?i)(?:(` + koTargetKindNounPattern + `)\s+)?(["“'‘` + "`" + `])?([a-z0-9][a-z0-9._-]*)(?:["”'’` + "`" + `])?(?:\s*(?:(의)|(?:이)?라는|인)?\s*(` + koTargetKindNounPattern + `))?(?:\s*\(([^()\n]*)\))?(?:을|를|은|는|만|도)`)
+	reKORefusedTargetBare        = regexp.MustCompile(`(?i)(?:(` + koTargetKindNounPattern + `)\s+)?(["“'‘` + "`" + `])?([a-z0-9][a-z0-9._-]*)(?:["”'’` + "`" + `])?(?:\s*(?:(의)|(?:이)?라는|인)?\s*(` + koTargetKindNounPattern + `))?(?:\s*\(([^()\n]*)\))?\s+(?:(?:지금|바로|즉시|완전히|영구|우선|먼저|다시|절대|절대로|결코|따로|새로|아직|당분간|일단|좀)\s+)*(?:(?:안|못)\s*(?:만들|만드|생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|지우|지워|없애|날리|수정|변경|확장|이동|연결|재배치|건드리)|(?:만들|만드|생성|추가|배포|구축|설치|할당|발급|삭제|제거|해제|폐기|지우|지워|없애|날리|수정|변경|확장|이동|연결|재배치|건드리)(?:하지\s*(?:말|마|않)|지\s*(?:말|마|않)|고\s*싶|면\s*안|(?:은|는|도|만)?\s*안\s*하|\s*(?:금지|불가|제외|배제|대신))|(?:유지|보존|남기|남겨|놔두|그대로|제외|배제)|(?:삭제|제거|생성|추가|배포|수정|변경)\s*(?:목록|대상|후보|리스트))`)
+	reKOWorkloadOwnedRefused     = regexp.MustCompile(`(?i)(["“'‘` + "`" + `])?([a-z0-9][a-z0-9._-]*)(?:["”'’` + "`" + `])?(?:에서는|에서도|에서만|에서|에선)`)
+	reENRefusedActionObj         = regexp.MustCompile(`(?i)\b(?:delete|deleting|remove|removing|destroy|destroying|drop|dropping|release|releasing|terminate|terminating|purge|purging|create|creating|deploy|deploying|add|adding|launch|launching|provision|provisioning|make|making|allocate|allocating|spin\s+up|spinning\s+up|request|requesting|issue|issuing|boot|booting|update|updating|modify|modifying|change|changing|resize|resizing|scale|scaling|move|moving|touch|touching|keep|keeping|preserve|preserving|retain|retaining|leave|leaving|exclude|excluding|skip|skipping|avoid|avoiding)\s+(?:(?:the|this|that|my|a|an|new|newly|recently|previously|already|just|created|deployed|provisioned|added|allocated|launched|booted|made|existing|attached|old|unused|orphaned|current|target|specified)\s+)*(?:((?:floating[\s-]+ip|fip|volume|disk|nic|interface))\s+(?:on|of|for|from)\s+(?:the\s+)?(?:(?:vm|virtual[\s-]+machine|pod|workload|instance)\s+)?|(` + enRefusedKindPattern + `)\s+)?(?:(?:named|called|name)\s+)?(["“'‘` + "`" + `])?([a-z0-9][a-z0-9._-]*)(?:["”'’` + "`" + `])?(?:'s\s+(?:floating[\s-]+ip|fip|volume|disk|nic|interface))?\b`)
 )
 
 func normalizePromptText(prompt string) string {
@@ -1132,9 +1146,9 @@ func extractSubjectlessRefusedAction(left string, tctx *TenantContext) string {
 		return ""
 	}
 	rawScan := rawActionScanText(maskKOActionMetaNounPhrases(left), tctx)
-	hasDel := hasRawDeleteAction(rawScan) || reKORefusedDeleteVerb.MatchString(rawScan)
-	hasCre := hasRawCreateAction(rawScan)
-	hasUpd := hasRawUpdateAction(rawScan)
+	hasDel := hasRawDeleteAction(rawScan) || reKORefusedDeleteVerb.MatchString(rawScan) || reENRefusedDeleteVerb.MatchString(rawScan)
+	hasCre := hasRawCreateAction(rawScan) || reENResidualCreateVerb.MatchString(rawScan)
+	hasUpd := hasRawUpdateAction(rawScan) || reENRefusedUpdateVerb.MatchString(rawScan)
 	switch {
 	case hasDel && !hasCre && !hasUpd:
 		return ActionDelete
@@ -1296,6 +1310,68 @@ func splitKoreanProtectiveOutsideDelimitersWithContext(cur string, tctx *TenantC
 	return b.String()
 }
 
+func splitLeadingEnglishSubordinateNegation(segment string, tctx *TenantContext) []string {
+	cur := strings.TrimSpace(segment)
+	if cur == "" {
+		return nil
+	}
+	if !reLeadingENSubordNeg.MatchString(cur) {
+		return []string{cur}
+	}
+	depths := computeDelimiterDepths(cur)
+	var commas []int
+	for i := 0; i < len(cur); i++ {
+		if depths[i] == 0 && cur[i] == ',' {
+			commas = append(commas, i)
+		}
+	}
+	if len(commas) == 0 {
+		return []string{cur}
+	}
+	firstPart := strings.TrimSpace(cur[:commas[0]])
+	if !isPureENSubordinateNegationItem(firstPart, true, len(commas) > 1, false, tctx) {
+		return []string{cur}
+	}
+	for idx := 0; idx < len(commas); idx++ {
+		left := strings.TrimSpace(cur[:commas[idx]])
+		right := strings.TrimSpace(cur[commas[idx]+1:])
+		if left == "" || right == "" {
+			break
+		}
+		if reLeadingENImperativeVerb.MatchString(right) {
+			if !isClauseNegatedOrProtective(right, tctx) &&
+				!hasSubjectlessSameActionRefusalConflict(left, right, tctx) &&
+				isCompleteIndependentProtectiveLeftClause(left, right, true, tctx) {
+				return []string{left, right}
+			}
+			return []string{cur}
+		}
+		nextPiece := right
+		if idx+1 < len(commas) {
+			nextPiece = strings.TrimSpace(cur[commas[idx]+1 : commas[idx+1]])
+		}
+		hasLaterOrNor := false
+		for j := idx + 1; j < len(commas); j++ {
+			pieceEnd := len(cur)
+			if j+1 < len(commas) {
+				pieceEnd = commas[j+1]
+			}
+			if reLeadingOrNor.MatchString(strings.TrimSpace(cur[commas[j]+1 : pieceEnd])) {
+				hasLaterOrNor = true
+				break
+			}
+		}
+		if isPureENSubordinateNegationItem(nextPiece, false, hasLaterOrNor, false, tctx) {
+			continue
+		}
+		if hasResidualCreateStemWithContext(stripNegatedAndRefCreateSpansInDeleteClause(right, "", tctx, nil), "", tctx, nil) {
+			return []string{left, right}
+		}
+		break
+	}
+	return []string{cur}
+}
+
 func splitHardClauses(block string, tctx *TenantContext) []string {
 	cur := strings.TrimSpace(block)
 	if cur == "" {
@@ -1311,8 +1387,10 @@ func splitHardClauses(block string, tctx *TenantContext) []string {
 		}
 		for _, sub := range splitByKoreanDaesinWithScope(trimmed, tctx) {
 			for _, st := range splitByStandaloneInsteadWithScope(sub, tctx) {
-				if strings.TrimSpace(st) != "" {
-					stage1 = append(stage1, strings.TrimSpace(st))
+				for _, enPart := range splitLeadingEnglishSubordinateNegation(st, tctx) {
+					if strings.TrimSpace(enPart) != "" {
+						stage1 = append(stage1, strings.TrimSpace(enPart))
+					}
 				}
 			}
 		}
@@ -1320,7 +1398,9 @@ func splitHardClauses(block string, tctx *TenantContext) []string {
 
 	var out []string
 	for _, piece := range stage1 {
-		out = append(out, splitByHardSeparatorsWithScope(piece, tctx)...)
+		for _, sub := range splitByHardSeparatorsWithScope(piece, tctx) {
+			out = append(out, splitLeadingEnglishSubordinateNegation(sub, tctx)...)
+		}
 	}
 	return out
 }
@@ -1624,6 +1704,191 @@ func canSplitActionCoordination(left, right string, tctx *TenantContext) bool {
 	return canSplitActionCoordinationAfterVeto(left, right, tctx)
 }
 
+func firstUnnestedClauseSegment(s string) string {
+	depths := computeDelimiterDepths(s)
+	for i := 0; i < len(s); i++ {
+		if i < len(depths) && depths[i] > 0 {
+			continue
+		}
+		if s[i] == ',' || s[i] == ';' || s[i] == '\n' {
+			return s[:i]
+		}
+		if s[i] == '.' && i+1 < len(s) && (s[i+1] == ' ' || s[i+1] == '\t') {
+			return s[:i]
+		}
+	}
+	return s
+}
+
+func lastClauseTail(s string) string {
+	depths := computeDelimiterDepths(s)
+	start := 0
+	for i := len(s) - 1; i >= 0; i-- {
+		if i < len(depths) && depths[i] > 0 {
+			continue
+		}
+		if s[i] == ',' || s[i] == ';' || s[i] == '\n' {
+			start = i + 1
+			break
+		}
+		if s[i] == '.' && i+1 < len(s) && (s[i+1] == ' ' || s[i+1] == '\t') {
+			start = i + 1
+			break
+		}
+	}
+	return strings.TrimSpace(s[start:])
+}
+
+func isNegatedProgressiveAux(aux, afterAux string) bool {
+	if aux != "있지" && aux != "계시지" && aux != "있진" && aux != "있질" {
+		return false
+	}
+	return reKONegatedProgressiveFollow.MatchString(strings.TrimSpace(afterAux))
+}
+
+func extractLeftExplicitTargetID(leftSeg string) string {
+	matches := reKOLeftTargetID.FindAllStringSubmatch(leftSeg, -1)
+	if len(matches) == 0 {
+		return ""
+	}
+	last := matches[len(matches)-1]
+	for i := 1; i < len(last); i++ {
+		if last[i] != "" {
+			id, _ := unquoteCreateToken(last[i])
+			return strings.ToLower(strings.TrimSpace(id))
+		}
+	}
+	return ""
+}
+
+func isAdnominalExistingTargetCoordination(
+	leftBeforeVerb string,
+	verbGo string,
+	postGoParticle string,
+	gap string,
+	aux string,
+	afterAux string,
+	tctx *TenantContext,
+) bool {
+	if !strings.HasSuffix(verbGo, "하고") || strings.HasSuffix(verbGo, "시하고") || strings.Contains(verbGo, "시고") || postGoParticle != "" {
+		return false
+	}
+	leftSeg := lastClauseTail(leftBeforeVerb)
+	if reKOLeftProgressiveAdverb.MatchString(leftSeg) {
+		return false
+	}
+	if aux != "있는" && aux != "있던" && aux != "있었던" {
+		return false
+	}
+	g := strings.TrimSpace(gap)
+	if g == "" || !reKOExistingModifierGap.MatchString(g) || reKOProgressiveGapStop.MatchString(g) {
+		return false
+	}
+	seg := strings.TrimSpace(firstUnnestedClauseSegment(strings.TrimSpace(afterAux)))
+	if seg == "" || isClauseNegatedOrProtective(seg, tctx) {
+		return false
+	}
+	target2 := ""
+	particle := ""
+	matchEnd := -1
+	if m := reKOAdnominalTargetLead.FindStringSubmatchIndex(seg); len(m) >= 12 {
+		matchEnd = m[1]
+		for _, grp := range []int{2, 4, 8} {
+			if m[grp] >= 0 && m[grp+1] > m[grp] {
+				id, _ := unquoteCreateToken(seg[m[grp]:m[grp+1]])
+				target2 = strings.ToLower(strings.TrimSpace(id))
+				break
+			}
+		}
+		if m[6] >= 0 {
+			particle = seg[m[6]:m[7]]
+		} else if m[10] >= 0 {
+			particle = seg[m[10]:m[11]]
+		}
+	} else if m := reKOAdnominalBareTarget.FindStringSubmatchIndex(seg); len(m) >= 6 {
+		id := strings.TrimSpace(seg[m[2]:m[3]])
+		if isContextKnownResourceName(id, tctx) {
+			matchEnd = m[1]
+			target2 = strings.ToLower(id)
+			particle = seg[m[4]:m[5]]
+		}
+	}
+	if matchEnd < 0 {
+		return false
+	}
+	target1 := extractLeftExplicitTargetID(leftSeg)
+	if target1 != "" && target2 != "" && strings.EqualFold(target1, target2) {
+		return false
+	}
+	afterTarget := strings.TrimSpace(seg[matchEnd:])
+	if afterTarget == "" || reKOAfterTargetRef.MatchString(afterTarget) {
+		return false
+	}
+	if hasDeleteAction(afterTarget, tctx) || hasUpdateAction(afterTarget, tctx) {
+		return true
+	}
+	if hasCreateAction(afterTarget, tctx) {
+		return particle == "에" || particle == "에서" || particle == "으로" || particle == "로" || particle == "의"
+	}
+	return false
+}
+
+func hasProgressiveActionAmbiguity(text string, tctx *TenantContext) bool {
+	if !strings.Contains(text, "고") {
+		return false
+	}
+	masked, _ := maskExplicitWorkloadImagePlaceholders(text)
+	norm := normalizePromptText(masked)
+	for _, m := range reKOProgressiveVerbAux.FindAllStringSubmatchIndex(norm, -1) {
+		if len(m) < 10 {
+			return true
+		}
+		leftBeforeVerb := norm[:m[2]]
+		verbGo := norm[m[2]:m[3]]
+		postGoParticle := ""
+		if m[4] >= 0 && m[5] > m[4] {
+			postGoParticle = norm[m[4]:m[5]]
+		}
+		gap := norm[m[6]:m[7]]
+		aux := norm[m[8]:m[9]]
+		afterAux := norm[m[9]:]
+		if isNegatedProgressiveAux(aux, afterAux) {
+			continue
+		}
+		if !isAdnominalExistingTargetCoordination(leftBeforeVerb, verbGo, postGoParticle, gap, aux, afterAux, tctx) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasProgressiveSpanAtHagoSplit(cur string, verbGoEnd int, tctx *TenantContext) bool {
+	if !strings.Contains(cur, "고") {
+		return false
+	}
+	for _, m := range reKOProgressiveVerbAux.FindAllStringSubmatchIndex(cur, -1) {
+		if len(m) < 10 || m[3] != verbGoEnd {
+			continue
+		}
+		leftBeforeVerb := cur[:m[2]]
+		verbGo := cur[m[2]:m[3]]
+		postGoParticle := ""
+		if m[4] >= 0 && m[5] > m[4] {
+			postGoParticle = cur[m[4]:m[5]]
+		}
+		gap := cur[m[6]:m[7]]
+		aux := cur[m[8]:m[9]]
+		afterAux := cur[m[9]:]
+		if isNegatedProgressiveAux(aux, afterAux) {
+			continue
+		}
+		if !isAdnominalExistingTargetCoordination(leftBeforeVerb, verbGo, postGoParticle, gap, aux, afterAux, tctx) {
+			return true
+		}
+	}
+	return false
+}
+
 func splitCommaIfActionClausesWithContext(segment string, tctx *TenantContext) []string {
 	trimmed := strings.TrimSpace(segment)
 	if trimmed == "" {
@@ -1670,7 +1935,13 @@ func splitCommaIfActionClausesWithContext(segment string, tctx *TenantContext) [
 		if left == "" || right == "" {
 			continue
 		}
-		if sep.isKOHago && reKoreanNegatedDesireAuxFollow.MatchString(right) {
+		if sep.isKOHago && reKoreanAuxFollow.MatchString(right) {
+			continue
+		}
+		if hasProgressiveActionAmbiguity(left, tctx) {
+			continue
+		}
+		if sep.isKOHago && hasProgressiveSpanAtHagoSplit(st.src, sep.softStart, tctx) {
 			continue
 		}
 		if canSplitActionCoordinationAfterVeto(left, right, tctx) {
@@ -1711,6 +1982,10 @@ func splitClausePairsWithContext(prompt string, tctx *TenantContext) []clausePai
 				}
 				aff, ok := sanitizeAffirmativeClause(trimmed, tctx)
 				if !ok {
+					if rem, hasUnneg := extractUnnegatedCreateRemainder(trimmed, tctx); hasUnneg {
+						out = append(out, clausePair{Raw: trimmed, Affirmative: rem})
+						continue
+					}
 					sawProtective = true
 					continue
 				}
@@ -2299,7 +2574,7 @@ func isValidENReferenceAsSpan(cur string, start, end int) bool {
 
 func stripReferenceWorkloadPhrases(clause string) string {
 	cur := clause
-	for _, re := range []*regexp.Regexp{reRefWorkEN3, reRefWorkEN2, reRefWorkEN1, reRefWorkKO5, reRefWorkKO1, reRefWorkKO2, reRefWorkKO3, reRefWorkKO4} {
+	for _, re := range []*regexp.Regexp{reRefWorkEN3, reRefWorkEN2, reRefWorkEN1, reRefWorkKO6, reRefWorkKO5, reRefWorkKO1, reRefWorkKO2, reRefWorkKO3, reRefWorkKO4} {
 		if re == reRefWorkEN1 {
 			locs := re.FindAllStringIndex(cur, -1)
 			for i := len(locs) - 1; i >= 0; i-- {
@@ -2396,6 +2671,9 @@ func confirmedUpdateTargetsInClause(clause string, tctx *TenantContext, extraSub
 }
 
 func confirmedDeleteTargetsInClauseWithRaw(rawClause, affClause, kind string, tctx *TenantContext, extraSubnets []string) []string {
+	if hasUnresolvedCreateInDeleteClauseWithRaw(rawClause, affClause, tctx, extraSubnets) {
+		return nil
+	}
 	bound := extractBoundDeleteTargetsWithRaw(rawClause, affClause, tctx, extraSubnets)
 	if len(bound) != 1 {
 		return nil
@@ -2483,7 +2761,16 @@ func isDeleteTargetConfirmedInPrompt(prompt, kind, target string, raw map[string
 	if isDeleteTargetExplicitlyProhibited(prompt, kind, matchers, tctx) {
 		return false
 	}
-	for _, pair := range splitClausePairsWithContext(prompt, tctx) {
+	if hasProgressiveActionAmbiguity(prompt, tctx) {
+		return false
+	}
+	pairs := splitClausePairsWithContext(prompt, tctx)
+	for _, pair := range pairs {
+		if hasUnresolvedCreateConditionClause(pair.Affirmative, tctx, extraSubnets) {
+			return false
+		}
+	}
+	for _, pair := range pairs {
 		for _, dt := range confirmedDeleteTargetsInClauseWithRaw(pair.Raw, pair.Affirmative, kind, tctx, extraSubnets) {
 			if matcherSet[dt] {
 				return true

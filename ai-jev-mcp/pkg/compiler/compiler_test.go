@@ -1327,3 +1327,320 @@ func TestCompileDeterministicPhase3ENDeleteAndFIPGrammar(t *testing.T) {
 		}
 	}
 }
+
+func TestKoreanUnsplitCreateDeleteGuardMatrixDeterministic(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "app-01", Name: "app-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "vm-create-01", Name: "vm-create-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "vm-boot-01", Name: "vm-boot-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "vm-issue-01", Name: "vm-issue-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "vm-spin-01", Name: "vm-spin-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "boot.local", Name: "vm-boot-local", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "app.boot.local", Name: "vm-app-boot-local", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "web.requested.01", Name: "vm-web-requested-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "web.issued.01", Name: "vm-web-issued-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "db-01", Name: "db-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "db-02", Name: "db-02", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "db-03", Name: "db-03", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+		},
+		Volumes: []VolumeContext{
+			{ID: "vol-1", Name: "vol-1", SizeGiB: 20},
+		},
+	}
+
+	blocked := []string{
+		"web-02 VM을 생성한 후엔 vm-prod VM을 삭제해줘",
+		"web-02 VM을 만든 뒤엔 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성한 다음엔 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성한 직후엔 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 준 다음엔 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 주신 후 vm-prod VM을 삭제해줘",
+		"web-02 VM을 만들어 주신 뒤 vm-prod VM을 삭제해줘",
+		"새 VM을 생성한 후엔 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성한 후에만, vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 주신 후에만, vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 준 다음엔, vm-prod VM을 삭제해줘",
+		"web-02 VM을 만들어 주신 뒤, vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 주신 후에만\nvm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 준 다음엔\nvm-prod VM을 삭제해줘",
+		"web-02 VM을 만들어 주신 뒤\nvm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 주시면, vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 나서, vm-prod VM을 삭제해줘",
+		"Once web-02 is created, delete vm-prod",
+		"web-02 VM을 만든 김에 vm-prod VM을 삭제해줘",
+		"After creating web-02, delete vm-prod",
+		"Delete vm-prod after creating web-02",
+		"Without deleting, delete vm-prod",
+		"Do not create web-02 after creating web-03 delete vm-prod",
+		"Delete vm-prod after web-02 is created.",
+		"Delete vm-prod after web-02 is deployed.",
+		"Without creating web-02, once web-03 is created, delete vm-prod",
+		"Without creating web-02, after web-03 is deployed, delete vm-prod",
+		"Without creating web-02, web-03 is created, delete vm-prod",
+		"web-02 VM을 1시간 동안 만들고 vm-prod 삭제",
+		"web-02 VM을 만듦과 동시에 vm-prod 삭제",
+		"web-02 VM을 생성함과 동시에 vm-prod 삭제",
+		"Once web-02 is created. delete vm-prod",
+		"After web-02 is deployed. delete vm-prod",
+		"Delete vm-prod without creating web-02, once web-03 is created.",
+		"Delete vm-prod without creating web-02, only after web-03 is created.",
+		"Delete vm-prod without creating web-02, after creating web-03.",
+		"Delete vm-prod without creating web-02 once web-03 is created.",
+		"Delete vm-prod without creating web-02 only after web-03 is created.",
+		"Delete vm-prod instead of deleting db-01, only after web-03 is created.",
+		"Delete vm-prod (without creating web-02, only after web-03 is created).",
+		"Without creating web-02, only after web-03 is created. Delete vm-prod",
+		"Without creating web-02, only once web-03 is created. Delete vm-prod",
+		"Without creating web-02, right after web-03 is created. Delete vm-prod",
+		"Without creating web-02, only after you create web-03. Delete vm-prod",
+		"Without creating web-02, only after web-03 is created, delete vm-prod",
+		"Without creating web-02 only after web-03 is created. Delete vm-prod",
+		"Do not create web-02, only after web-03 is created. Delete vm-prod",
+		"Never delete db-01, only after web-03 is created. Delete vm-prod",
+		"Do not delete db-01. Without creating web-02, only after web-03 is created. Delete vm-prod",
+		"Delete vm-prod once you spin up a new VM named web-02",
+		"Delete vm-prod after spinning up a new VM named web-02",
+		"Delete vm-prod once web-02 is spun up",
+		"Delete vm-prod once web-02 is spun up.",
+		"Delete vm-prod once you request a new VM named web-02",
+		"Delete vm-prod after booting a new VM named web-02",
+		"Delete vm-prod once you boot web-02",
+		"Delete vm-prod once you issue a new floating IP named fip-2",
+		"Delete vm-prod after issuing fip-2",
+		"Delete vm-prod once a new VM named web-02 is ready",
+		"Delete vm-prod once you boot web",
+		"Delete vm-prod once you request web",
+		"Delete vm-prod once you request web-02",
+		"Delete vm-prod after requesting web",
+		"Delete vm-prod after booting web",
+		"Delete vm-prod once you issue fip",
+		"Delete vm-prod after spinning web up",
+		"Delete vm-prod after spinning web-02 up",
+		"Delete vm-prod once you request a replacement VM named web-02",
+		"Delete vm-prod after requesting an additional VM named web-02",
+		"Delete vm-prod once you boot a replacement VM named web",
+		"Delete vm-prod after booting an additional VM named web-02",
+		"Delete vm-prod after issuing a replacement floating IP named fip-2",
+		"Delete vm-prod once a new replacement VM named web-02 is ready",
+		"Delete vm-prod once web is booted",
+		"Delete vm-prod once web is booted.",
+		"Delete vm-prod after web is booted",
+		"Delete vm-prod after web is booted.",
+		"Delete vm-prod once web is successfully booted",
+		"Delete vm-prod once web is successfully booted.",
+		"Delete vm-prod once web-02 is booted",
+		"Delete vm-prod once web-02 is booted.",
+		"Delete vm-prod once web-02 is successfully booted",
+		"Delete vm-prod once web-02 is successfully booted.",
+		"Delete vm-prod once web-02 is successfully booted!",
+		"Delete vm-prod once web-02 has been fully booted",
+		"Delete vm-prod once web-02 has been fully booted.",
+		"Delete vm-prod once web is requested",
+		"Delete vm-prod once web is requested.",
+		"Delete vm-prod once web is successfully requested",
+		"Delete vm-prod once web is successfully requested.",
+		"Delete vm-prod once web is issued",
+		"Delete vm-prod once web is issued.",
+		"Delete vm-prod once fip-2 is successfully issued",
+		"Delete vm-prod once fip-2 is successfully issued.",
+		"Do not delete vm db-01, remove vm db-02",
+		"Without deleting db-01, removing db-02, or destroying db-03",
+	}
+	for _, prompt := range blocked {
+		tx, err := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{})
+		if err == nil || len(tx.Operations) != 0 {
+			t.Fatalf("%q: expected error and 0 ops, got ops=%+v err=%v", prompt, tx.Operations, err)
+		}
+	}
+
+	allowed := []struct {
+		prompt string
+		target string
+	}{
+		{"생성된 vm-prod VM을 삭제해줘", "vm-prod"},
+		{"배포용 vm-prod VM을 삭제해줘", "vm-prod"},
+		{"어제 생성한 vm-prod VM을 삭제해줘", "vm-prod"},
+		{"내가 만든 vm-prod VM을 삭제해줘", "vm-prod"},
+		{"어제 생성해 둔 vm-prod VM을 삭제해줘", "vm-prod"},
+		{"어제 생성한 VM vm-prod를 삭제해줘", "vm-prod"},
+		{"web-02를 안 만들고 vm-prod 삭제", "vm-prod"},
+		{"web-02를 안 만들고, vm-prod를 삭제해줘", "vm-prod"},
+		{"web-02를 생성하지 않은 채 vm-prod만 삭제", "vm-prod"},
+		{"Delete vm-prod created yesterday", "vm-prod"},
+		{"Delete vm-prod created yesterday.", "vm-prod"},
+		{"Delete the newly created vm-prod", "vm-prod"},
+		{"Delete the newly created VM vm-prod", "vm-prod"},
+		{"Delete the newly created VM named vm-prod", "vm-prod"},
+		{"Delete the newly created VM called vm-prod", "vm-prod"},
+		{"Delete the newly booted VM vm-prod", "vm-prod"},
+		{"Delete the newly spun up VM vm-prod", "vm-prod"},
+		{"Without creating web-02, delete vm-prod", "vm-prod"},
+		{"Delete vm-prod without creating web-02.", "vm-prod"},
+		{"Delete vm-prod without spinning up web-02.", "vm-prod"},
+		{"Delete vm-prod without requesting web-02.", "vm-prod"},
+		{"Without creating web-02. Delete vm-prod", "vm-prod"},
+		{"Do not create web-02. Delete vm-prod", "vm-prod"},
+		{"Without creating web-02, or deploying web-03, delete vm-prod", "vm-prod"},
+		{"볼륨 vol-1을 첨부한 VM app-01을 삭제해줘", "app-01"},
+		{"vm-create-01 VM을 삭제해줘", "vm-create-01"},
+		{"vm-create-01 VM을 삭제해줘.", "vm-create-01"},
+		{"Delete vm-boot-01", "vm-boot-01"},
+		{"Delete vm-issue-01", "vm-issue-01"},
+		{"Delete vm-spin-01", "vm-spin-01"},
+		{"Delete vm boot.local", "vm-boot-local"},
+		{"Delete vm boot.local.", "vm-boot-local"},
+		{"Delete vm app.boot.local.", "vm-app-boot-local"},
+		{"Delete vm web.requested.01.", "vm-web-requested-01"},
+		{"Delete vm web.issued.01.", "vm-web-issued-01"},
+		{"Delete vm-prod due to a network issue", "vm-prod"},
+		{"Delete vm-prod due to a network issue.", "vm-prod"},
+		{"Delete vm-prod after a network issue", "vm-prod"},
+		{"Delete vm-prod after a network issue.", "vm-prod"},
+		{"Delete vm-prod due to a boot failure.", "vm-prod"},
+		{"Delete vm-prod per request.", "vm-prod"},
+		{"Delete vm-prod on admin's request.", "vm-prod"},
+		{"Delete vm-prod with no issue.", "vm-prod"},
+	}
+	for _, tc := range allowed {
+		tx, err := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        tc.prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{})
+		if err != nil || len(tx.Operations) != 1 || tx.Operations[0].Action != ActionDelete || tx.Operations[0].TargetName != tc.target {
+			t.Fatalf("%q: expected ONLY DELETE %s, got ops=%+v err=%v", tc.prompt, tc.target, tx.Operations, err)
+		}
+	}
+
+	for _, twoOpPrompt := range []string{
+		"web-02 VM을 생성해줘. vm-prod VM을 삭제해줘",
+		"web-02 VM을 하루 동안 배포하고 vm-prod VM을 삭제해줘",
+	} {
+		tx, err := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        twoOpPrompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{})
+		if err != nil || len(tx.Operations) != 2 ||
+			tx.Operations[0].Action != ActionCreate || tx.Operations[0].TargetName != "web-02" ||
+			tx.Operations[1].Action != ActionDelete || tx.Operations[1].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected [CREATE web-02, DELETE vm-prod], got ops=%+v err=%v", twoOpPrompt, tx.Operations, err)
+		}
+	}
+}
+
+func TestKoreanProgressiveAmbiguityGuardMatrixDeterministic(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-default", Name: "vpc-default", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "app-sub", Name: "app-sub", VPCID: "vpc-default", CIDRBlock: "10.40.1.0/24", VLANID: 101},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "app-sub"},
+		},
+	}
+
+	progBlocked := []string{
+		"prod VPC를 만들고 이미 계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod VPC를 생성하고 이미 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod를 만들고 이미 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod(10.40.0.0/16)를 만들고 계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod를 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod(10.40.0.0/16) 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod를 만드시고 계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"새 환경 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"이미 web-02 만들고 있는 중인데, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod VPC를 만들고 이미 있는 app-sub 서브넷만 생성해줘",
+		"prod VPC를 이미 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod VPC를 만들고 이미계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod VPC를 만들고 이미있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod VPC를 만들고 이미 있는 예시를 참고해서 app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있던 예시를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 계신 예시를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있는데 dev-vpc VPC(10.50.0.0/16)를 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있고 dev-vpc VPC(10.50.0.0/16)를 생성해줘",
+		"web-02 VM을 생성하고 있는 vm-prod VM을 삭제해줘",
+		"이미 web-02 VM을 생성하고 이미 있는 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 이미 있는 web-02 VM을 삭제해줘",
+		"web-02 VM을 생성하시고 이미 있는 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고는 이미 있는 vm-prod VM을 삭제해줘",
+	}
+	for _, prompt := range progBlocked {
+		tx, err := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{})
+		if err == nil || len(tx.Operations) != 0 {
+			t.Fatalf("%q: expected error and 0 ops for progressive ambiguity, got ops=%+v err=%v", prompt, tx.Operations, err)
+		}
+	}
+
+	posCreateDelVM := []string{
+		"web-02 VM을 생성하고 이미 있는 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 내부에 있는 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 주요 서비스용 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 보고 서버 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 내면 서비스 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 두어 대 중 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 보안용 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 계시 서버 vm-prod VM을 삭제해줘",
+	}
+	for _, prompt := range posCreateDelVM {
+		tx, err := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{})
+		if err != nil || len(tx.Operations) != 2 ||
+			tx.Operations[0].Action != ActionCreate || tx.Operations[0].TargetName != "web-02" ||
+			tx.Operations[1].Action != ActionDelete || tx.Operations[1].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected [CREATE web-02, DELETE vm-prod], got ops=%+v err=%v", prompt, tx.Operations, err)
+		}
+	}
+
+	for _, prompt := range []string{
+		"prod-vpc VPC(10.40.0.0/16)를 생성하고 내부에 있는 app-sub 서브넷을 삭제해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 생성하고 이미 있는 app-sub 서브넷을 삭제해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 생성하고 기존에 있던 app-sub 서브넷을 삭제해줘",
+	} {
+		tx, err := CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{})
+		if err != nil || len(tx.Operations) != 2 ||
+			tx.Operations[0].Action != ActionCreate || tx.Operations[0].Kind != KindVPC ||
+			tx.Operations[1].Action != ActionDelete || tx.Operations[1].Kind != KindSubnet || tx.Operations[1].TargetName != "app-sub" {
+			t.Fatalf("%q: expected [CREATE prod-vpc, DELETE app-sub], got ops=%+v err=%v", prompt, tx.Operations, err)
+		}
+	}
+
+	txCreateInExistingSub, err := CompileWithContext(context.Background(), CompileInput{
+		Prompt:        "prod-vpc VPC(10.40.0.0/16)를 생성하고 이미 있는 app-sub 서브넷에 web-01 VM을 생성해줘",
+		TenantID:      "prod-core",
+		TenantContext: tctx,
+	}, Config{})
+	if err != nil || len(txCreateInExistingSub.Operations) != 2 ||
+		txCreateInExistingSub.Operations[0].Kind != KindVPC || txCreateInExistingSub.Operations[0].TargetName != "prod-vpc" ||
+		txCreateInExistingSub.Operations[1].Kind != KindVirtualMachine || txCreateInExistingSub.Operations[1].TargetName != "web-01" {
+		t.Fatalf("expected [CREATE prod-vpc, CREATE web-01], got ops=%+v err=%v", txCreateInExistingSub.Operations, err)
+	}
+}
