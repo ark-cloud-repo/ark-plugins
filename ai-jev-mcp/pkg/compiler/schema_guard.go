@@ -15,9 +15,20 @@ func ValidateDecisionOutput(input CompileInput, ops []TransactionOperation) ([]T
 	if strings.TrimSpace(input.Prompt) != "" && hasAmbiguousPromptDisjunction(input.Prompt, input.TenantContext) {
 		return nil, fmt.Errorf("prompt contains ambiguous disjunctive choices; specify exact target operations")
 	}
+	var clauses []string
 	if strings.TrimSpace(input.Prompt) != "" {
-		if _, _, err := splitBoundClausesMaskedWithContext(input.Prompt, input.TenantContext); err != nil {
+		if hasProgressiveActionAmbiguity(input.Prompt, input.TenantContext) {
+			return nil, fmt.Errorf("ambiguous progressive reference scope in create clause")
+		}
+		var err error
+		clauses, _, err = splitBoundClausesMaskedWithContext(input.Prompt, input.TenantContext)
+		if err != nil {
 			return nil, err
+		}
+		for _, c := range clauses {
+			if hasProgressiveActionAmbiguity(c, input.TenantContext) {
+				return nil, fmt.Errorf("ambiguous progressive reference scope in create clause")
+			}
 		}
 	}
 
@@ -28,6 +39,23 @@ func ValidateDecisionOutput(input CompileInput, ops []TransactionOperation) ([]T
 		if aErr == nil && kErr == nil && action == ActionCreate && (kind == KindSubnet || kind == KindVPC) {
 			if tgt := strings.ToLower(strings.TrimSpace(op.TargetName)); tgt != "" {
 				batchNetworks = append(batchNetworks, tgt)
+			}
+		}
+	}
+
+	hasDeleteClause := false
+	for _, c := range clauses {
+		if detectActionWithContext(c, input.TenantContext) == ActionDelete {
+			hasDeleteClause = true
+			if hasUnresolvedCreateInDeleteClause(c, input.TenantContext, batchNetworks) {
+				return nil, fmt.Errorf("ambiguous unsplit create and delete actions in clause; separate each operation clearly")
+			}
+		}
+	}
+	if hasDeleteClause {
+		for _, c := range clauses {
+			if hasUnresolvedCreateConditionClause(c, input.TenantContext, batchNetworks) {
+				return nil, fmt.Errorf("ambiguous unresolved create condition before delete action; separate or resolve the creation step first")
 			}
 		}
 	}

@@ -3294,3 +3294,372 @@ func TestGeminiDecisionEnginePhase3ENDeleteAndFIPGrammar(t *testing.T) {
 		}
 	}
 }
+
+func TestKoreanUnsplitCreateDeleteGuardMatrixGemini(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-main", Name: "vpc-main", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "sub-app", Name: "sub-app", VPCID: "vpc-main", CIDRBlock: "10.20.1.0/24", VLANID: 101},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "sub-app"},
+			{ID: "app-01", Name: "app-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "vm-create-01", Name: "vm-create-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "vm-boot-01", Name: "vm-boot-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "vm-issue-01", Name: "vm-issue-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "vm-spin-01", Name: "vm-spin-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "boot.local", Name: "vm-boot-local", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "app.boot.local", Name: "vm-app-boot-local", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "web.requested.01", Name: "vm-web-requested-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "web.issued.01", Name: "vm-web-issued-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "db-01", Name: "db-01", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "db-02", Name: "db-02", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+			{ID: "db-03", Name: "db-03", Kind: KindVirtualMachine, VCPU: 2, MemoryMiB: 4096, SubnetID: "sub-app"},
+		},
+		Volumes: []VolumeContext{
+			{ID: "vol-1", Name: "vol-1", SizeGiB: 20},
+		},
+	}
+
+	runMock := func(prompt string, ops []map[string]any) (TransactionRequest, error) {
+		srv := newMockGeminiEnvelopeServer(ops, "gemini-3.5-flash-lite-001")
+		defer srv.Close()
+		return CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srv.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+	}
+
+	blocked := []string{
+		"web-02 VM을 생성한 후엔 vm-prod VM을 삭제해줘",
+		"web-02 VM을 만든 뒤엔 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성한 다음엔 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성한 직후엔 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 준 다음엔 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 주신 후 vm-prod VM을 삭제해줘",
+		"web-02 VM을 만들어 주신 뒤 vm-prod VM을 삭제해줘",
+		"새 VM을 생성한 후엔 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성한 후에만, vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 주신 후에만, vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 준 다음엔, vm-prod VM을 삭제해줘",
+		"web-02 VM을 만들어 주신 뒤, vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 주신 후에만\nvm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 준 다음엔\nvm-prod VM을 삭제해줘",
+		"web-02 VM을 만들어 주신 뒤\nvm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 주시면, vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 나서, vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해주신후에만, vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해주신후에만\nvm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 주신후에만, vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 주신후에만\nvm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 준다음엔, vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 준다음엔\nvm-prod VM을 삭제해줘",
+		"web-02 VM을 만들어 주신뒤, vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성한후에만, vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고나서, vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 주고 난 뒤, vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 난 뒤, vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 난뒤, vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성해 줘야만, vm-prod VM을 삭제해줘",
+		"Once web-02 is created, delete vm-prod",
+		"web-02 VM을 만든 김에 vm-prod VM을 삭제해줘",
+		"After creating web-02, delete vm-prod",
+		"Delete vm-prod after creating web-02",
+		"Without deleting, delete vm-prod",
+		"Do not create web-02 after creating web-03 delete vm-prod",
+		"Delete vm-prod after web-02 is created.",
+		"Delete vm-prod after web-02 is deployed.",
+		"Without creating web-02, once web-03 is created, delete vm-prod",
+		"Without creating web-02, after web-03 is deployed, delete vm-prod",
+		"Without creating web-02, web-03 is created, delete vm-prod",
+		"web-02 VM을 1시간 동안 만들고 vm-prod 삭제",
+		"web-02 VM을 만듦과 동시에 vm-prod 삭제",
+		"web-02 VM을 생성함과 동시에 vm-prod 삭제",
+		"Once web-02 is created. delete vm-prod",
+		"After web-02 is deployed. delete vm-prod",
+		"Delete vm-prod without creating web-02, once web-03 is created.",
+		"Delete vm-prod without creating web-02, only after web-03 is created.",
+		"Delete vm-prod without creating web-02, after creating web-03.",
+		"Delete vm-prod without creating web-02 once web-03 is created.",
+		"Delete vm-prod without creating web-02 only after web-03 is created.",
+		"Delete vm-prod instead of deleting db-01, only after web-03 is created.",
+		"Delete vm-prod (without creating web-02, only after web-03 is created).",
+		"Without creating web-02, only after web-03 is created. Delete vm-prod",
+		"Without creating web-02, only once web-03 is created. Delete vm-prod",
+		"Without creating web-02, right after web-03 is created. Delete vm-prod",
+		"Without creating web-02, only after you create web-03. Delete vm-prod",
+		"Without creating web-02, only after web-03 is created, delete vm-prod",
+		"Without creating web-02 only after web-03 is created. Delete vm-prod",
+		"Do not create web-02, only after web-03 is created. Delete vm-prod",
+		"Never delete db-01, only after web-03 is created. Delete vm-prod",
+		"Do not delete db-01. Without creating web-02, only after web-03 is created. Delete vm-prod",
+		"Delete vm-prod once you spin up a new VM named web-02",
+		"Delete vm-prod after spinning up a new VM named web-02",
+		"Delete vm-prod once web-02 is spun up",
+		"Delete vm-prod once web-02 is spun up.",
+		"Delete vm-prod once you request a new VM named web-02",
+		"Delete vm-prod after booting a new VM named web-02",
+		"Delete vm-prod once you boot web-02",
+		"Delete vm-prod once you issue a new floating IP named fip-2",
+		"Delete vm-prod after issuing fip-2",
+		"Delete vm-prod once a new VM named web-02 is ready",
+		"Delete vm-prod once you boot web",
+		"Delete vm-prod once you request web",
+		"Delete vm-prod once you request web-02",
+		"Delete vm-prod after requesting web",
+		"Delete vm-prod after booting web",
+		"Delete vm-prod once you issue fip",
+		"Delete vm-prod after spinning web up",
+		"Delete vm-prod after spinning web-02 up",
+		"Delete vm-prod once you request a replacement VM named web-02",
+		"Delete vm-prod after requesting an additional VM named web-02",
+		"Delete vm-prod once you boot a replacement VM named web",
+		"Delete vm-prod after booting an additional VM named web-02",
+		"Delete vm-prod after issuing a replacement floating IP named fip-2",
+		"Delete vm-prod once a new replacement VM named web-02 is ready",
+		"Delete vm-prod once web is booted",
+		"Delete vm-prod once web is booted.",
+		"Delete vm-prod after web is booted",
+		"Delete vm-prod after web is booted.",
+		"Delete vm-prod once web is successfully booted",
+		"Delete vm-prod once web is successfully booted.",
+		"Delete vm-prod once web-02 is booted",
+		"Delete vm-prod once web-02 is booted.",
+		"Delete vm-prod once web-02 is successfully booted",
+		"Delete vm-prod once web-02 is successfully booted.",
+		"Delete vm-prod once web-02 is successfully booted!",
+		"Delete vm-prod once web-02 has been fully booted",
+		"Delete vm-prod once web-02 has been fully booted.",
+		"Delete vm-prod once web is requested",
+		"Delete vm-prod once web is requested.",
+		"Delete vm-prod once web is successfully requested",
+		"Delete vm-prod once web is successfully requested.",
+		"Delete vm-prod once web is issued",
+		"Delete vm-prod once web is issued.",
+		"Delete vm-prod once fip-2 is successfully issued",
+		"Delete vm-prod once fip-2 is successfully issued.",
+	}
+	for _, prompt := range blocked {
+		txDel, errDel := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+		})
+		if errDel == nil || len(txDel.Operations) != 0 {
+			t.Fatalf("%q: expected Gemini DELETE-only rejected and 0 ops, got tx=%+v err=%v", prompt, txDel, errDel)
+		}
+		txMix, errMix := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "web-02", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+		})
+		if errMix == nil || len(txMix.Operations) != 0 {
+			t.Fatalf("%q: expected Gemini mixed [CREATE web-02, DELETE vm-prod] rejected and 0 ops, got tx=%+v err=%v", prompt, txMix, errMix)
+		}
+		txEmpty, errEmpty := runMock(prompt, []map[string]any{})
+		if errEmpty == nil || len(txEmpty.Operations) != 0 {
+			t.Fatalf("%q: expected empty Gemini fallback error and 0 ops, got tx=%+v err=%v", prompt, txEmpty, errEmpty)
+		}
+	}
+
+	allowed := []struct {
+		prompt string
+		target string
+	}{
+		{"생성된 vm-prod VM을 삭제해줘", "vm-prod"},
+		{"배포용 vm-prod VM을 삭제해줘", "vm-prod"},
+		{"어제 생성한 vm-prod VM을 삭제해줘", "vm-prod"},
+		{"내가 만든 vm-prod VM을 삭제해줘", "vm-prod"},
+		{"어제 생성해 둔 vm-prod VM을 삭제해줘", "vm-prod"},
+		{"어제 생성한 VM vm-prod를 삭제해줘", "vm-prod"},
+		{"web-02를 안 만들고 vm-prod 삭제", "vm-prod"},
+		{"web-02를 안 만들고, vm-prod를 삭제해줘", "vm-prod"},
+		{"web-02를 생성하지 않은 채 vm-prod만 삭제", "vm-prod"},
+		{"Delete vm-prod created yesterday", "vm-prod"},
+		{"Delete vm-prod created yesterday.", "vm-prod"},
+		{"Delete the newly created vm-prod", "vm-prod"},
+		{"Delete the newly created VM vm-prod", "vm-prod"},
+		{"Delete the newly created VM named vm-prod", "vm-prod"},
+		{"Delete the newly created VM called vm-prod", "vm-prod"},
+		{"Delete the newly booted VM vm-prod", "vm-prod"},
+		{"Delete the newly spun up VM vm-prod", "vm-prod"},
+		{"Without creating web-02, delete vm-prod", "vm-prod"},
+		{"Delete vm-prod without creating web-02.", "vm-prod"},
+		{"Delete vm-prod without spinning up web-02.", "vm-prod"},
+		{"Delete vm-prod without requesting web-02.", "vm-prod"},
+		{"Without creating web-02. Delete vm-prod", "vm-prod"},
+		{"Do not create web-02. Delete vm-prod", "vm-prod"},
+		{"Without creating web-02, or deploying web-03, delete vm-prod", "vm-prod"},
+		{"볼륨 vol-1을 첨부한 VM app-01을 삭제해줘", "app-01"},
+		{"vm-create-01 VM을 삭제해줘", "vm-create-01"},
+		{"vm-create-01 VM을 삭제해줘.", "vm-create-01"},
+		{"Delete vm-boot-01", "vm-boot-01"},
+		{"Delete vm-issue-01", "vm-issue-01"},
+		{"Delete vm-spin-01", "vm-spin-01"},
+		{"Delete vm boot.local.", "vm-boot-local"},
+		{"Delete vm app.boot.local.", "vm-app-boot-local"},
+		{"Delete vm web.requested.01.", "vm-web-requested-01"},
+		{"Delete vm web.issued.01.", "vm-web-issued-01"},
+		{"Delete vm-prod due to a network issue.", "vm-prod"},
+		{"Delete vm-prod after a network issue.", "vm-prod"},
+		{"Delete vm-prod due to a boot failure.", "vm-prod"},
+		{"Delete vm-prod per request.", "vm-prod"},
+		{"Delete vm-prod on admin's request.", "vm-prod"},
+		{"Delete vm-prod with no issue.", "vm-prod"},
+	}
+	for _, tc := range allowed {
+		txOK, errOK := runMock(tc.prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": tc.target},
+		})
+		if errOK != nil || txOK.EngineSource != EngineSourceGemini || len(txOK.Operations) != 1 || txOK.Operations[0].Action != ActionDelete || txOK.Operations[0].TargetName != tc.target {
+			t.Fatalf("%q: expected Gemini ONLY DELETE %s, got tx=%+v err=%v", tc.prompt, tc.target, txOK, errOK)
+		}
+		txEmpty, errEmpty := runMock(tc.prompt, []map[string]any{})
+		if errEmpty != nil || len(txEmpty.Operations) != 1 || txEmpty.Operations[0].Action != ActionDelete || txEmpty.Operations[0].TargetName != tc.target {
+			t.Fatalf("%q: expected empty Gemini fallback ONLY DELETE %s, got tx=%+v err=%v", tc.prompt, tc.target, txEmpty, errEmpty)
+		}
+	}
+
+	negatedCreateControls := []string{
+		"web-02를 안 만들고 vm-prod 삭제",
+		"web-02를 안 만들고, vm-prod를 삭제해줘",
+		"web-02를 생성하지 않은 채 vm-prod만 삭제",
+		"Without creating web-02, delete vm-prod",
+		"Delete vm-prod without creating web-02.",
+		"Without creating web-02. Delete vm-prod",
+		"Do not create web-02. Delete vm-prod",
+		"Without creating web-02, or deploying web-03, delete vm-prod",
+	}
+	for _, prompt := range negatedCreateControls {
+		txBadMix, errBadMix := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "web-02", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+		})
+		if errBadMix != nil || txBadMix.EngineSource != EngineSourceDeterministicFallback || txBadMix.FallbackReason == "" || len(txBadMix.Operations) != 1 || txBadMix.Operations[0].Action != ActionDelete || txBadMix.Operations[0].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected Gemini mixed [CREATE web-02, DELETE vm-prod] rejected and fallback to ONLY DELETE vm-prod, got tx=%+v err=%v", prompt, txBadMix, errBadMix)
+		}
+	}
+
+	for _, twoOpPrompt := range []string{
+		"web-02 VM을 생성해줘. vm-prod VM을 삭제해줘",
+		"web-02 VM을 하루 동안 배포하고 vm-prod VM을 삭제해줘",
+	} {
+		txDelOnly, errDelOnly := runMock(twoOpPrompt, []map[string]any{
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+		})
+		if errDelOnly != nil || txDelOnly.EngineSource != EngineSourceDeterministicFallback || txDelOnly.FallbackReason == "" ||
+			len(txDelOnly.Operations) != 2 || txDelOnly.Operations[0].Action != ActionCreate || txDelOnly.Operations[0].TargetName != "web-02" ||
+			txDelOnly.Operations[1].Action != ActionDelete || txDelOnly.Operations[1].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected Gemini delete-only rejected and fallback to [CREATE web-02, DELETE vm-prod], got tx=%+v err=%v", twoOpPrompt, txDelOnly, errDelOnly)
+		}
+		txOK, errOK := runMock(twoOpPrompt, []map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "web-02", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+		})
+		if errOK != nil || txOK.EngineSource != EngineSourceGemini || len(txOK.Operations) != 2 ||
+			txOK.Operations[0].TargetName != "web-02" || txOK.Operations[1].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected Gemini [CREATE web-02, DELETE vm-prod], got tx=%+v err=%v", twoOpPrompt, txOK, errOK)
+		}
+		txEmpty, errEmpty := runMock(twoOpPrompt, []map[string]any{})
+		if errEmpty != nil || len(txEmpty.Operations) != 2 ||
+			txEmpty.Operations[0].TargetName != "web-02" || txEmpty.Operations[1].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected empty Gemini fallback [CREATE web-02, DELETE vm-prod], got tx=%+v err=%v", twoOpPrompt, txEmpty, errEmpty)
+		}
+	}
+}
+
+func TestKoreanProgressiveAmbiguityGuardMatrixGemini(t *testing.T) {
+	tctx := &TenantContext{
+		TenantID: "prod-core",
+		VPCs: []VPCContext{
+			{ID: "vpc-default", Name: "vpc-default", CIDRBlock: "10.20.0.0/16"},
+		},
+		Subnets: []SubnetContext{
+			{ID: "app-sub", Name: "app-sub", VPCID: "vpc-default", CIDRBlock: "10.40.1.0/24", VLANID: 101},
+		},
+		Workloads: []WorkloadContext{
+			{ID: "vm-prod", Name: "vm-prod", Kind: KindVirtualMachine, VCPU: 4, MemoryMiB: 8192, SubnetID: "app-sub"},
+		},
+	}
+
+	runMock := func(prompt string, ops []map[string]any) (TransactionRequest, error) {
+		srv := newMockGeminiEnvelopeServer(ops, "gemini-3.5-flash-lite-001")
+		defer srv.Close()
+		return CompileWithContext(context.Background(), CompileInput{
+			Prompt:        prompt,
+			TenantID:      "prod-core",
+			TenantContext: tctx,
+		}, Config{
+			APIKey:                 "test-key",
+			Model:                  DefaultGeminiModel,
+			BaseURL:                srv.URL,
+			AllowLocalTestEndpoint: true,
+			Timeout:                2 * time.Second,
+		})
+	}
+
+	progDrafts := [][]map[string]any{
+		{},
+		{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VPC", "target_name": "prod", "spec": map[string]any{"cidr_block": "10.40.0.0/16", "mtu": 1400}},
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_SUBNET", "target_name": "app-sub", "spec": map[string]any{"vpc_id": "prod", "cidr_block": "10.40.1.0/24", "gateway_ip": "10.40.1.1", "nat_outgoing": true}},
+		},
+		{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "prod", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096}},
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_SUBNET", "target_name": "app-sub", "spec": map[string]any{"vpc_id": "vpc-default", "cidr_block": "10.40.1.0/24", "gateway_ip": "10.40.1.1", "nat_outgoing": true}},
+		},
+	}
+
+	progBlocked := []string{
+		"prod VPC를 만들고 이미 계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod VPC를 생성하고 이미 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod를 만들고 이미 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod(10.40.0.0/16)를 만들고 계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod를 만드시고 계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"새 환경 만들고 있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"이미 web-02 만들고 있는 중인데, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod VPC를 만들고 이미 있는 app-sub 서브넷만 생성해줘",
+		"prod VPC를 만들고 이미계신데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod VPC를 만들고 이미있는데요, app-sub 서브넷(10.40.1.0/24)만 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있던 예시를 참조해서 app-sub 서브넷(10.40.1.0/24)을 생성해줘",
+		"prod-vpc VPC(10.40.0.0/16)를 만들고 있는데 dev-vpc VPC(10.50.0.0/16)를 생성해줘",
+		"web-02 VM을 생성하고 있는 vm-prod VM을 삭제해줘",
+	}
+	for _, prompt := range progBlocked {
+		for _, draft := range progDrafts {
+			tx, err := runMock(prompt, draft)
+			if err == nil || len(tx.Operations) != 0 {
+				t.Fatalf("%q: expected Gemini reject and 0 ops, got tx=%+v err=%v", prompt, tx, err)
+			}
+		}
+	}
+
+	posPrompts := []string{
+		"web-02 VM을 생성하고 이미 있는 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 내부에 있는 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 주요 서비스용 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 보고 서버 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 내면 서비스 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 두어 대 중 vm-prod VM을 삭제해줘",
+		"web-02 VM을 생성하고 계시 서버 vm-prod VM을 삭제해줘",
+	}
+	for _, prompt := range posPrompts {
+		tx, err := runMock(prompt, []map[string]any{
+			{"action": "OPERATION_ACTION_CREATE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "web-02", "spec": map[string]any{"vcpu": 2, "memory_mib": 4096, "image_ref": "library/ubuntu"}},
+			{"action": "OPERATION_ACTION_DELETE", "kind": "RESOURCE_KIND_VIRTUAL_MACHINE", "target_name": "vm-prod"},
+		})
+		if err != nil || tx.EngineSource != EngineSourceGemini || len(tx.Operations) != 2 ||
+			tx.Operations[0].Action != ActionCreate || tx.Operations[0].TargetName != "web-02" ||
+			tx.Operations[1].Action != ActionDelete || tx.Operations[1].TargetName != "vm-prod" {
+			t.Fatalf("%q: expected Gemini [CREATE web-02, DELETE vm-prod], got tx=%+v err=%v", prompt, tx, err)
+		}
+	}
+}
