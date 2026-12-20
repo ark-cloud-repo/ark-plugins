@@ -1,6 +1,6 @@
 apiVersion: v2
 name: ai-jev-mcp
-description: Post-MVP MCP assistant compiling natural language intent into staged TransactionRequest Ghost State previews.
+description: Jev AI Ghost Blueprint Compiler MCP server for Ark Cloud OS
 type: application
-version: 0.6.0
-appVersion: "0.6.0"
+version: 0.7.0
+appVersion: "0.7.0"

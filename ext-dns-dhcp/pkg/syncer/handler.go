@@ -1,11 +1,22 @@
 package syncer
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"net/http"
+	"strings"
 )
 
+type HandlerConfig struct {
+	AuthToken   string
+	RequireAuth bool
+}
+
 func NewHandler(s *Syncer) http.Handler {
+	return NewHandlerWithConfig(s, HandlerConfig{})
+}
+
+func NewHandlerWithConfig(s *Syncer, cfg HandlerConfig) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{
@@ -13,7 +24,54 @@ func NewHandler(s *Syncer) http.Handler {
 			"service": "ext-dns-dhcp",
 		})
 	})
-	mux.HandleFunc("POST /sync", func(w http.ResponseWriter, r *http.Request) {
+
+	guard := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if cfg.RequireAuth {
+				expected := strings.TrimSpace(cfg.AuthToken)
+				if expected == "" {
+					writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "auth token not configured"})
+					return
+				}
+				authHeader := r.Header.Get("Authorization")
+				token, ok := strings.CutPrefix(authHeader, "Bearer ")
+				if !ok {
+					writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing bearer token"})
+					return
+				}
+				token = strings.TrimSpace(token)
+				if len(token) != len(expected) || subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
+					writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid bearer token"})
+					return
+				}
+			}
+			next(w, r)
+		}
+	}
+
+	mux.HandleFunc("GET /status", guard(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.Status())
+	}))
+
+	mux.HandleFunc("POST /preview", guard(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		var req SyncRequest
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		report, err := s.Preview(req)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, report)
+	}))
+
+	mux.HandleFunc("POST /sync", guard(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		var req SyncRequest
 		dec := json.NewDecoder(r.Body)
 		dec.DisallowUnknownFields()
@@ -34,7 +92,7 @@ func NewHandler(s *Syncer) http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, report)
-	})
+	}))
 	return mux
 }
 

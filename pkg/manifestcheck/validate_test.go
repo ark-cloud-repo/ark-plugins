@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -196,21 +197,28 @@ func TestValidatePluginManifestsAgainstSchema(t *testing.T) {
 			id:           "ext-dns-dhcp",
 			routePath:    "/extensions/dns-dhcp",
 			targetDomain: "subnet",
-			version:      "1.4.0",
+			version:      "1.5.0",
 		},
 		{
 			dir:          "faas-kata",
 			id:           "faas-kata",
 			routePath:    "/extensions/faas-kata",
 			targetDomain: "workload",
-			version:      "0.9.2",
+			version:      "1.0.0",
 		},
 		{
 			dir:          "ai-jev-mcp",
 			id:           "ai-jev-mcp",
 			routePath:    "/extensions/jev-assistant",
 			targetDomain: "workload",
-			version:      "0.6.0",
+			version:      "0.7.0",
+		},
+		{
+			dir:          "warm-migrator",
+			id:           "warm-migrator",
+			routePath:    "/extensions/warm-migration",
+			targetDomain: "",
+			version:      "0.2.0",
 		},
 	}
 
@@ -245,8 +253,10 @@ func TestValidatePluginManifestsAgainstSchema(t *testing.T) {
 				t.Fatalf("expected first sidebarMenu routePath=%q, got %v", tc.routePath, sidebar)
 			}
 			tabs := uiHooks["inspectorTabs"].([]any)
-			if len(tabs) == 0 || tabs[0].(map[string]any)["targetDomain"] != tc.targetDomain {
-				t.Fatalf("expected first inspectorTabs targetDomain=%q, got %v", tc.targetDomain, tabs)
+			if tc.targetDomain != "" {
+				if len(tabs) == 0 || tabs[0].(map[string]any)["targetDomain"] != tc.targetDomain {
+					t.Fatalf("expected first inspectorTabs targetDomain=%q, got %v", tc.targetDomain, tabs)
+				}
 			}
 		})
 	}
@@ -291,18 +301,23 @@ func TestParseHelmChartsAndValues(t *testing.T) {
 	}{
 		{
 			plugin:    "ext-dns-dhcp",
-			version:   "1.4.0",
-			templates: []string{"deployment.yaml", "service.yaml", "rbac.yaml", "configmap.yaml"},
+			version:   "1.5.0",
+			templates: []string{"deployment.yaml", "service.yaml", "rbac.yaml", "configmap.yaml", "networkpolicy.yaml"},
 		},
 		{
 			plugin:    "faas-kata",
-			version:   "0.9.2",
-			templates: []string{"runtimeclass.yaml", "crd-arkfunction.yaml", "deployment.yaml", "rbac.yaml"},
+			version:   "1.0.0",
+			templates: []string{"runtimeclass.yaml", "crd-arkfunction.yaml", "deployment.yaml", "service.yaml", "rbac.yaml", "networkpolicy.yaml"},
 		},
 		{
 			plugin:    "ai-jev-mcp",
-			version:   "0.6.0",
+			version:   "0.7.0",
 			templates: []string{"deployment.yaml", "service.yaml", "networkpolicy.yaml"},
+		},
+		{
+			plugin:    "warm-migrator",
+			version:   "0.2.0",
+			templates: []string{"serviceaccount.yaml", "pvc.yaml", "deployment.yaml", "service.yaml", "networkpolicy.yaml"},
 		},
 	}
 
@@ -335,13 +350,14 @@ func TestParseHelmChartsAndValues(t *testing.T) {
 		})
 	}
 
-	rcPath := filepath.Join(root, "faas-kata", "charts", "faas-kata", "templates", "runtimeclass.yaml")
-	raw, err := os.ReadFile(rcPath)
+	rcCmd := exec.Command("helm", "template", "faas-kata", filepath.Join(root, "faas-kata", "charts", "faas-kata"), "--namespace", "ark-plugins")
+	raw, err := rcCmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("read runtimeclass.yaml: %v", err)
+		t.Fatalf("helm template faas-kata failed: %v\n%s", err, string(raw))
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	var names []string
+	var sawRole bool
 	for {
 		var doc map[string]any
 		err := dec.Decode(&doc)
@@ -349,23 +365,65 @@ func TestParseHelmChartsAndValues(t *testing.T) {
 			break
 		}
 		if err != nil {
-			t.Fatalf("decode runtimeclass.yaml document: %v", err)
+			t.Fatalf("decode faas-kata template document: %v", err)
+		}
+		if doc["kind"] == "Role" {
+			sawRole = true
+		}
+		if doc["kind"] == "ClusterRole" {
+			rules, _ := doc["rules"].([]any)
+			for _, ruleRaw := range rules {
+				rule, _ := ruleRaw.(map[string]any)
+				resources, _ := rule["resources"].([]any)
+				for _, res := range resources {
+					if res == "deployments" {
+						t.Fatalf("faas-kata must not grant global deployments ClusterRole")
+					}
+				}
+			}
 		}
 		if doc["kind"] != "RuntimeClass" {
-			t.Fatalf("expected RuntimeClass kind, got %v", doc["kind"])
+			continue
 		}
 		meta := doc["metadata"].(map[string]any)
 		name, _ := meta["name"].(string)
 		names = append(names, name)
-		sched := doc["scheduling"].(map[string]any)
-		sel := sched["nodeSelector"].(map[string]any)
-		if sel["node-role.cloudos.io/compute"] != "true" {
-			t.Fatalf("runtimeclass %s missing compute nodeSelector: %v", name, sel)
+		if doc["handler"] != "kata" {
+			t.Fatalf("runtimeclass %s must map to Talos v1.9.5 handler kata, got %v", name, doc["handler"])
 		}
 	}
-	for _, expected := range []string{"kata-qemu", "kata-clh"} {
+	if !sawRole {
+		t.Fatalf("faas-kata template missing namespaced Role")
+	}
+	for _, expected := range []string{"kata", "kata-qemu", "kata-clh"} {
 		if !slices.Contains(names, expected) {
 			t.Fatalf("runtimeclass.yaml missing %q (got %v)", expected, names)
+		}
+	}
+
+	for _, zeroRBAC := range []string{"ext-dns-dhcp", "warm-migrator"} {
+		cmd := exec.Command("helm", "template", zeroRBAC, filepath.Join(root, zeroRBAC, "charts", zeroRBAC), "--namespace", "ark-plugins")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("helm template %s failed: %v\n%s", zeroRBAC, err, string(out))
+		}
+		d := yaml.NewDecoder(bytes.NewReader(out))
+		for {
+			var doc map[string]any
+			if err := d.Decode(&doc); err == io.EOF {
+				break
+			} else if err != nil {
+				t.Fatalf("decode %s yaml: %v", zeroRBAC, err)
+			}
+			kind, _ := doc["kind"].(string)
+			if kind == "ClusterRole" || kind == "ClusterRoleBinding" || kind == "Role" || kind == "RoleBinding" {
+				t.Fatalf("%s must have zero RBAC bindings by default, found %s", zeroRBAC, kind)
+			}
+			if kind == "ServiceAccount" {
+				if v, ok := doc["automountServiceAccountToken"].(bool); !ok || v {
+					t.Fatalf("%s ServiceAccount must set automountServiceAccountToken: false", zeroRBAC)
+				}
+			}
 		}
 	}
 
@@ -385,7 +443,7 @@ func TestParseHelmChartsAndValues(t *testing.T) {
 	jevValues := decodeYAMLMap(t, filepath.Join(root, "ai-jev-mcp", "charts", "ai-jev-mcp", "values.yaml"))
 	jevPlugin := decodeYAMLMap(t, filepath.Join(root, "ai-jev-mcp", "plugin.yaml"))
 	jevImage, _ := jevValues["image"].(map[string]any)
-	wantTag := "0.6.0"
+	wantTag := "0.7.0"
 	if jevChart["version"] != wantTag || jevChart["appVersion"] != wantTag {
 		t.Fatalf("expected Chart version/appVersion=%s, got version=%v appVersion=%v", wantTag, jevChart["version"], jevChart["appVersion"])
 	}
@@ -400,7 +458,14 @@ func TestParseHelmChartsAndValues(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read release.yml: %v", err)
 	}
-	if !strings.Contains(string(workflowBytes), "ghcr.io/ark-cloud-repo/ai-jev-mcp:"+wantTag) {
-		t.Fatalf("release.yml must publish ghcr.io/ark-cloud-repo/ai-jev-mcp:%s", wantTag)
+	for _, needle := range []string{
+		"ghcr.io/ark-cloud-repo/ext-dns-dhcp:1.5.0",
+		"ghcr.io/ark-cloud-repo/faas-kata:1.0.0",
+		"ghcr.io/ark-cloud-repo/ai-jev-mcp:0.7.0",
+		"helm package warm-migrator/charts/warm-migrator -d _charts",
+	} {
+		if !strings.Contains(string(workflowBytes), needle) {
+			t.Fatalf("release.yml missing %s", needle)
+		}
 	}
 }

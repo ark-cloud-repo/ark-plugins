@@ -17,7 +17,17 @@ spec:
       labels:
         app.kubernetes.io/name: ai-jev-mcp
         app.kubernetes.io/instance: {{ .Release.Name }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
       containers:
         - name: jev-mcp
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}{{- if .Values.image.digest }}@{{ .Values.image.digest }}{{- end }}"
@@ -25,7 +35,17 @@ spec:
           args:
             - "-addr=:{{ .Values.service.port }}"
             - "-default-tenant={{ .Values.config.defaultTenant }}"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            capabilities:
+              drop:
+                - ALL
           env:
+            - name: GOMEMLIMIT
+              value: "80MiB"
             - name: GEMINI_MODEL
               value: {{ .Values.gemini.model | quote }}
             - name: GEMINI_BASE_URL
@@ -45,11 +65,12 @@ spec:
                   name: {{ .Values.auth.existingSecret | quote }}
                   key: {{ .Values.auth.secretKey | quote }}
             {{- end }}
-            {{- if .Values.gemini.existingSecret }}
+            {{- $geminiSecret := .Values.gemini.existingSecret | default .Values.auth.existingSecret }}
+            {{- if $geminiSecret }}
             - name: GEMINI_API_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.gemini.existingSecret | quote }}
+                  name: {{ $geminiSecret | quote }}
                   key: {{ .Values.gemini.secretKey | quote }}
                   optional: true
             {{- end }}

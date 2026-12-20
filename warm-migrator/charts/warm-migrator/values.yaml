@@ -1,0 +1,46 @@
+replicaCount: 1
+
+image:
+  repository: ghcr.io/ark-cloud-repo/ark-migrator
+  tag: "v0.2.0"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 8090
+
+podAnnotations: {}
+
+auth:
+  existingSecret: ""
+  secretKey: MIGRATOR_AUTH_TOKEN
+  pveTokenIdKey: PVE_API_TOKEN_ID
+  pveTokenSecretKey: PVE_API_TOKEN_SECRET
+
+config:
+  allowPrivateLan: false
+  allowedCidrs: ""
+  clusterNodeIps: ""
+  cdiUploadAllowedHosts: "cdi-uploadproxy.cdi.svc,cdi-uploadproxy.cdi.svc.cluster.local"
+
+persistence:
+  enabled: true
+  size: 20Gi
+  storageClassName: ""
+
+networkPolicy:
+  enabled: true
+  controlPlaneNamespace: ark-system
+  controlPlanePodLabel: ark-control-plane
+  nbdPush:
+    enabled: false
+    port: 10809
+    allowedCidrs: []
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 48Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi

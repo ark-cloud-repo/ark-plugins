@@ -32,9 +32,10 @@ spec:
                 runtimeClassName:
                   type: string
                   enum:
+                    - kata
                     - kata-qemu
                     - kata-clh
-                  default: kata-qemu
+                  default: kata
                 idleTTLSeconds:
                   type: integer
                   minimum: 5
@@ -63,9 +64,21 @@ spec:
             status:
               type: object
               properties:
+                phase:
+                  type: string
+                resolvedRuntimeHandler:
+                  type: string
                 replicas:
                   type: integer
                 activeRequests:
                   type: integer
+                coldStarts:
+                  type: integer
+                coalescedWaits:
+                  type: integer
                 endpoint:
+                  type: string
+                statusDetail:
+                  type: string
+                lastUsedAt:
                   type: string

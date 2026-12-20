@@ -17,8 +17,17 @@ spec:
       labels:
         app.kubernetes.io/name: faas-kata
         app.kubernetes.io/instance: {{ .Release.Name }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
     spec:
       serviceAccountName: {{ .Release.Name }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
       containers:
         - name: activator
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
@@ -26,6 +35,30 @@ spec:
           args:
             - "-addr=:{{ .Values.service.port }}"
             - "-sweep-interval={{ .Values.activator.sweepInterval }}"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: GOMEMLIMIT
+              value: "96MiB"
+            - name: FAAS_KATA_BACKEND
+              value: {{ .Values.activator.backend | default "kubernetes" | quote }}
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            {{- if .Values.auth.existingSecret }}
+            - name: FAAS_KATA_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingSecret | quote }}
+                  key: {{ .Values.auth.secretKey | quote }}
+            {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.service.port }}

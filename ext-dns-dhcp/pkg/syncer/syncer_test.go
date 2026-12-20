@@ -156,12 +156,13 @@ func TestSyncAllHTTPTargets(t *testing.T) {
 	defer techSrv.Close()
 
 	s := NewSyncer(TargetsConfig{
-		KeaURL:           keaSrv.URL,
-		PowerDNSURL:      pdnsSrv.URL,
-		PowerDNSAPIKey:   "secret-key",
-		PowerDNSServerID: "localhost",
-		TechnitiumURL:    techSrv.URL,
-		TechnitiumToken:  "tech-token",
+		KeaURL:                    keaSrv.URL,
+		PowerDNSURL:               pdnsSrv.URL,
+		PowerDNSAPIKey:            "secret-key",
+		PowerDNSServerID:          "localhost",
+		TechnitiumURL:             techSrv.URL,
+		TechnitiumToken:           "tech-token",
+		AllowUnsafeTargetsForTest: true,
 	}, nil)
 
 	handler := NewHandler(s)
@@ -210,8 +211,9 @@ func TestSyncAllTechnitiumAPIError(t *testing.T) {
 	defer techSrv.Close()
 
 	s := NewSyncer(TargetsConfig{
-		TechnitiumURL:   techSrv.URL,
-		TechnitiumToken: "bad",
+		TechnitiumURL:             techSrv.URL,
+		TechnitiumToken:           "bad",
+		AllowUnsafeTargetsForTest: true,
 	}, nil)
 
 	_, err := s.SyncAll(context.Background(), sampleSyncRequest())
