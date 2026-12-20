@@ -2,5 +2,5 @@ apiVersion: v2
 name: faas-kata
 description: Scale-to-zero Kata Containers MicroVM FaaS activator for Ark Cloud OS
 type: application
-version: 1.0.0
-appVersion: "1.0.0"
+version: 1.0.1
+appVersion: "1.0.1"

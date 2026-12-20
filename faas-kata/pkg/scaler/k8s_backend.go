@@ -431,6 +431,7 @@ func (k *KubernetesBackend) checkFunctionPodReady(ctx context.Context, name stri
 	var list struct {
 		Items []struct {
 			Metadata struct {
+				Name              string `json:"name"`
 				DeletionTimestamp string `json:"deletionTimestamp"`
 			} `json:"metadata"`
 			Status struct {
@@ -476,8 +477,38 @@ func (k *KubernetesBackend) checkFunctionPodReady(ctx context.Context, name stri
 				return false, fmt.Errorf("%w: %s", ErrKataRuntimeUnavailable, cond.Message), nil
 			}
 		}
+		if pod.Metadata.Name != "" {
+			if fatalErr := k.checkPodRuntimeEvents(ctx, pod.Metadata.Name); fatalErr != nil {
+				return false, fatalErr, nil
+			}
+		}
 	}
 	return false, nil, nil
+}
+
+func (k *KubernetesBackend) checkPodRuntimeEvents(ctx context.Context, podName string) error {
+	fieldSel := url.QueryEscape("involvedObject.name=" + podName)
+	evPath := fmt.Sprintf("/api/v1/namespaces/%s/events?fieldSelector=%s", k.namespace, fieldSel)
+	var evList struct {
+		Items []struct {
+			Reason  string `json:"reason"`
+			Message string `json:"message"`
+		} `json:"items"`
+	}
+	code, _, err := k.doJSON(ctx, http.MethodGet, evPath, "", nil, &evList)
+	if err != nil || code < 200 || code >= 300 {
+		return nil
+	}
+	for _, ev := range evList.Items {
+		if !strings.EqualFold(ev.Reason, "FailedCreatePodSandBox") {
+			continue
+		}
+		msg := strings.ToLower(ev.Message)
+		if strings.Contains(msg, "no runtime for") || strings.Contains(msg, "runtime handler") || strings.Contains(msg, "kata") || strings.Contains(msg, "/dev/kvm") || strings.Contains(msg, "kvm") {
+			return fmt.Errorf("%w: %s", ErrKataRuntimeUnavailable, ev.Message)
+		}
+	}
+	return nil
 }
 
 func (k *KubernetesBackend) checkEndpointSliceReady(ctx context.Context, name string) (bool, error) {

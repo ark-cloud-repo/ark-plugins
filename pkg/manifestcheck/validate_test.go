@@ -204,7 +204,7 @@ func TestValidatePluginManifestsAgainstSchema(t *testing.T) {
 			id:           "faas-kata",
 			routePath:    "/extensions/faas-kata",
 			targetDomain: "workload",
-			version:      "1.0.0",
+			version:      "1.0.1",
 		},
 		{
 			dir:          "ai-jev-mcp",
@@ -306,7 +306,7 @@ func TestParseHelmChartsAndValues(t *testing.T) {
 		},
 		{
 			plugin:    "faas-kata",
-			version:   "1.0.0",
+			version:   "1.0.1",
 			templates: []string{"runtimeclass.yaml", "crd-arkfunction.yaml", "deployment.yaml", "service.yaml", "rbac.yaml", "networkpolicy.yaml"},
 		},
 		{
