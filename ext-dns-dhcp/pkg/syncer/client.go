@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -255,6 +256,39 @@ func (s *Syncer) SyncAll(ctx context.Context, req SyncRequest) (SyncReport, erro
 	return report, syncErr
 }
 
+func classifyTransportError(target string, err error) error {
+	if err == nil {
+		return nil
+	}
+	var urlErr *url.Error
+	inner := err
+	if errors.As(err, &urlErr) && urlErr.Err != nil {
+		inner = urlErr.Err
+	}
+	var netErr net.Error
+	if errors.Is(inner, context.DeadlineExceeded) || (errors.As(inner, &netErr) && netErr.Timeout()) {
+		return fmt.Errorf("%s request timed out", target)
+	}
+	if strings.Contains(strings.ToLower(inner.Error()), "blocked by ssrf guard") {
+		return fmt.Errorf("%s blocked by ssrf guard", target)
+	}
+	return fmt.Errorf("%s upstream transport error", target)
+}
+
+func sanitizeStatusToken(raw string) string {
+	trimmed := strings.TrimSpace(strings.ToLower(raw))
+	if trimmed == "" || len(trimmed) > 32 {
+		return "error"
+	}
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+			return "error"
+		}
+	}
+	return trimmed
+}
+
 func (s *Syncer) pushKea(ctx context.Context, keaCfg KeaConfig) (TargetStatus, error) {
 	payload := struct {
 		Command   string    `json:"command"`
@@ -271,17 +305,19 @@ func (s *Syncer) pushKea(ctx context.Context, keaCfg KeaConfig) (TargetStatus, e
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(s.targets.KeaURL, "/"), bytes.NewReader(raw))
 	if err != nil {
-		return TargetStatus{Target: "kea"}, err
+		safeErr := fmt.Errorf("kea invalid request configuration")
+		return TargetStatus{Target: "kea", Message: safeErr.Error()}, safeErr
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	resp, err := s.httpClient.Do(httpReq)
 	if err != nil {
-		return TargetStatus{Target: "kea", Message: err.Error()}, err
+		safeErr := classifyTransportError("kea", err)
+		return TargetStatus{Target: "kea", Message: safeErr.Error()}, safeErr
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		err := fmt.Errorf("kea returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		err := fmt.Errorf("kea returned status %d (upstream error)", resp.StatusCode)
 		return TargetStatus{Target: "kea", Code: resp.StatusCode, Message: err.Error()}, err
 	}
 	return TargetStatus{Target: "kea", Synced: true, Code: resp.StatusCode, Message: "config-set applied"}, nil
@@ -300,7 +336,8 @@ func (s *Syncer) pushPowerDNS(ctx context.Context, zone string, update PowerDNSZ
 	)
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPatch, endpoint, bytes.NewReader(raw))
 	if err != nil {
-		return TargetStatus{Target: "powerdns"}, err
+		safeErr := fmt.Errorf("powerdns invalid request configuration")
+		return TargetStatus{Target: "powerdns", Message: safeErr.Error()}, safeErr
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	if s.targets.PowerDNSAPIKey != "" {
@@ -308,12 +345,13 @@ func (s *Syncer) pushPowerDNS(ctx context.Context, zone string, update PowerDNSZ
 	}
 	resp, err := s.httpClient.Do(httpReq)
 	if err != nil {
-		return TargetStatus{Target: "powerdns", Message: err.Error()}, err
+		safeErr := classifyTransportError("powerdns", err)
+		return TargetStatus{Target: "powerdns", Message: safeErr.Error()}, safeErr
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		err := fmt.Errorf("powerdns returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		err := fmt.Errorf("powerdns returned status %d (upstream error)", resp.StatusCode)
 		return TargetStatus{Target: "powerdns", Code: resp.StatusCode, Message: err.Error()}, err
 	}
 	return TargetStatus{Target: "powerdns", Synced: true, Code: resp.StatusCode, Message: "rrsets patched"}, nil
@@ -369,27 +407,23 @@ func (s *Syncer) pushTechnitium(ctx context.Context, req SyncRequest) (TargetSta
 func (s *Syncer) callTechnitium(ctx context.Context, endpoint string) (int, error) {
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("technitium invalid request configuration")
 	}
 	resp, err := s.httpClient.Do(httpReq)
 	if err != nil {
-		if s.targets.TechnitiumToken != "" {
-			return 0, fmt.Errorf("technitium request failed: %s", strings.ReplaceAll(err.Error(), s.targets.TechnitiumToken, "[REDACTED]"))
-		}
-		return 0, err
+		return 0, classifyTransportError("technitium", err)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return resp.StatusCode, fmt.Errorf("technitium returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return resp.StatusCode, fmt.Errorf("technitium returned status %d (upstream error)", resp.StatusCode)
 	}
 	var parsed struct {
-		Status       string `json:"status"`
-		ErrorMessage string `json:"errorMessage"`
+		Status string `json:"status"`
 	}
 	if len(bytes.TrimSpace(body)) > 0 && json.Unmarshal(body, &parsed) == nil {
 		if parsed.Status != "" && !strings.EqualFold(parsed.Status, "ok") {
-			return resp.StatusCode, fmt.Errorf("technitium api error (%s): %s", parsed.Status, parsed.ErrorMessage)
+			return resp.StatusCode, fmt.Errorf("technitium api error (%s)", sanitizeStatusToken(parsed.Status))
 		}
 	}
 	return resp.StatusCode, nil

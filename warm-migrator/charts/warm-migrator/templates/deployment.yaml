@@ -75,6 +75,24 @@ spec:
                   name: {{ .Values.auth.existingSecret | quote }}
                   key: {{ .Values.auth.pveTokenSecretKey | quote }}
                   optional: true
+            - name: PVE_ENDPOINT_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingSecret | quote }}
+                  key: {{ .Values.auth.pveEndpointUrlKey | quote }}
+                  optional: true
+            - name: PVE_CA_PEM
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingSecret | quote }}
+                  key: {{ .Values.auth.pveCaPemKey | quote }}
+                  optional: true
+            - name: PVE_TLS_FINGERPRINT_SHA256
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingSecret | quote }}
+                  key: {{ .Values.auth.pveTlsFingerprintKey | quote }}
+                  optional: true
             {{- end }}
           ports:
             - name: http

@@ -355,3 +355,127 @@ func (b *blockingStartBackend) Start(ctx context.Context, spec FunctionSpec) (st
 		return "", ctx.Err()
 	}
 }
+
+type failingStartAndStopBackend struct {
+	mu       sync.Mutex
+	failStop bool
+	stops    int
+}
+
+func (f *failingStartAndStopBackend) Start(context.Context, FunctionSpec) (string, error) {
+	return "", errors.New("start boom")
+}
+
+func (f *failingStartAndStopBackend) Stop(context.Context, string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stops++
+	if f.failStop {
+		return errors.New("stop boom")
+	}
+	return nil
+}
+
+func (f *failingStartAndStopBackend) Invoke(context.Context, string, []byte) ([]byte, int, error) {
+	return nil, http.StatusOK, nil
+}
+
+func TestTokenRotationAndCleanupRetryAndStrictRehydrate(t *testing.T) {
+	tokFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokFile, []byte("tok-v1\n"), 0o600); err != nil {
+		t.Fatalf("write token: %v", err)
+	}
+	var mu sync.Mutex
+	var calls int
+	var epReady bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		gotAuth := r.Header.Get("Authorization")
+		curEPReady := epReady
+		mu.Unlock()
+		if gotAuth == "Bearer tok-v1" {
+			_ = os.WriteFile(tokFile, []byte("tok-v2\n"), 0o600)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if gotAuth != "Bearer tok-v2" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/arkfunctions"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{{
+					"metadata": map[string]any{"name": "fn-r"},
+					"spec":     map[string]any{"image": "echo:1", "runtimeClassName": "kata", "idleTTLSeconds": 30, "maxConcurrency": 2},
+				}},
+			})
+		case strings.HasSuffix(r.URL.Path, "/deployments"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{{
+					"metadata": map[string]any{"name": "fn-fn-r"},
+					"spec":     map[string]any{"replicas": 1},
+					"status":   map[string]any{"readyReplicas": 1},
+				}},
+			})
+		case strings.HasSuffix(r.URL.Path, "/pods"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{{"status": map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": "True"}}}}},
+			})
+		case strings.HasSuffix(r.URL.Path, "/endpointslices"):
+			eps := []map[string]any{}
+			if curEPReady {
+				eps = append(eps, map[string]any{"addresses": []string{"10.244.0.8"}, "conditions": map[string]any{"ready": true}})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"endpoints": eps}}})
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+
+	kb, err := NewInClusterKubernetesBackendWithPaths(srv.URL, "ark-plugins", tokFile, "", srv.Client())
+	if err != nil {
+		t.Fatalf("NewInClusterKubernetesBackendWithPaths: %v", err)
+	}
+	items, err := kb.Rehydrate(context.Background())
+	if err != nil {
+		t.Fatalf("Rehydrate after token rotation failed: %v", err)
+	}
+	if len(items) != 1 || items[0].Replicas != 0 || !items[0].NeedsCleanup || items[0].Endpoint != "" {
+		t.Fatalf("expected unready endpointslice to mark NeedsCleanup=true, got %+v", items)
+	}
+	mu.Lock()
+	epReady = true
+	gotCalls := calls
+	mu.Unlock()
+	if gotCalls < 2 {
+		t.Fatalf("expected retry with rotated token, calls=%d", gotCalls)
+	}
+
+	fb := &failingStartAndStopBackend{failStop: true}
+	act := NewActivator(fb, nil)
+	_ = act.Register(FunctionSpec{Name: "fn-retry", RuntimeClass: "kata", IdleTTL: time.Minute, MaxConcurrency: 1})
+	if _, _, err := act.Acquire(context.Background(), "fn-retry"); err == nil {
+		t.Fatalf("expected start failure")
+	}
+	st, _ := act.Status("fn-retry")
+	if st.DesiredReplicas != 1 || st.Replicas != 0 {
+		t.Fatalf("expected cleanup pending desired=1 replicas=0, got %+v", st)
+	}
+	if _, err := act.SweepIdle(context.Background()); err == nil {
+		t.Fatalf("expected sweep retry error while stop fails")
+	}
+	fb.mu.Lock()
+	fb.failStop = false
+	fb.mu.Unlock()
+	scaled, err := act.SweepIdle(context.Background())
+	if err != nil || len(scaled) != 1 || scaled[0] != "fn-retry" {
+		t.Fatalf("expected sweep cleanup to succeed, got scaled=%v err=%v", scaled, err)
+	}
+	st, _ = act.Status("fn-retry")
+	if st.DesiredReplicas != 0 || st.Replicas != 0 {
+		t.Fatalf("expected clean zero state after retry, got %+v", st)
+	}
+}

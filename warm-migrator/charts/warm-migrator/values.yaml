@@ -16,6 +16,9 @@ auth:
   secretKey: MIGRATOR_AUTH_TOKEN
   pveTokenIdKey: PVE_API_TOKEN_ID
   pveTokenSecretKey: PVE_API_TOKEN_SECRET
+  pveEndpointUrlKey: PVE_ENDPOINT_URL
+  pveCaPemKey: PVE_CA_PEM
+  pveTlsFingerprintKey: PVE_TLS_FINGERPRINT_SHA256
 
 config:
   allowPrivateLan: false

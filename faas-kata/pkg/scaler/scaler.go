@@ -62,6 +62,8 @@ type RehydratedFunction struct {
 	Spec            FunctionSpec
 	ResolvedHandler string
 	Replicas        int
+	DesiredReplicas int
+	NeedsCleanup    bool
 	Endpoint        string
 	CreatedAt       time.Time
 }
@@ -141,6 +143,7 @@ type fnState struct {
 	stopCh          chan struct{}
 	coldStarts      int64
 	coalesced       int64
+	needsCleanup    bool
 	statusDetail    string
 }
 
@@ -288,11 +291,17 @@ func (a *Activator) Rehydrate(ctx context.Context) error {
 		if created.IsZero() {
 			created = now
 		}
+		detail := ""
+		if item.NeedsCleanup {
+			detail = "scale-down cleanup pending"
+		}
 		a.functions[spec.Name] = &fnState{
 			spec:            spec,
 			resolvedHandler: resolved,
 			replicas:        item.Replicas,
-			desiredReplicas: item.Replicas,
+			desiredReplicas: item.DesiredReplicas,
+			needsCleanup:    item.NeedsCleanup,
+			statusDetail:    detail,
 			endpoint:        item.Endpoint,
 			lastUsed:        now,
 			createdAt:       created,
@@ -427,9 +436,10 @@ func (a *Activator) acquireWithMeta(ctx context.Context, name string) (string, f
 				startCtx, cancel := context.WithTimeout(a.baseCtx, a.coldStartTimeout)
 				defer cancel()
 				ep, err := a.backend.Start(startCtx, spec)
+				var stopErr error
 				if err != nil {
 					stopCtx, stopCancel := context.WithTimeout(context.Background(), 10*time.Second)
-					_ = a.backend.Stop(stopCtx, spec.Name)
+					stopErr = a.backend.Stop(stopCtx, spec.Name)
 					stopCancel()
 				}
 
@@ -437,13 +447,21 @@ func (a *Activator) acquireWithMeta(ctx context.Context, name string) (string, f
 				st.starting = false
 				if err != nil {
 					st.startErr = err
-					st.desiredReplicas = 0
 					st.replicas = 0
 					st.endpoint = ""
-					st.statusDetail = err.Error()
+					if stopErr != nil {
+						st.needsCleanup = true
+						st.desiredReplicas = 1
+						st.statusDetail = err.Error() + "; scale-down cleanup pending"
+					} else {
+						st.needsCleanup = false
+						st.desiredReplicas = 0
+						st.statusDetail = err.Error()
+					}
 				} else {
 					st.replicas = 1
 					st.desiredReplicas = 1
+					st.needsCleanup = false
 					st.endpoint = ep
 					st.coldStarts++
 					st.lastUsed = a.now()
@@ -522,13 +540,14 @@ func (a *Activator) SweepIdle(ctx context.Context) ([]string, error) {
 
 	a.mu.Lock()
 	for name, st := range a.functions {
-		if st.replicas > 0 && st.active == 0 && st.pendingWaiters == 0 && !st.starting && !st.stopping {
-			if now.Sub(st.lastUsed) >= st.spec.IdleTTL {
-				st.stopping = true
-				st.desiredReplicas = 0
-				st.stopCh = make(chan struct{})
-				toStop = append(toStop, candidate{name: name, st: st, ch: st.stopCh})
-			}
+		if st.active != 0 || st.pendingWaiters != 0 || st.starting || st.stopping {
+			continue
+		}
+		if st.needsCleanup || (st.replicas > 0 && now.Sub(st.lastUsed) >= st.spec.IdleTTL) {
+			st.stopping = true
+			st.desiredReplicas = 0
+			st.stopCh = make(chan struct{})
+			toStop = append(toStop, candidate{name: name, st: st, ch: st.stopCh})
 		}
 	}
 	a.mu.Unlock()
@@ -542,10 +561,15 @@ func (a *Activator) SweepIdle(ctx context.Context) ([]string, error) {
 		if err == nil {
 			c.st.replicas = 0
 			c.st.desiredReplicas = 0
+			c.st.needsCleanup = false
 			c.st.endpoint = ""
 			scaledDown = append(scaledDown, c.name)
 		} else {
-			c.st.desiredReplicas = c.st.replicas
+			if c.st.needsCleanup {
+				c.st.desiredReplicas = 1
+			} else {
+				c.st.desiredReplicas = c.st.replicas
+			}
 			if firstErr == nil {
 				firstErr = err
 			}

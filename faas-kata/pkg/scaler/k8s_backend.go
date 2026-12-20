@@ -13,20 +13,23 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
 const (
 	k8sTokenPath = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 	k8sCAPath    = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+	tokenTTL     = 30 * time.Second
 )
 
 type KubernetesBackend struct {
-	baseURL      string
-	token        string
-	namespace    string
-	httpClient   *http.Client
-	pollInterval time.Duration
+	baseURL       string
+	tokenProvider func(forceRefresh bool) (string, error)
+	fileToken     bool
+	namespace     string
+	httpClient    *http.Client
+	pollInterval  time.Duration
 }
 
 func NewInClusterKubernetesBackend(namespace string) (*KubernetesBackend, error) {
@@ -35,24 +38,59 @@ func NewInClusterKubernetesBackend(namespace string) (*KubernetesBackend, error)
 	if host == "" || port == "" {
 		return nil, errors.New("kubernetes in-cluster env not configured")
 	}
-	tokenBytes, err := os.ReadFile(k8sTokenPath)
-	if err != nil {
+	return NewInClusterKubernetesBackendWithPaths("https://"+host+":"+port, namespace, k8sTokenPath, k8sCAPath, nil)
+}
+
+func NewInClusterKubernetesBackendWithPaths(baseURL, namespace, tokenPath, caPath string, httpClient *http.Client) (*KubernetesBackend, error) {
+	if _, err := os.ReadFile(tokenPath); err != nil {
 		return nil, fmt.Errorf("read service account token: %w", err)
 	}
-	caBytes, err := os.ReadFile(k8sCAPath)
-	if err != nil {
-		return nil, fmt.Errorf("read service account ca: %w", err)
+	if httpClient == nil {
+		caBytes, err := os.ReadFile(caPath)
+		if err != nil {
+			return nil, fmt.Errorf("read service account ca: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(caBytes) {
+			return nil, errors.New("parse service account ca bundle failed")
+		}
+		tr := &http.Transport{
+			TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
+		}
+		httpClient = &http.Client{Transport: tr, Timeout: 20 * time.Second}
 	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(caBytes) {
-		return nil, errors.New("parse service account ca bundle failed")
+	if strings.TrimSpace(namespace) == "" {
+		namespace = "ark-plugins"
 	}
-	tr := &http.Transport{
-		TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
+	var mu sync.Mutex
+	var cachedToken string
+	var loadedAt time.Time
+	provider := func(forceRefresh bool) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !forceRefresh && cachedToken != "" && time.Since(loadedAt) < tokenTTL {
+			return cachedToken, nil
+		}
+		b, err := os.ReadFile(tokenPath)
+		if err != nil {
+			return "", fmt.Errorf("read service account token: %w", err)
+		}
+		tok := strings.TrimSpace(string(b))
+		if tok == "" {
+			return "", errors.New("service account token file is empty")
+		}
+		cachedToken = tok
+		loadedAt = time.Now()
+		return tok, nil
 	}
-	client := &http.Client{Transport: tr, Timeout: 20 * time.Second}
-	baseURL := "https://" + host + ":" + port
-	return NewKubernetesBackend(baseURL, strings.TrimSpace(string(tokenBytes)), namespace, client), nil
+	return &KubernetesBackend{
+		baseURL:       strings.TrimRight(baseURL, "/"),
+		tokenProvider: provider,
+		fileToken:     true,
+		namespace:     strings.TrimSpace(namespace),
+		httpClient:    httpClient,
+		pollInterval:  250 * time.Millisecond,
+	}, nil
 }
 
 func NewKubernetesBackend(baseURL, token, namespace string, httpClient *http.Client) *KubernetesBackend {
@@ -62,12 +100,14 @@ func NewKubernetesBackend(baseURL, token, namespace string, httpClient *http.Cli
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 20 * time.Second}
 	}
+	trimmed := strings.TrimSpace(token)
 	return &KubernetesBackend{
-		baseURL:      strings.TrimRight(baseURL, "/"),
-		token:        strings.TrimSpace(token),
-		namespace:    strings.TrimSpace(namespace),
-		httpClient:   httpClient,
-		pollInterval: 250 * time.Millisecond,
+		baseURL:       strings.TrimRight(baseURL, "/"),
+		tokenProvider: func(bool) (string, error) { return trimmed, nil },
+		fileToken:     false,
+		namespace:     strings.TrimSpace(namespace),
+		httpClient:    httpClient,
+		pollInterval:  250 * time.Millisecond,
 	}
 }
 
@@ -78,41 +118,63 @@ func (k *KubernetesBackend) SetPollInterval(d time.Duration) {
 }
 
 func (k *KubernetesBackend) doJSON(ctx context.Context, method, path, contentType string, body any, out any) (int, []byte, error) {
-	var reader io.Reader
+	var raw []byte
 	if body != nil {
-		raw, err := json.Marshal(body)
+		var err error
+		raw, err = json.Marshal(body)
 		if err != nil {
 			return 0, nil, err
 		}
-		reader = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, k.baseURL+path, reader)
-	if err != nil {
-		return 0, nil, err
-	}
-	if k.token != "" {
-		req.Header.Set("Authorization", "Bearer "+k.token)
-	}
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
-	} else if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := k.httpClient.Do(req)
-	if err != nil {
-		return 0, nil, err
-	}
-	defer resp.Body.Close()
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return resp.StatusCode, nil, err
-	}
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 && out != nil && len(bytes.TrimSpace(respBytes)) > 0 {
-		if err := json.Unmarshal(respBytes, out); err != nil {
-			return resp.StatusCode, respBytes, err
+	tok := ""
+	if k.tokenProvider != nil {
+		var err error
+		tok, err = k.tokenProvider(false)
+		if err != nil {
+			return 0, nil, err
 		}
 	}
-	return resp.StatusCode, respBytes, nil
+	for attempt := 0; attempt < 2; attempt++ {
+		var reader io.Reader
+		if body != nil {
+			reader = bytes.NewReader(raw)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, k.baseURL+path, reader)
+		if err != nil {
+			return 0, nil, err
+		}
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		} else if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := k.httpClient.Do(req)
+		if err != nil {
+			return 0, nil, err
+		}
+		respBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		_ = resp.Body.Close()
+		if readErr != nil {
+			return resp.StatusCode, nil, readErr
+		}
+		if resp.StatusCode == http.StatusUnauthorized && k.fileToken && attempt == 0 {
+			nextTok, refreshErr := k.tokenProvider(true)
+			if refreshErr == nil && nextTok != "" && nextTok != tok {
+				tok = nextTok
+				continue
+			}
+		}
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 && out != nil && len(bytes.TrimSpace(respBytes)) > 0 {
+			if err := json.Unmarshal(respBytes, out); err != nil {
+				return resp.StatusCode, respBytes, err
+			}
+		}
+		return resp.StatusCode, respBytes, nil
+	}
+	return http.StatusUnauthorized, nil, nil
 }
 
 func (k *KubernetesBackend) EnsureFunction(ctx context.Context, spec FunctionSpec) (string, error) {
@@ -516,12 +578,12 @@ func (k *KubernetesBackend) Rehydrate(ctx context.Context) ([]RehydratedFunction
 			} `json:"status"`
 		} `json:"items"`
 	}
-	depReplicas := make(map[string]int)
+	depDesired := make(map[string]int)
+	depReady := make(map[string]int)
 	if dCode, _, dErr := k.doJSON(ctx, http.MethodGet, depColl, "", nil, &depList); dErr == nil && dCode >= 200 && dCode < 300 {
 		for _, d := range depList.Items {
-			if d.Status.ReadyReplicas > 0 {
-				depReplicas[d.Metadata.Name] = 1
-			}
+			depDesired[d.Metadata.Name] = d.Spec.Replicas
+			depReady[d.Metadata.Name] = d.Status.ReadyReplicas
 		}
 	}
 
@@ -531,10 +593,21 @@ func (k *KubernetesBackend) Rehydrate(ctx context.Context) ([]RehydratedFunction
 		for _, e := range item.Spec.Env {
 			envMap[e.Name] = e.Value
 		}
-		reps := depReplicas["fn-"+item.Metadata.Name]
+		depName := "fn-" + item.Metadata.Name
+		desired := depDesired[depName]
+		ready := depReady[depName]
+		reps := 0
 		endpoint := ""
-		if reps > 0 {
-			endpoint = fmt.Sprintf("http://fn-%s.%s.svc.cluster.local:8080", item.Metadata.Name, k.namespace)
+		needsCleanup := false
+		if desired > 0 {
+			podReady, _, pErr := k.checkFunctionPodReady(ctx, item.Metadata.Name)
+			epReady, eErr := k.checkEndpointSliceReady(ctx, item.Metadata.Name)
+			if pErr == nil && eErr == nil && ready > 0 && podReady && epReady {
+				reps = 1
+				endpoint = fmt.Sprintf("http://fn-%s.%s.svc.cluster.local:8080", item.Metadata.Name, k.namespace)
+			} else {
+				needsCleanup = true
+			}
 		}
 		out = append(out, RehydratedFunction{
 			Spec: FunctionSpec{
@@ -547,6 +620,8 @@ func (k *KubernetesBackend) Rehydrate(ctx context.Context) ([]RehydratedFunction
 			},
 			ResolvedHandler: ResolveRuntimeHandler(item.Spec.RuntimeClassName),
 			Replicas:        reps,
+			DesiredReplicas: desired,
+			NeedsCleanup:    needsCleanup,
 			Endpoint:        endpoint,
 			CreatedAt:       item.Metadata.CreationTimestamp,
 		})
