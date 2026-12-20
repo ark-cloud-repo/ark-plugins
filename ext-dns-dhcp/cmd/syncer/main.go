@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -24,6 +25,12 @@ func main() {
 	techToken := flag.String("technitium-token", os.Getenv("TECHNITIUM_TOKEN"), "Technitium API token")
 	flag.Parse()
 
+	authToken := strings.TrimSpace(os.Getenv("EXT_DNS_DHCP_AUTH_TOKEN"))
+	requireAuth := !strings.EqualFold(strings.TrimSpace(os.Getenv("EXT_DNS_DHCP_REQUIRE_AUTH")), "false")
+	if requireAuth && authToken == "" {
+		log.Fatal("EXT_DNS_DHCP_AUTH_TOKEN is required when EXT_DNS_DHCP_REQUIRE_AUTH is enabled")
+	}
+
 	svc := syncer.NewSyncer(syncer.TargetsConfig{
 		KeaURL:           *keaURL,
 		PowerDNSURL:      *pdnsURL,
@@ -35,8 +42,11 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           syncer.NewHandler(svc),
+		Handler:           syncer.NewHandlerWithConfig(svc, syncer.HandlerConfig{AuthToken: authToken, RequireAuth: requireAuth}),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	sigCh := make(chan os.Signal, 1)

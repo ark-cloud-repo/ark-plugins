@@ -1,0 +1,126 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: warm-migrator
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: warm-migrator
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: warm-migrator
+        app.kubernetes.io/instance: {{ .Release.Name }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ .Release.Name }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+      containers:
+        - name: migrator
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - "serve"
+            - "--listen"
+            - "0.0.0.0:{{ .Values.service.port }}"
+            - "--checkpoint-dir"
+            - "/var/lib/ark-migrator/checkpoints"
+            - "--scratch-dir"
+            - "/var/lib/ark-migrator/scratch"
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 65532
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: ARK_ALLOW_PRIVATE_LAN
+              value: {{ .Values.config.allowPrivateLan | quote }}
+            - name: ARK_ALLOWED_CIDRS
+              value: {{ .Values.config.allowedCidrs | quote }}
+            - name: ARK_CLUSTER_NODE_IPS
+              value: {{ .Values.config.clusterNodeIps | quote }}
+            - name: ARK_CDI_UPLOAD_ALLOWED_HOSTS
+              value: {{ .Values.config.cdiUploadAllowedHosts | quote }}
+            {{- if .Values.auth.existingSecret }}
+            - name: MIGRATOR_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingSecret | quote }}
+                  key: {{ .Values.auth.secretKey | quote }}
+            - name: PVE_API_TOKEN_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingSecret | quote }}
+                  key: {{ .Values.auth.pveTokenIdKey | quote }}
+                  optional: true
+            - name: PVE_API_TOKEN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingSecret | quote }}
+                  key: {{ .Values.auth.pveTokenSecretKey | quote }}
+                  optional: true
+            - name: PVE_ENDPOINT_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingSecret | quote }}
+                  key: {{ .Values.auth.pveEndpointUrlKey | quote }}
+                  optional: true
+            - name: PVE_CA_PEM
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingSecret | quote }}
+                  key: {{ .Values.auth.pveCaPemKey | quote }}
+                  optional: true
+            - name: PVE_TLS_FINGERPRINT_SHA256
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingSecret | quote }}
+                  key: {{ .Values.auth.pveTlsFingerprintKey | quote }}
+                  optional: true
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.port }}
+              protocol: TCP
+            {{- if .Values.networkPolicy.nbdPush.enabled }}
+            - name: nbd
+              containerPort: {{ .Values.networkPolicy.nbdPush.port }}
+              protocol: TCP
+            {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/ark-migrator
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-data
+          {{- else }}
+          emptyDir: {}
+          {{- end }}

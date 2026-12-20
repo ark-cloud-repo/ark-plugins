@@ -2,12 +2,28 @@ replicaCount: 1
 
 image:
   repository: ghcr.io/ark-cloud-repo/ext-dns-dhcp
-  tag: "1.4.0"
+  tag: "1.5.0"
   pullPolicy: IfNotPresent
 
 service:
   type: ClusterIP
   port: 8091
+
+podAnnotations: {}
+
+auth:
+  existingSecret: ""
+  secretKey: EXT_DNS_DHCP_AUTH_TOKEN
+  powerdnsSecretKey: POWERDNS_API_KEY
+  technitiumSecretKey: TECHNITIUM_TOKEN
+
+networkPolicy:
+  enabled: true
+  controlPlaneNamespace: ark-system
+  controlPlanePodLabel: ark-control-plane
+
+rbac:
+  clusterRead: false
 
 config:
   domain: prod.ark.internal
@@ -19,8 +35,8 @@ config:
 
 resources:
   requests:
-    cpu: 50m
-    memory: 64Mi
+    cpu: 15m
+    memory: 24Mi
   limits:
-    cpu: 250m
-    memory: 128Mi
+    cpu: 200m
+    memory: 64Mi

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -156,12 +157,13 @@ func TestSyncAllHTTPTargets(t *testing.T) {
 	defer techSrv.Close()
 
 	s := NewSyncer(TargetsConfig{
-		KeaURL:           keaSrv.URL,
-		PowerDNSURL:      pdnsSrv.URL,
-		PowerDNSAPIKey:   "secret-key",
-		PowerDNSServerID: "localhost",
-		TechnitiumURL:    techSrv.URL,
-		TechnitiumToken:  "tech-token",
+		KeaURL:                    keaSrv.URL,
+		PowerDNSURL:               pdnsSrv.URL,
+		PowerDNSAPIKey:            "secret-key",
+		PowerDNSServerID:          "localhost",
+		TechnitiumURL:             techSrv.URL,
+		TechnitiumToken:           "tech-token",
+		AllowUnsafeTargetsForTest: true,
 	}, nil)
 
 	handler := NewHandler(s)
@@ -210,12 +212,51 @@ func TestSyncAllTechnitiumAPIError(t *testing.T) {
 	defer techSrv.Close()
 
 	s := NewSyncer(TargetsConfig{
-		TechnitiumURL:   techSrv.URL,
-		TechnitiumToken: "bad",
+		TechnitiumURL:             techSrv.URL,
+		TechnitiumToken:           "bad",
+		AllowUnsafeTargetsForTest: true,
 	}, nil)
 
 	_, err := s.SyncAll(context.Background(), sampleSyncRequest())
-	if err == nil || !strings.Contains(err.Error(), "invalid token") {
-		t.Fatalf("expected technitium api error, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "technitium api error (error)") {
+		t.Fatalf("expected sanitized technitium api error, got %v", err)
+	}
+	if strings.Contains(err.Error(), "invalid token") {
+		t.Fatalf("expected remote error body stripped, got %v", err)
+	}
+}
+
+func TestTechnitiumRedactsURLEncodedTokenOnTransportAndHTTPError(t *testing.T) {
+	secret := "tok+with/special=chars&x=1"
+	encoded := url.QueryEscape(secret)
+
+	errSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("echoed " + secret + " " + encoded))
+	}))
+	s := NewSyncer(TargetsConfig{
+		TechnitiumURL:             errSrv.URL,
+		TechnitiumToken:           secret,
+		AllowUnsafeTargetsForTest: true,
+	}, nil)
+	_, err := s.SyncAll(context.Background(), sampleSyncRequest())
+	errSrv.Close()
+	if err == nil || !strings.Contains(err.Error(), "status 500") {
+		t.Fatalf("expected status 500 error, got %v", err)
+	}
+	for _, needle := range []string{secret, encoded} {
+		if strings.Contains(err.Error(), needle) || strings.Contains(s.Status().LastError, needle) {
+			t.Fatalf("secret leaked in HTTP error: %v / %s", err, s.Status().LastError)
+		}
+	}
+
+	_, err = s.SyncAll(context.Background(), sampleSyncRequest())
+	if err == nil || !strings.Contains(err.Error(), "upstream transport error") {
+		t.Fatalf("expected sanitized transport error, got %v", err)
+	}
+	for _, needle := range []string{secret, encoded} {
+		if strings.Contains(err.Error(), needle) || strings.Contains(s.Status().LastError, needle) {
+			t.Fatalf("secret leaked in transport error: %v / %s", err, s.Status().LastError)
+		}
 	}
 }

@@ -2,13 +2,15 @@ replicaCount: 1
 
 image:
   repository: ghcr.io/ark-cloud-repo/ai-jev-mcp
-  tag: "0.6.0"
+  tag: "0.7.0"
   digest: ""
   pullPolicy: IfNotPresent
 
 service:
   type: ClusterIP
   port: 8093
+
+podAnnotations: {}
 
 config:
   defaultTenant: default
@@ -35,8 +37,8 @@ gemini:
 
 resources:
   requests:
-    cpu: 50m
-    memory: 64Mi
+    cpu: 20m
+    memory: 32Mi
   limits:
     cpu: 250m
-    memory: 128Mi
+    memory: 96Mi

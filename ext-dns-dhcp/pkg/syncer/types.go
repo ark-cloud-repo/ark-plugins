@@ -1,5 +1,7 @@
 package syncer
 
+import "time"
+
 type LeaseRecord struct {
 	Hostname   string `json:"hostname"`
 	IP         string `json:"ip"`
@@ -63,23 +65,35 @@ type PowerDNSZoneUpdate struct {
 }
 
 type TargetsConfig struct {
-	KeaURL           string
-	PowerDNSURL      string
-	PowerDNSAPIKey   string
-	PowerDNSServerID string
-	TechnitiumURL    string
-	TechnitiumToken  string
+	KeaURL                    string
+	PowerDNSURL               string
+	PowerDNSAPIKey            string
+	PowerDNSServerID          string
+	TechnitiumURL             string
+	TechnitiumToken           string
+	AllowUnsafeTargetsForTest bool
 }
 
 type TargetStatus struct {
-	Target  string `json:"target"`
-	Synced  bool   `json:"synced"`
-	Code    int    `json:"code,omitempty"`
-	Message string `json:"message,omitempty"`
+	Target     string `json:"target"`
+	Configured bool   `json:"configured,omitempty"`
+	Synced     bool   `json:"synced"`
+	Code       int    `json:"code,omitempty"`
+	Message    string `json:"message,omitempty"`
+}
+
+type SyncStatus struct {
+	Zone         string         `json:"zone"`
+	LeaseCount   int            `json:"leaseCount"`
+	LastSerial   uint32         `json:"lastSerial"`
+	Targets      []TargetStatus `json:"targets"`
+	LastSyncedAt *time.Time     `json:"lastSyncedAt,omitempty"`
+	LastError    string         `json:"lastError,omitempty"`
 }
 
 type SyncReport struct {
 	Zone         string             `json:"zone"`
+	Serial       uint32             `json:"serial,omitempty"`
 	LeaseCount   int                `json:"leaseCount"`
 	KeaConfig    KeaConfig          `json:"keaConfig"`
 	CoreDNSZone  string             `json:"coreDnsZone"`
