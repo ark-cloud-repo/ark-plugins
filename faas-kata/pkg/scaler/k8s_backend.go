@@ -24,12 +24,13 @@ const (
 )
 
 type KubernetesBackend struct {
-	baseURL       string
-	tokenProvider func(forceRefresh bool) (string, error)
-	fileToken     bool
-	namespace     string
-	httpClient    *http.Client
-	pollInterval  time.Duration
+	baseURL           string
+	tokenProvider     func(forceRefresh bool) (string, error)
+	fileToken         bool
+	namespace         string
+	httpClient        *http.Client
+	pollInterval      time.Duration
+	eventPollInterval time.Duration
 }
 
 func NewInClusterKubernetesBackend(namespace string) (*KubernetesBackend, error) {
@@ -84,12 +85,13 @@ func NewInClusterKubernetesBackendWithPaths(baseURL, namespace, tokenPath, caPat
 		return tok, nil
 	}
 	return &KubernetesBackend{
-		baseURL:       strings.TrimRight(baseURL, "/"),
-		tokenProvider: provider,
-		fileToken:     true,
-		namespace:     strings.TrimSpace(namespace),
-		httpClient:    httpClient,
-		pollInterval:  250 * time.Millisecond,
+		baseURL:           strings.TrimRight(baseURL, "/"),
+		tokenProvider:     provider,
+		fileToken:         true,
+		namespace:         strings.TrimSpace(namespace),
+		httpClient:        httpClient,
+		pollInterval:      250 * time.Millisecond,
+		eventPollInterval: 2 * time.Second,
 	}, nil
 }
 
@@ -102,18 +104,25 @@ func NewKubernetesBackend(baseURL, token, namespace string, httpClient *http.Cli
 	}
 	trimmed := strings.TrimSpace(token)
 	return &KubernetesBackend{
-		baseURL:       strings.TrimRight(baseURL, "/"),
-		tokenProvider: func(bool) (string, error) { return trimmed, nil },
-		fileToken:     false,
-		namespace:     strings.TrimSpace(namespace),
-		httpClient:    httpClient,
-		pollInterval:  250 * time.Millisecond,
+		baseURL:           strings.TrimRight(baseURL, "/"),
+		tokenProvider:     func(bool) (string, error) { return trimmed, nil },
+		fileToken:         false,
+		namespace:         strings.TrimSpace(namespace),
+		httpClient:        httpClient,
+		pollInterval:      250 * time.Millisecond,
+		eventPollInterval: 2 * time.Second,
 	}
 }
 
 func (k *KubernetesBackend) SetPollInterval(d time.Duration) {
 	if d > 0 {
 		k.pollInterval = d
+	}
+}
+
+func (k *KubernetesBackend) SetEventPollInterval(d time.Duration) {
+	if d > 0 {
+		k.eventPollInterval = d
 	}
 }
 
@@ -387,8 +396,9 @@ func (k *KubernetesBackend) Start(ctx context.Context, spec FunctionSpec) (strin
 	}
 	endpoint := fmt.Sprintf("http://fn-%s.%s.svc.cluster.local:8080", spec.Name, k.namespace)
 
+	eventCheckAt := make(map[string]time.Time)
 	for {
-		podReady, fatalErr, err := k.checkFunctionPodReady(ctx, spec.Name)
+		podReady, fatalErr, err := k.checkFunctionPodReadyWithThrottle(ctx, spec.Name, eventCheckAt)
 		if err != nil {
 			k.rollbackScale(spec.Name, err.Error())
 			return "", err
@@ -426,12 +436,45 @@ func (k *KubernetesBackend) rollbackScale(name, detail string) {
 }
 
 func (k *KubernetesBackend) checkFunctionPodReady(ctx context.Context, name string) (bool, error, error) {
+	return k.checkFunctionPodReadyWithThrottle(ctx, name, nil)
+}
+
+func isKataRuntimeUnavailableMessage(raw string) bool {
+	msg := strings.ToLower(raw)
+	if strings.Contains(msg, "no runtime for") || strings.Contains(msg, "unknown runtime handler") || strings.Contains(msg, "/dev/kvm") {
+		return true
+	}
+	if strings.Contains(msg, "runtime handler") &&
+		(strings.Contains(msg, "not found") ||
+			strings.Contains(msg, "not configured") ||
+			strings.Contains(msg, "invalid") ||
+			strings.Contains(msg, "unsupported") ||
+			strings.Contains(msg, "failed")) {
+		return true
+	}
+	if strings.Contains(msg, "kvm") &&
+		(strings.Contains(msg, "unavailable") ||
+			strings.Contains(msg, "not supported") ||
+			strings.Contains(msg, "no such file") ||
+			strings.Contains(msg, "permission denied") ||
+			strings.Contains(msg, "virtualization")) {
+		return true
+	}
+	return false
+}
+
+func sanitizedKataRuntimeErr() error {
+	return fmt.Errorf("%w: kata runtime handler or /dev/kvm unavailable on node", ErrKataRuntimeUnavailable)
+}
+
+func (k *KubernetesBackend) checkFunctionPodReadyWithThrottle(ctx context.Context, name string, eventCheckAt map[string]time.Time) (bool, error, error) {
 	selector := url.QueryEscape("faas.ark.cloudos.io/function=" + name)
 	podPath := fmt.Sprintf("/api/v1/namespaces/%s/pods?labelSelector=%s", k.namespace, selector)
 	var list struct {
 		Items []struct {
 			Metadata struct {
 				Name              string `json:"name"`
+				UID               string `json:"uid"`
 				DeletionTimestamp string `json:"deletionTimestamp"`
 			} `json:"metadata"`
 			Status struct {
@@ -458,27 +501,35 @@ func (k *KubernetesBackend) checkFunctionPodReady(ctx context.Context, name stri
 	if code < 200 || code >= 300 {
 		return false, nil, fmt.Errorf("list pods for %s failed: status %d", name, code)
 	}
+	interval := k.eventPollInterval
+	if interval <= 0 {
+		interval = 2 * time.Second
+	}
 	for _, pod := range list.Items {
 		if pod.Metadata.DeletionTimestamp != "" {
 			continue
 		}
 		for _, cs := range pod.Status.ContainerStatuses {
-			msg := strings.ToLower(cs.State.Waiting.Message)
-			if strings.Contains(msg, "runtime handler") || strings.Contains(msg, "/dev/kvm") || strings.Contains(msg, "failedcreatepodsandbox") {
-				return false, fmt.Errorf("%w: %s", ErrKataRuntimeUnavailable, cs.State.Waiting.Message), nil
+			if isKataRuntimeUnavailableMessage(cs.State.Waiting.Message) {
+				return false, sanitizedKataRuntimeErr(), nil
 			}
 		}
 		for _, cond := range pod.Status.Conditions {
 			if cond.Type == "Ready" && cond.Status == "True" {
 				return true, nil, nil
 			}
-			msg := strings.ToLower(cond.Message)
-			if strings.Contains(msg, "runtime handler") || strings.Contains(msg, "/dev/kvm") {
-				return false, fmt.Errorf("%w: %s", ErrKataRuntimeUnavailable, cond.Message), nil
+			if isKataRuntimeUnavailableMessage(cond.Message) {
+				return false, sanitizedKataRuntimeErr(), nil
 			}
 		}
-		if pod.Metadata.Name != "" {
-			if fatalErr := k.checkPodRuntimeEvents(ctx, pod.Metadata.Name); fatalErr != nil {
+		if pod.Metadata.Name != "" && pod.Metadata.UID != "" {
+			if eventCheckAt != nil {
+				if last, ok := eventCheckAt[pod.Metadata.UID]; ok && time.Since(last) < interval {
+					continue
+				}
+				eventCheckAt[pod.Metadata.UID] = time.Now()
+			}
+			if fatalErr := k.checkPodRuntimeEvents(ctx, pod.Metadata.Name, pod.Metadata.UID); fatalErr != nil {
 				return false, fatalErr, nil
 			}
 		}
@@ -486,11 +537,17 @@ func (k *KubernetesBackend) checkFunctionPodReady(ctx context.Context, name stri
 	return false, nil, nil
 }
 
-func (k *KubernetesBackend) checkPodRuntimeEvents(ctx context.Context, podName string) error {
-	fieldSel := url.QueryEscape("involvedObject.name=" + podName)
+func (k *KubernetesBackend) checkPodRuntimeEvents(ctx context.Context, podName, podUID string) error {
+	if strings.TrimSpace(podName) == "" || strings.TrimSpace(podUID) == "" {
+		return nil
+	}
+	fieldSel := url.QueryEscape(fmt.Sprintf("involvedObject.name=%s,involvedObject.uid=%s,reason=FailedCreatePodSandBox", podName, podUID))
 	evPath := fmt.Sprintf("/api/v1/namespaces/%s/events?fieldSelector=%s", k.namespace, fieldSel)
 	var evList struct {
 		Items []struct {
+			InvolvedObject struct {
+				UID string `json:"uid"`
+			} `json:"involvedObject"`
 			Reason  string `json:"reason"`
 			Message string `json:"message"`
 		} `json:"items"`
@@ -503,9 +560,11 @@ func (k *KubernetesBackend) checkPodRuntimeEvents(ctx context.Context, podName s
 		if !strings.EqualFold(ev.Reason, "FailedCreatePodSandBox") {
 			continue
 		}
-		msg := strings.ToLower(ev.Message)
-		if strings.Contains(msg, "no runtime for") || strings.Contains(msg, "runtime handler") || strings.Contains(msg, "kata") || strings.Contains(msg, "/dev/kvm") || strings.Contains(msg, "kvm") {
-			return fmt.Errorf("%w: %s", ErrKataRuntimeUnavailable, ev.Message)
+		if ev.InvolvedObject.UID != "" && ev.InvolvedObject.UID != podUID {
+			continue
+		}
+		if isKataRuntimeUnavailableMessage(ev.Message) {
+			return sanitizedKataRuntimeErr()
 		}
 	}
 	return nil
