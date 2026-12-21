@@ -460,7 +460,7 @@ func TestParseHelmChartsAndValues(t *testing.T) {
 	}
 	for _, needle := range []string{
 		"ghcr.io/ark-cloud-repo/ext-dns-dhcp:1.5.0",
-		"ghcr.io/ark-cloud-repo/faas-kata:1.0.0",
+		"ghcr.io/ark-cloud-repo/faas-kata:1.0.1",
 		"ghcr.io/ark-cloud-repo/ai-jev-mcp:0.7.0",
 		"helm package warm-migrator/charts/warm-migrator -d _charts",
 	} {

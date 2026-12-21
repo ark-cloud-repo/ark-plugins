@@ -94,7 +94,7 @@ jobs:
           file: ark-plugins/faas-kata/Dockerfile
           push: true
           tags: |
-            ghcr.io/ark-cloud-repo/faas-kata:1.0.0
+            ghcr.io/ark-cloud-repo/faas-kata:1.0.1
             ghcr.io/ark-cloud-repo/faas-kata:${{ steps.meta.outputs.tag }}
             ghcr.io/ark-cloud-repo/faas-kata:latest
 
