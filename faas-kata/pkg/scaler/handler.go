@@ -90,10 +90,12 @@ func NewHandlerWithConfig(act *Activator, cfg HandlerConfig) http.Handler {
 		}
 		if err := act.RegisterWithContext(r.Context(), spec); err != nil {
 			status := http.StatusBadRequest
+			msg := err.Error()
 			if errors.Is(err, ErrKataRuntimeUnavailable) {
 				status = http.StatusPreconditionFailed
+				msg = ErrKataRuntimeUnavailable.Error()
 			}
-			writeJSON(w, status, map[string]string{"error": err.Error()})
+			writeJSON(w, status, map[string]string{"error": msg})
 			return
 		}
 		st, _ := act.Status(spec.Name)
@@ -167,7 +169,7 @@ func NewHandlerWithConfig(act *Activator, cfg HandlerConfig) http.Handler {
 			case errors.Is(err, ErrConcurrencyLimit):
 				writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
 			case errors.Is(err, ErrKataRuntimeUnavailable):
-				writeJSON(w, http.StatusPreconditionFailed, map[string]string{"error": err.Error()})
+				writeJSON(w, http.StatusPreconditionFailed, map[string]string{"error": ErrKataRuntimeUnavailable.Error()})
 			default:
 				writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 			}
